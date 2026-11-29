@@ -1,35 +1,45 @@
 import { APP_LIMITS } from '../constants/limits';
+import { getCurrencyDecimals } from './currency';
 
 /**
- * Financial calculation engine using minor currency units (integer cents/paise)
- * to guarantee exact penny reconciliation with zero floating-point arithmetic drift.
+ * Financial calculation engine using minor currency units (integer cents/paise/yen/fils)
+ * to guarantee exact reconciliation with zero floating-point arithmetic drift.
  */
 
-export const toCents = (val: number | string | undefined | null): number => {
+function getFactor(currency?: string): number {
+  const decimals = currency ? getCurrencyDecimals(currency) : 2;
+  return Math.pow(10, decimals);
+}
+
+export const toCents = (val: number | string | undefined | null, currency?: string): number => {
   if (val === undefined || val === null || val === '') return 0;
+  const factor = getFactor(currency);
   if (typeof val === 'number') {
     if (isNaN(val) || !isFinite(val)) return 0;
-    const rounded = Math.round(val * 100);
+    const rounded = Math.round(val * factor);
     return Number.isSafeInteger(rounded) ? rounded : 0;
   }
   const clean = String(val).replace(/[^0-9.-]/g, '');
   const parsed = parseFloat(clean);
   if (isNaN(parsed) || !isFinite(parsed)) return 0;
-  const rounded = Math.round(parsed * 100);
+  const rounded = Math.round(parsed * factor);
   return Number.isSafeInteger(rounded) ? rounded : 0;
 };
 
-export const fromCents = (cents: number): number => {
+export const fromCents = (cents: number, currency?: string): number => {
   if (isNaN(cents) || !isFinite(cents)) return 0;
-  return Math.round(cents) / 100;
+  const factor = getFactor(currency);
+  return Math.round(cents) / factor;
 };
 
-export const formatCents = (cents: number, currency: string = '₹'): string => {
-  if (isNaN(cents) || !isFinite(cents)) return `${currency}0.00`;
+export const formatCents = (cents: number, currencyPrefix: string = '₹', currencyCode?: string): string => {
+  const decimals = currencyCode ? getCurrencyDecimals(currencyCode) : 2;
+  const factor = Math.pow(10, decimals);
+  if (isNaN(cents) || !isFinite(cents)) return `${currencyPrefix}${(0).toFixed(decimals)}`;
   const isNegative = cents < 0;
   const abs = Math.abs(cents);
-  const formatted = (abs / 100).toFixed(2);
-  return `${isNegative ? '-' : ''}${currency}${formatted}`;
+  const formatted = (abs / factor).toFixed(decimals);
+  return `${isNegative ? '-' : ''}${currencyPrefix}${formatted}`;
 };
 
 /**
@@ -253,11 +263,20 @@ export const calculateItemizedSplits = (
 };
 
 /**
- * Validates that percentage shares sum to 100% within allowed tolerance.
+ * Validates that percentage shares are non-negative, <= 100%, and sum to 100% within allowed tolerance.
  */
 export const validatePercentages = (
   participants: { id: string; pct: number }[]
 ): { isValid: boolean; totalPct: number; errorMessage?: string } => {
+  for (const p of participants) {
+    if (isNaN(p.pct) || p.pct < 0 || p.pct > 100) {
+      return {
+        isValid: false,
+        totalPct: participants.reduce((acc, item) => acc + (item.pct || 0), 0),
+        errorMessage: 'Individual percentages must be between 0% and 100%.',
+      };
+    }
+  }
   const totalPct = participants.reduce((acc, p) => acc + (p.pct || 0), 0);
   const diffPct = Math.abs(100 - totalPct);
   if (diffPct > APP_LIMITS.SPLIT.PERCENTAGE_TOLERANCE) {
@@ -271,12 +290,22 @@ export const validatePercentages = (
 };
 
 /**
- * Validates that custom exact amounts sum exactly to the total expense amount.
+ * Validates that custom exact amounts are non-negative and sum exactly to the total expense amount.
  */
 export const validateExactSplits = (
   totalCents: number,
-  exactCentsList: { id: string; cents: number }[]
+  exactCentsList: { id: string; cents: number }[],
+  currencyPrefix: string = '₹',
+  currencyCode?: string
 ): { isValid: boolean; allocatedCents: number; diffCents: number; errorMessage?: string } => {
+  if (exactCentsList.some((p) => (p.cents || 0) < 0)) {
+    return {
+      isValid: false,
+      allocatedCents: 0,
+      diffCents: totalCents,
+      errorMessage: 'Split amounts cannot be negative.',
+    };
+  }
   const allocatedCents = exactCentsList.reduce((acc, p) => acc + (p.cents || 0), 0);
   const diffCents = totalCents - allocatedCents;
   if (diffCents !== 0) {
@@ -284,10 +313,31 @@ export const validateExactSplits = (
       isValid: false,
       allocatedCents,
       diffCents,
-      errorMessage: `Exact total differs by ${formatCents(Math.abs(diffCents))}.`,
+      errorMessage: `Exact total differs by ${formatCents(Math.abs(diffCents), currencyPrefix, currencyCode)}.`,
     };
   }
   return { isValid: true, allocatedCents, diffCents: 0 };
+};
+
+/**
+ * Infers simplified integer share ratios from stored split amounts (used when reopening Edit Expense).
+ */
+export const inferShareRatiosFromAmounts = (
+  minorAmounts: number[]
+): number[] => {
+  const positives = minorAmounts.filter((a) => a > 0);
+  if (positives.length === 0) return minorAmounts.map(() => 1);
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+  let divisor = positives[0];
+  for (let i = 1; i < positives.length; i++) {
+    divisor = gcd(divisor, positives[i]);
+  }
+  const candidate = minorAmounts.map((a) => (a > 0 ? Math.round(a / divisor) : 0));
+  const maxRatio = Math.max(...candidate, 0);
+  if (maxRatio <= 100) return candidate;
+  // Normalize down if remainder-penny rounding prevented an exact small GCD
+  const minPos = Math.min(...positives);
+  return minorAmounts.map((a) => (a > 0 ? Math.max(1, Math.round(a / minPos)) : 0));
 };
 
 

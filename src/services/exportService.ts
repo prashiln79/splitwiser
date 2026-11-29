@@ -1,5 +1,13 @@
 import { Group, GroupMember, Expense, Settlement } from '../types';
-import { formatCurrency } from '../utils/currency';
+import {
+  formatCurrency,
+  getCurrencyDecimals,
+  normalizeCurrencyCode,
+} from '../utils/currency';
+import {
+  parseExpensePayers,
+  getUserPaidInExpense,
+} from '../utils/balanceCalculator';
 import { APP_LIMITS } from '../constants/limits';
 
 export type ExportDateRange = 'all' | 'this_month' | 'prev_month' | 'this_year';
@@ -47,6 +55,23 @@ function escapeCsvField(val: string | number | undefined | null): string {
   return `"${safeStr}"`;
 }
 
+function formatExportPayers(
+  expense: Expense,
+  memberNameMap: Map<string, string>,
+  fallbackCurrency: string
+): string {
+  const payers = parseExpensePayers(expense);
+  if (payers.length === 0) return 'Unknown';
+  const expCurr = normalizeCurrencyCode(expense.currency || fallbackCurrency);
+  if (payers.length === 1) {
+    const uid = payers[0].userId;
+    return memberNameMap.get(uid) || uid;
+  }
+  return payers
+    .map((p) => `${memberNameMap.get(p.userId) || p.userId} (${formatCurrency(p.amount, expCurr)})`)
+    .join(', ');
+}
+
 export function generateGroupCsv({
   group,
   members,
@@ -61,14 +86,15 @@ export function generateGroupCsv({
   dateRange: ExportDateRange;
 }): string {
   const memberNameMap = new Map(members.map((m) => [m.userId, m.userName]));
-  const boundedExpenses = filterItemsByDateRange(expenses, dateRange).slice(
-    0,
-    APP_LIMITS.EXPORT.MAX_EXPORT_ROWS
-  );
-  const boundedSettlements = filterItemsByDateRange(settlements, dateRange).slice(
-    0,
-    APP_LIMITS.EXPORT.MAX_EXPORT_ROWS
-  );
+  const groupDefaultCurr = normalizeCurrencyCode(group.currency || 'INR');
+  const boundedExpenses = filterItemsByDateRange(
+    expenses.filter((e) => !e.isDeleted),
+    dateRange
+  ).slice(0, APP_LIMITS.EXPORT.MAX_EXPORT_ROWS);
+  const boundedSettlements = filterItemsByDateRange(
+    settlements.filter((s) => !s.isDeleted),
+    dateRange
+  ).slice(0, APP_LIMITS.EXPORT.MAX_EXPORT_ROWS);
 
   const lines: string[] = [];
 
@@ -76,7 +102,7 @@ export function generateGroupCsv({
   lines.push(`"SPLITWISER GROUP FINANCIAL EXPORT"`);
   lines.push(`"Group Name",${escapeCsvField(group.name)}`);
   lines.push(`"Group Type",${escapeCsvField(group.type || 'Standard')}`);
-  lines.push(`"Currency",${escapeCsvField(group.currency || 'INR')}`);
+  lines.push(`"Currency",${escapeCsvField(groupDefaultCurr)}`);
   lines.push(`"Date Range",${escapeCsvField(dateRange.toUpperCase())}`);
   lines.push(`"Export Generated",${escapeCsvField(new Date().toLocaleString())}`);
   lines.push(`"Total Members",${members.length}`);
@@ -94,11 +120,13 @@ export function generateGroupCsv({
   // 3. Expenses Table
   lines.push(`"--- EXPENSES (${boundedExpenses.length}) ---"`);
   lines.push(
-    `"Date","Description","Category","Paid By","Total Amount (${group.currency || 'INR'})","Split Type","Participants Count"`
+    `"Date","Description","Category","Paid By","Total Amount","Currency","Split Type","Participants Count"`
   );
   boundedExpenses.forEach((e) => {
     const dateStr = new Date(e.createdAt).toLocaleDateString();
-    const payerName = memberNameMap.get(e.paidBy) || e.paidBy;
+    const expCurr = normalizeCurrencyCode(e.currency || groupDefaultCurr);
+    const decimals = getCurrencyDecimals(expCurr);
+    const payerName = formatExportPayers(e, memberNameMap, groupDefaultCurr);
     const splitCount = e.splits?.length || 0;
     lines.push(
       [
@@ -106,7 +134,8 @@ export function generateGroupCsv({
         escapeCsvField(e.description),
         escapeCsvField(e.tags?.[0] || 'General'),
         escapeCsvField(payerName),
-        escapeCsvField(e.amount.toFixed(2)),
+        escapeCsvField((e.amount || 0).toFixed(decimals)),
+        escapeCsvField(expCurr),
         escapeCsvField(e.splitType),
         escapeCsvField(splitCount),
       ].join(',')
@@ -116,9 +145,11 @@ export function generateGroupCsv({
 
   // 4. Settlements Table
   lines.push(`"--- RECORDED SETTLEMENTS (${boundedSettlements.length}) ---"`);
-  lines.push(`"Date","From Member","To Member","Amount (${group.currency || 'INR'})"`);
+  lines.push(`"Date","From Member","To Member","Amount","Currency"`);
   boundedSettlements.forEach((s) => {
     const dateStr = new Date(s.createdAt).toLocaleDateString();
+    const settCurr = normalizeCurrencyCode(s.currency || groupDefaultCurr);
+    const decimals = getCurrencyDecimals(settCurr);
     const fromName = memberNameMap.get(s.fromUserId) || s.fromUserId;
     const toName = memberNameMap.get(s.toUserId) || s.toUserId;
     lines.push(
@@ -126,7 +157,8 @@ export function generateGroupCsv({
         escapeCsvField(dateStr),
         escapeCsvField(fromName),
         escapeCsvField(toName),
-        escapeCsvField(s.amount.toFixed(2)),
+        escapeCsvField((s.amount || 0).toFixed(decimals)),
+        escapeCsvField(settCurr),
       ].join(',')
     );
   });
@@ -148,28 +180,60 @@ export function generateGroupSummary({
   dateRange: ExportDateRange;
 }): string {
   const memberNameMap = new Map(members.map((m) => [m.userId, m.userName]));
-  const filteredExpenses = filterItemsByDateRange(expenses, dateRange);
-  const filteredSettlements = filterItemsByDateRange(settlements, dateRange);
+  const groupDefaultCurr = normalizeCurrencyCode(group.currency || 'INR');
+  const filteredExpenses = filterItemsByDateRange(
+    expenses.filter((e) => !e.isDeleted),
+    dateRange
+  );
+  const filteredSettlements = filterItemsByDateRange(
+    settlements.filter((s) => !s.isDeleted),
+    dateRange
+  );
 
-  const totalExpenseAmount = filteredExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
-  const totalSettledAmount = filteredSettlements.reduce((sum, s) => sum + (s.amount || 0), 0);
+  // Isolate totals strictly by currency — never combine amounts across currencies
+  const expenseTotalsByCurr = new Map<string, number>();
+  filteredExpenses.forEach((e) => {
+    const c = normalizeCurrencyCode(e.currency || groupDefaultCurr);
+    expenseTotalsByCurr.set(c, (expenseTotalsByCurr.get(c) || 0) + (e.amount || 0));
+  });
+
+  const settlementTotalsByCurr = new Map<string, number>();
+  filteredSettlements.forEach((s) => {
+    const c = normalizeCurrencyCode(s.currency || groupDefaultCurr);
+    settlementTotalsByCurr.set(c, (settlementTotalsByCurr.get(c) || 0) + (s.amount || 0));
+  });
+
+  const expenseTotalsStr =
+    expenseTotalsByCurr.size > 0
+      ? Array.from(expenseTotalsByCurr.entries())
+          .map(([curr, amt]) => formatCurrency(amt, curr))
+          .join(' + ')
+      : formatCurrency(0, groupDefaultCurr);
+
+  const settlementTotalsStr =
+    settlementTotalsByCurr.size > 0
+      ? Array.from(settlementTotalsByCurr.entries())
+          .map(([curr, amt]) => formatCurrency(amt, curr))
+          .join(' + ')
+      : formatCurrency(0, groupDefaultCurr);
 
   const lines: string[] = [
     `📊 ${group.name.toUpperCase()} — FINANCIAL REPORT`,
     `Date Range: ${dateRange === 'all' ? 'All time' : dateRange.replace('_', ' ')}`,
     `Generated: ${new Date().toLocaleDateString()}`,
     `----------------------------------------`,
-    `Total Expenses: ${formatCurrency(totalExpenseAmount, group.currency)} (${filteredExpenses.length} transactions)`,
-    `Total Settled: ${formatCurrency(totalSettledAmount, group.currency)} (${filteredSettlements.length} payments)`,
+    `Total Expenses: ${expenseTotalsStr} (${filteredExpenses.length} transactions)`,
+    `Total Settled: ${settlementTotalsStr} (${filteredSettlements.length} payments)`,
     `Members (${members.length}): ${members.map((m) => m.userName).join(', ')}`,
     `----------------------------------------`,
     `Recent Expenses:`,
   ];
 
   filteredExpenses.slice(0, 10).forEach((e) => {
-    const payer = memberNameMap.get(e.paidBy) || e.paidBy;
+    const expCurr = normalizeCurrencyCode(e.currency || groupDefaultCurr);
+    const payer = formatExportPayers(e, memberNameMap, groupDefaultCurr);
     const date = new Date(e.createdAt).toLocaleDateString();
-    lines.push(`• ${date} — ${e.description}: ${formatCurrency(e.amount, group.currency)} (Paid by ${payer})`);
+    lines.push(`• ${date} — ${e.description}: ${formatCurrency(e.amount, expCurr)} (Paid by ${payer})`);
   });
 
   if (filteredExpenses.length > 10) {
@@ -202,26 +266,30 @@ export function generateAllUserDataCsv(
   expenses: (Expense & { groupName?: string; isPersonal?: boolean })[],
   userId: string
 ): string {
+  const activeExpenses = expenses.filter((e) => !e.isDeleted);
   const lines: string[] = [];
 
   lines.push(`"SPLITWISER COMPLETE FINANCIAL EXPORT"`);
   lines.push(`"Export Generated",${escapeCsvField(new Date().toLocaleString())}`);
-  lines.push(`"Total Expenses",${expenses.length}`);
+  lines.push(`"Total Expenses",${activeExpenses.length}`);
   lines.push('');
   lines.push(
     `"Date","Description","Type","Group / Ledger","Amount","Currency","Paid By Me","My Share","Category"`
   );
 
-  expenses.forEach((e) => {
+  activeExpenses.forEach((e) => {
     const dateStr = new Date(e.createdAt).toLocaleDateString();
     const typeStr = e.isPersonal ? 'Personal' : 'Group';
-    const isPayer = e.paidBy === userId;
+    const expCurr = normalizeCurrencyCode(e.currency || 'INR');
+    const decimals = getCurrencyDecimals(expCurr);
+    const myPaidAmount = getUserPaidInExpense(e, userId);
+    const isPayer = myPaidAmount > 0;
     const mySplit = e.splits?.find((s) => s.userId === userId);
     const myShareAmount = mySplit
-      ? mySplit.amount.toFixed(2)
+      ? mySplit.amount.toFixed(decimals)
       : isPayer
-      ? e.amount.toFixed(2)
-      : '0.00';
+      ? myPaidAmount.toFixed(decimals)
+      : (0).toFixed(decimals);
 
     lines.push(
       [
@@ -229,8 +297,8 @@ export function generateAllUserDataCsv(
         escapeCsvField(e.description),
         escapeCsvField(typeStr),
         escapeCsvField(e.groupName || 'Personal'),
-        escapeCsvField(e.amount.toFixed(2)),
-        escapeCsvField(e.currency || 'INR'),
+        escapeCsvField((e.amount || 0).toFixed(decimals)),
+        escapeCsvField(expCurr),
         escapeCsvField(isPayer ? 'Yes' : 'No'),
         escapeCsvField(myShareAmount),
         escapeCsvField(e.tags?.[0] || 'General'),

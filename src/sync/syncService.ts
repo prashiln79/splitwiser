@@ -18,6 +18,7 @@ import { upsertRemoteExpenses } from '../repositories/expenseRepository';
 import { upsertRemoteSettlements } from '../repositories/settlementRepository';
 import { upsertRemoteGroups, upsertRemoteMembers } from '../repositories/groupRepository';
 import { Expense, Settlement, Group, GroupMember } from '../types';
+import { normalizeCurrencyCode } from '../utils/currency';
 
 // Overlap window in ms to avoid missing records at cursor boundary
 const SYNC_OVERLAP_MS = 5 * 60 * 1000; // 5 minutes
@@ -213,6 +214,7 @@ class SyncService {
             fromUserName: data.fromUserName,
             toUserName: data.toUserName,
             amount: data.amount,
+            currency: data.currency ? normalizeCurrencyCode(data.currency) : 'INR',
             status: data.status ?? 'completed',
             note: data.note,
             createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),

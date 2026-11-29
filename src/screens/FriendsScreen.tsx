@@ -29,7 +29,11 @@ import * as Haptics from 'expo-haptics';
 import { getLocalGroups, getLocalGroupMembers } from '../repositories/groupRepository';
 import { getGroupExpensesLocal } from '../repositories/expenseRepository';
 import { getGroupSettlementsLocal } from '../repositories/settlementRepository';
-import { getLocalFriendships, getDirectExpensesLocal, getDirectSettlementsLocal } from '../repositories/friendRepository';
+import {
+  getLocalFriendships,
+  getAllDirectExpensesForUserLocal,
+  getAllDirectSettlementsForUserLocal,
+} from '../repositories/friendRepository';
 import { getGroups, getGroupMembers } from '../services/groups';
 import { getGroupExpenses } from '../services/expenses';
 import { networkMonitor } from '../sync/networkMonitor';
@@ -67,9 +71,11 @@ export const FriendsScreen = ({ navigation }: any) => {
   const loadLocalFriends = useCallback(async () => {
     if (!user) return;
     try {
-      const [groups, friendships] = await Promise.all([
+      const [groups, friendships, directExpenses, directSettlements] = await Promise.all([
         getLocalGroups(user.uid),
         getLocalFriendships(user.uid),
+        getAllDirectExpensesForUserLocal(user.uid),
+        getAllDirectSettlementsForUserLocal(user.uid),
       ]);
 
       const groupsWithData = await Promise.all(
@@ -98,8 +104,8 @@ export const FriendsScreen = ({ navigation }: any) => {
         groupsWithData,
         user.uid,
         explicitFriends,
-        [],
-        []
+        directExpenses,
+        directSettlements
       );
 
       setFriends(computed);
@@ -117,8 +123,12 @@ export const FriendsScreen = ({ navigation }: any) => {
       await loadLocalFriends();
 
       if (networkMonitor.isCurrentlyOnline()) {
-        const groups = await getGroups(user.uid);
-        const friendships = await getLocalFriendships(user.uid);
+        const [groups, friendships, directExpenses, directSettlements] = await Promise.all([
+          getGroups(user.uid),
+          getLocalFriendships(user.uid),
+          getAllDirectExpensesForUserLocal(user.uid),
+          getAllDirectSettlementsForUserLocal(user.uid),
+        ]);
 
         const groupsWithData = await Promise.all(
           groups.map(async (group) => {
@@ -149,7 +159,13 @@ export const FriendsScreen = ({ navigation }: any) => {
         }));
 
         setFriends(
-          computeFriendBalances(groupsWithData, user.uid, explicitFriends, [], [])
+          computeFriendBalances(
+            groupsWithData,
+            user.uid,
+            explicitFriends,
+            directExpenses,
+            directSettlements
+          )
         );
       }
     } catch (error) {

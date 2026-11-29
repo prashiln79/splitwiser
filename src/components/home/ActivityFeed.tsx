@@ -11,6 +11,7 @@ import * as Haptics from 'expo-haptics';
 import { Expense } from '../../types';
 import { useAppTheme } from '../../theme';
 import { formatCurrency } from '../../utils/currency';
+import { getUserNetImpactInExpense, getCurrencyMinUnit } from '../../utils/balanceCalculator';
 import { CategoryIcon } from '../common/CategoryIcon';
 
 export type FeedExpense = Expense & {
@@ -109,11 +110,13 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
         {recentExpenses.map((expense, idx) => {
           const expCurrency = expense.currency || 'INR';
           const isPersonal = Boolean(expense.isPersonal);
-          const isPayerMe = expense.paidBy === currentUserId;
-          const mySplit = expense.splits?.find((s) => s.userId === currentUserId);
-          const myShare = mySplit?.amount ?? 0;
-          const lentAmount = isPayerMe ? Math.max(0, expense.amount - myShare) : 0;
-          const borrowedAmount = !isPayerMe ? myShare : 0;
+          const { paid: myPaid, net } = currentUserId
+            ? getUserNetImpactInExpense(expense, currentUserId)
+            : { paid: 0, net: 0 };
+          const minUnit = getCurrencyMinUnit(expCurrency);
+          const lentAmount = net >= minUnit ? net : 0;
+          const borrowedAmount = net <= -minUnit ? Math.abs(net) : 0;
+          const isSettledPaid = lentAmount === 0 && borrowedAmount === 0 && myPaid >= minUnit;
           const dateStr = formatFeedDate(expense.createdAt);
 
           const isLast = idx === recentExpenses.length - 1;
@@ -172,27 +175,25 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
                   <Text style={[styles.amountText, { color: colors.textPrimary }]}>
                     {formatCurrency(expense.amount, expCurrency)}
                   </Text>
-                ) : isPayerMe ? (
-                  lentAmount > 0 ? (
-                    <>
-                      <Text style={[styles.amountLabel, { color: colors.income }]}>you lent</Text>
-                      <Text style={[styles.amountText, { color: colors.income }]}>
-                        +{formatCurrency(lentAmount, expCurrency)}
-                      </Text>
-                    </>
-                  ) : (
-                    <>
-                      <Text style={[styles.amountLabel, { color: colors.textMuted }]}>you paid</Text>
-                      <Text style={[styles.amountText, { color: colors.textPrimary }]}>
-                        {formatCurrency(expense.amount, expCurrency)}
-                      </Text>
-                    </>
-                  )
+                ) : lentAmount > 0 ? (
+                  <>
+                    <Text style={[styles.amountLabel, { color: colors.income }]}>you lent</Text>
+                    <Text style={[styles.amountText, { color: colors.income }]}>
+                      +{formatCurrency(lentAmount, expCurrency)}
+                    </Text>
+                  </>
                 ) : borrowedAmount > 0 ? (
                   <>
                     <Text style={[styles.amountLabel, { color: colors.expense }]}>you borrowed</Text>
                     <Text style={[styles.amountText, { color: colors.expense }]}>
                       -{formatCurrency(borrowedAmount, expCurrency)}
+                    </Text>
+                  </>
+                ) : isSettledPaid ? (
+                  <>
+                    <Text style={[styles.amountLabel, { color: colors.textMuted }]}>you paid</Text>
+                    <Text style={[styles.amountText, { color: colors.textPrimary }]}>
+                      {formatCurrency(myPaid, expCurrency)}
                     </Text>
                   </>
                 ) : (

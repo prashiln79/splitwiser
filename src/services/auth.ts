@@ -794,6 +794,21 @@ export async function migrateAnonymousDataToExistingGoogleAccount(
         updates.splits = updatedSplits;
         needsUpdate = true;
       }
+      if (Array.isArray(expData.tags)) {
+        let tagChanged = false;
+        const prefix = `payer:${anonymousUid}:`;
+        const updatedTags = expData.tags.map((t: any) => {
+          if (typeof t === 'string' && t.startsWith(prefix)) {
+            tagChanged = true;
+            return `payer:${googleUid}:${t.slice(prefix.length)}`;
+          }
+          return t;
+        });
+        if (tagChanged) {
+          updates.tags = updatedTags;
+          needsUpdate = true;
+        }
+      }
 
       if (needsUpdate) {
         await updateDoc(doc(db, 'splitwiser', 'data', 'groups', groupId, 'expenses', expDoc.id), updates);

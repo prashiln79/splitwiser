@@ -1,5 +1,70 @@
 import { Expense, GroupMember, OptimizedSettlement, FriendBalance, Settlement, CurrencyConversionRecord } from '../types';
-import { normalizeCurrencyCode, fromMinorUnit } from './currency';
+import { normalizeCurrencyCode, fromMinorUnit, getCurrencyDecimals } from './currency';
+
+export function roundToCurrency(amount: number, currency?: string): number {
+  const decimals = getCurrencyDecimals(currency);
+  const factor = Math.pow(10, decimals);
+  return Math.round((Number(amount) || 0) * factor) / factor;
+}
+
+export function getCurrencyMinUnit(currency?: string): number {
+  const decimals = getCurrencyDecimals(currency);
+  return 1 / Math.pow(10, decimals);
+}
+
+/**
+ * Single source of truth for resolving payer contributions of any expense
+ * (supports both single-payer and multi-payer `payer:<uid>:<amount>` encodings).
+ */
+export function parseExpensePayers(expense: Expense): { userId: string; amount: number }[] {
+  const payerTags = expense.tags?.filter((t) => typeof t === 'string' && t.startsWith('payer:')) || [];
+  if (payerTags.length > 0) {
+    const byUser = new Map<string, number>();
+    for (const pt of payerTags) {
+      const parts = pt.split(':');
+      const uid = parts[1]?.trim();
+      const amt = parseFloat(parts[2] || '0');
+      if (uid && !isNaN(amt) && isFinite(amt) && amt > 0) {
+        byUser.set(uid, (byUser.get(uid) || 0) + amt);
+      }
+    }
+    if (byUser.size > 0) {
+      return Array.from(byUser.entries()).map(([userId, amount]) => ({ userId, amount }));
+    }
+  }
+  const fallbackPayer = expense.paidBy && expense.paidBy !== '__MULTIPLE__'
+    ? expense.paidBy
+    : expense.createdBy;
+  if (!fallbackPayer || fallbackPayer === '__MULTIPLE__') return [];
+  return [{ userId: fallbackPayer, amount: Number(expense.amount) || 0 }];
+}
+
+export function getUserPaidInExpense(expense: Expense, userId: string): number {
+  if (!userId) return 0;
+  return parseExpensePayers(expense)
+    .filter((p) => p.userId === userId)
+    .reduce((sum, p) => sum + p.amount, 0);
+}
+
+export function getUserShareInExpense(expense: Expense, userId: string): number {
+  if (!userId || !Array.isArray(expense.splits)) return 0;
+  return expense.splits
+    .filter((s) => s.userId === userId)
+    .reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+}
+
+export function getUserNetImpactInExpense(
+  expense: Expense,
+  userId: string
+): { paid: number; share: number; net: number } {
+  const paid = getUserPaidInExpense(expense, userId);
+  const share = getUserShareInExpense(expense, userId);
+  return {
+    paid,
+    share,
+    net: roundToCurrency(paid - share, expense.currency),
+  };
+}
 
 // ─── Debt Minimization (preserved from balanceCalculator.js) ──────────────────
 
@@ -20,14 +85,11 @@ export function computeNetBalances(
   expenses.forEach((expense) => {
     if (expense.isDeleted) return;
 
-    // Check if multiple payers are encoded in tags (e.g. payer:userId:amount)
-    const payerTags = expense.tags?.filter((t) => t.startsWith('payer:')) || [];
+    const payerTags = expense.tags?.filter((t) => typeof t === 'string' && t.startsWith('payer:')) || [];
     if (payerTags.length > 0) {
-      payerTags.forEach((pt) => {
-        const parts = pt.split(':');
-        const pUid = parts[1];
-        const pAmt = parseFloat(parts[2]) || 0;
-        balances.set(pUid, (balances.get(pUid) ?? 0) + pAmt);
+      const payers = parseExpensePayers(expense);
+      payers.forEach((p) => {
+        balances.set(p.userId, (balances.get(p.userId) ?? 0) + p.amount);
       });
       expense.splits.forEach((split) => {
         balances.set(split.userId, (balances.get(split.userId) ?? 0) - split.amount);
@@ -36,7 +98,7 @@ export function computeNetBalances(
     }
 
     const payerId = expense.paidBy || expense.createdBy;
-    if (!payerId) return;
+    if (!payerId || payerId === '__MULTIPLE__') return;
 
     expense.splits.forEach((split) => {
       if (split.userId === payerId) return; // payer doesn't owe themselves
@@ -139,15 +201,17 @@ export function optimizeSettlements(
 ): OptimizedSettlement[] {
   const memberMap = new Map(members.map((m) => [m.userId, m.userName]));
   const normCurrency = normalizeCurrencyCode(currency);
+  const minUnit = getCurrencyMinUnit(normCurrency);
+  const halfUnit = minUnit / 2;
 
   // Separate creditors (positive balance) from debtors (negative balance)
   const creditors: { userId: string; amount: number }[] = [];
   const debtors: { userId: string; amount: number }[] = [];
 
   balances.forEach((balance, userId) => {
-    const rounded = Math.round(balance * 100) / 100;
-    if (rounded >= 0.01) creditors.push({ userId, amount: rounded });
-    else if (rounded <= -0.01) debtors.push({ userId, amount: Math.abs(rounded) });
+    const rounded = roundToCurrency(balance, normCurrency);
+    if (rounded >= minUnit) creditors.push({ userId, amount: rounded });
+    else if (rounded <= -minUnit) debtors.push({ userId, amount: Math.abs(rounded) });
   });
 
   const settlements: OptimizedSettlement[] = [];
@@ -158,22 +222,24 @@ export function optimizeSettlements(
   while (i < debtors.length && j < creditors.length) {
     const debtor = debtors[i];
     const creditor = creditors[j];
-    const amount = Math.min(debtor.amount, creditor.amount);
+    const amount = roundToCurrency(Math.min(debtor.amount, creditor.amount), normCurrency);
 
-    settlements.push({
-      fromUserId: debtor.userId,
-      toUserId: creditor.userId,
-      fromUserName: memberMap.get(debtor.userId) ?? 'Unknown',
-      toUserName: memberMap.get(creditor.userId) ?? 'Unknown',
-      amount: Math.round(amount * 100) / 100,
-      currency: normCurrency,
-    });
+    if (amount >= minUnit) {
+      settlements.push({
+        fromUserId: debtor.userId,
+        toUserId: creditor.userId,
+        fromUserName: memberMap.get(debtor.userId) ?? 'Unknown',
+        toUserName: memberMap.get(creditor.userId) ?? 'Unknown',
+        amount,
+        currency: normCurrency,
+      });
+    }
 
-    debtor.amount = Math.round((debtor.amount - amount) * 100) / 100;
-    creditor.amount = Math.round((creditor.amount - amount) * 100) / 100;
+    debtor.amount = roundToCurrency(debtor.amount - amount, normCurrency);
+    creditor.amount = roundToCurrency(creditor.amount - amount, normCurrency);
 
-    if (debtor.amount < 0.005) i++;
-    if (creditor.amount < 0.005) j++;
+    if (debtor.amount < halfUnit) i++;
+    if (creditor.amount < halfUnit) j++;
   }
 
   return settlements;
@@ -211,40 +277,38 @@ export function getDirectPairwiseSettlements(
   expenses.forEach((e) => {
     if (e.isDeleted) return;
 
-    // Support multiple payers encoded in tags (payer:userId:amount)
-    const payerTags = e.tags?.filter((t) => t.startsWith('payer:')) || [];
-    if (payerTags.length > 0) {
-      payerTags.forEach((pt) => {
-        const parts = pt.split(':');
-        const pUid = parts[1];
-        const pAmt = parseFloat(parts[2]) || 0;
-        if (pAmt <= 0 || !e.amount) return;
-        const payerFraction = pAmt / e.amount;
+    const payers = parseExpensePayers(e);
+    if (payers.length === 0 || !e.amount) return;
 
+    if (payers.length > 1 || e.paidBy === '__MULTIPLE__') {
+      payers.forEach((p) => {
+        if (p.amount <= 0) return;
+        const payerFraction = p.amount / e.amount;
         e.splits.forEach((s) => {
-          if (s.userId === pUid) return;
+          if (s.userId === p.userId) return;
           const shareOwedToPayer = s.amount * payerFraction;
-          const key = getPairKey(s.userId, pUid);
-          const isSmallerUser = s.userId < pUid;
+          const key = getPairKey(s.userId, p.userId);
+          const isSmallerDebtor = s.userId < p.userId;
           const current = pairDebts.get(key) || 0;
-          pairDebts.set(key, current + (isSmallerUser ? shareOwedToPayer : -shareOwedToPayer));
+          pairDebts.set(key, current + (isSmallerDebtor ? shareOwedToPayer : -shareOwedToPayer));
         });
       });
       return;
     }
 
-    const payer = e.paidBy;
+    const payer = payers[0].userId;
     e.splits.forEach((s) => {
       if (s.userId === payer) return;
       const key = getPairKey(s.userId, payer);
-      const isSmallerPayer = s.userId < payer;
+      const isSmallerDebtor = s.userId < payer;
       const current = pairDebts.get(key) || 0;
-      pairDebts.set(key, current + (isSmallerPayer ? s.amount : -s.amount));
+      pairDebts.set(key, current + (isSmallerDebtor ? s.amount : -s.amount));
     });
   });
 
   // 2. Process recorded settlements
   settlements.forEach((s) => {
+    if (s.isDeleted) return;
     const key = getPairKey(s.fromUserId, s.toUserId);
     const isSmallerPayer = s.fromUserId < s.toUserId;
     const current = pairDebts.get(key) || 0;
@@ -254,10 +318,11 @@ export function getDirectPairwiseSettlements(
   // 3. Convert to settlements list
   const results: OptimizedSettlement[] = [];
   const normCurrency = normalizeCurrencyCode(currency);
+  const minUnit = getCurrencyMinUnit(normCurrency);
   pairDebts.forEach((val, key) => {
     const [u1, u2] = key.split('::');
-    const rounded = Math.round(val * 100) / 100;
-    if (rounded >= 0.01) {
+    const rounded = roundToCurrency(val, normCurrency);
+    if (rounded >= minUnit) {
       results.push({
         fromUserId: u1,
         fromUserName: memberMap.get(u1) || 'Unknown',
@@ -266,7 +331,7 @@ export function getDirectPairwiseSettlements(
         amount: rounded,
         currency: normCurrency,
       });
-    } else if (rounded <= -0.01) {
+    } else if (rounded <= -minUnit) {
       results.push({
         fromUserId: u2,
         fromUserName: memberMap.get(u2) || 'Unknown',
@@ -320,15 +385,28 @@ export function calculateGroupSettlementsByCurrency(
         results.set(curr, list);
       }
     } else {
-      const currExpenses = expenses.filter(
-        (e) => normalizeCurrencyCode(e.currency || 'INR') === curr
+      const hasConvForCurr = conversions.some(
+        (c) =>
+          !c.isDeleted &&
+          (normalizeCurrencyCode(c.sourceCurrency) === curr ||
+            normalizeCurrencyCode(c.targetCurrency) === curr)
       );
-      const currSettlements = settlements.filter(
-        (s) => normalizeCurrencyCode(s.currency || 'INR') === curr
-      );
-      const list = getDirectPairwiseSettlements(currExpenses, members, currSettlements, curr);
-      if (list.length > 0) {
-        results.set(curr, list);
+      if (hasConvForCurr) {
+        const list = optimizeSettlements(balanceMap, members, curr);
+        if (list.length > 0) {
+          results.set(curr, list);
+        }
+      } else {
+        const currExpenses = expenses.filter(
+          (e) => !e.isDeleted && normalizeCurrencyCode(e.currency || 'INR') === curr
+        );
+        const currSettlements = settlements.filter(
+          (s) => !s.isDeleted && normalizeCurrencyCode(s.currency || 'INR') === curr
+        );
+        const list = getDirectPairwiseSettlements(currExpenses, members, currSettlements, curr);
+        if (list.length > 0) {
+          results.set(curr, list);
+        }
       }
     }
   });
@@ -351,8 +429,9 @@ export function getUserCurrencyBalances(
   const list: { currency: string; balance: number }[] = [];
   byCurrency.forEach((balMap, currency) => {
     const bal = balMap.get(userId) || 0;
-    if (Math.abs(bal) >= 0.005) {
-      list.push({ currency, balance: Math.round(bal * 100) / 100 });
+    const halfUnit = getCurrencyMinUnit(currency) / 2;
+    if (Math.abs(bal) >= halfUnit) {
+      list.push({ currency, balance: roundToCurrency(bal, currency) });
     }
   });
   return list;
@@ -442,7 +521,8 @@ export function computeDetailedFriendBalance(
         type: 'expense',
         description: exp.description,
         amount: exp.amount,
-        paidBy: currentUserId,
+        currency: exp.currency,
+        paidBy: '__MULTIPLE__',
         payerName: 'Multiple people',
         date: exp.createdAt instanceof Date ? exp.createdAt : new Date(exp.createdAt),
         groupId: null,
@@ -561,7 +641,8 @@ export function computeDetailedFriendBalance(
             type: 'expense',
             description: exp.description,
             amount: exp.amount,
-            paidBy: currentUserId,
+            currency: exp.currency,
+            paidBy: '__MULTIPLE__',
             payerName: 'Multiple people',
             date: exp.createdAt instanceof Date ? exp.createdAt : new Date(exp.createdAt),
             groupId,
@@ -708,21 +789,33 @@ export function computeFriendBalances(
     });
   });
 
+  // Helper to apply bilateral deltas between two users from a multi-payer or single-payer expense
+  const accumulateExpensePairs = (
+    exp: Expense,
+    onDelta: (friendId: string, contribution: number) => void
+  ) => {
+    if (exp.isDeleted || !exp.amount) return;
+    const payers = parseExpensePayers(exp);
+    if (payers.length === 0) return;
+
+    payers.forEach((p) => {
+      if (p.amount <= 0) return;
+      const fraction = p.amount / exp.amount;
+      exp.splits.forEach((s) => {
+        if (s.userId === p.userId) return;
+        const owedToPayer = s.amount * fraction;
+        if (p.userId === currentUserId && s.userId !== currentUserId) {
+          onDelta(s.userId, owedToPayer);
+        } else if (p.userId !== currentUserId && s.userId === currentUserId) {
+          onDelta(p.userId, -owedToPayer);
+        }
+      });
+    });
+  };
+
   // 2. Add Direct Expenses
   allDirectExpenses.forEach((exp) => {
-    if (exp.isDeleted) return;
-    const payerId = exp.paidBy || exp.createdBy;
-    const payerIsMe = payerId === currentUserId;
-
-    exp.splits.forEach((split) => {
-      const otherId = payerIsMe ? split.userId : payerId;
-      if (otherId === currentUserId) return;
-
-      const myShare = exp.splits.find((s) => s.userId === currentUserId)?.amount ?? 0;
-      const otherShare = split.amount;
-
-      const contribution = payerIsMe ? otherShare : -myShare;
-
+    accumulateExpensePairs(exp, (otherId, contribution) => {
       if (!friendMap.has(otherId)) {
         friendMap.set(otherId, {
           userName: 'Friend',
@@ -731,7 +824,6 @@ export function computeFriendBalances(
           groups: new Map(),
         });
       }
-
       const f = friendMap.get(otherId)!;
       f.netBalance += contribution;
       f.directBalance += contribution;
@@ -768,30 +860,7 @@ export function computeFriendBalances(
     const memberMap = new Map(members.map((m) => [m.userId, m.userName]));
 
     expenses.forEach((expense) => {
-      if (expense.isDeleted) return;
-      const payerId = expense.paidBy || expense.createdBy;
-      if (!payerId) return;
-
-      const payerIsMe = payerId === currentUserId;
-
-      expense.splits.forEach((split) => {
-        if (split.userId === payerId) return;
-        const memberIsMe = split.userId === currentUserId;
-        const amount = split.amount;
-
-        let friendId: string;
-        let contribution: number;
-
-        if (payerIsMe && !memberIsMe) {
-          friendId = split.userId;
-          contribution = amount;
-        } else if (!payerIsMe && memberIsMe) {
-          friendId = payerId;
-          contribution = -amount;
-        } else {
-          return;
-        }
-
+      accumulateExpensePairs(expense, (friendId, contribution) => {
         const groupMember = members?.find((m) => m.userId === friendId);
         if (!friendMap.has(friendId)) {
           friendMap.set(friendId, {

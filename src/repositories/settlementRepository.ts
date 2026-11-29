@@ -3,7 +3,8 @@ import { getDatabase } from '../db/sqlite';
 import { Settlement, SettlementStatus, SyncStatus } from '../types';
 import { syncQueue } from '../sync/syncQueue';
 import { dispatchNotificationEvent } from '../services/notificationService';
-import { formatCurrency, normalizeCurrencyCode } from '../utils/currency';
+import { formatCurrency, normalizeCurrencyCode, isValidFinancialAmount } from '../utils/currency';
+import { roundToCurrency } from '../utils/balanceCalculator';
 
 export interface LocalSettlementRow {
   id: string;
@@ -54,10 +55,22 @@ export async function recordSettlementLocal(
   currency: string = 'INR',
   note?: string
 ): Promise<Settlement> {
+  if (!fromUserId || !toUserId) {
+    throw new Error('Both payer and recipient are required.');
+  }
+  if (fromUserId === toUserId) {
+    throw new Error('Payer and recipient cannot be the same member.');
+  }
+  const normCurrency = normalizeCurrencyCode(currency);
+  const roundedAmount = roundToCurrency(amount, normCurrency);
+  const amountValidation = isValidFinancialAmount(roundedAmount, normCurrency);
+  if (!amountValidation.isValid) {
+    throw new Error(amountValidation.errorMessage || 'Invalid settlement amount.');
+  }
+
   const database = await getDatabase();
   const id = Crypto.randomUUID();
   const now = Date.now();
-  const normCurrency = normalizeCurrencyCode(currency);
 
   const settlement: Settlement = {
     id,
@@ -66,7 +79,7 @@ export async function recordSettlementLocal(
     toUserId,
     fromUserName,
     toUserName,
-    amount,
+    amount: roundedAmount,
     currency: normCurrency,
     status: 'completed',
     createdAt: new Date(now),
@@ -77,8 +90,8 @@ export async function recordSettlementLocal(
 
   await database.runAsync(
     `INSERT INTO local_settlements (
-      id, group_id, from_user_id, to_user_id, from_user_name, to_user_name, amount, currency, status, note, created_at, sync_status, is_deleted
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, 'pending', 0)`,
+      id, group_id, from_user_id, to_user_id, from_user_name, to_user_name, amount, currency, status, note, created_at, updated_at, sync_status, is_deleted
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, 'pending', 0)`,
     [
       id,
       groupId,
@@ -86,9 +99,10 @@ export async function recordSettlementLocal(
       toUserId,
       fromUserName,
       toUserName,
-      amount,
+      roundedAmount,
       normCurrency,
       note ?? null,
+      now,
       now,
     ]
   );
@@ -100,7 +114,7 @@ export async function recordSettlementLocal(
     toUserId,
     fromUserName,
     toUserName,
-    amount,
+    amount: roundedAmount,
     currency: normCurrency,
     status: 'completed',
     note: note ?? null,

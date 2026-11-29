@@ -195,6 +195,74 @@ export async function getDirectSettlementsLocal(uid1: string, uid2: string): Pro
     fromUserName: row.from_user_name,
     toUserName: row.to_user_name,
     amount: row.amount,
+    currency: row.currency || 'INR',
+    status: row.status,
+    note: row.note ?? undefined,
+    createdAt: new Date(row.created_at),
+    syncStatus: row.sync_status,
+    isDeleted: Boolean(row.is_deleted),
+  }));
+}
+
+/**
+ * Reads all direct (1-on-1) expenses involving a user across all friendships from SQLite.
+ */
+export async function getAllDirectExpensesForUserLocal(uid: string): Promise<Expense[]> {
+  const database = await getDatabase();
+  const rows = await database.getAllAsync<any>(
+    `SELECT * FROM local_expenses
+     WHERE is_deleted = 0 AND group_id LIKE 'direct_%'
+     ORDER BY created_at DESC`
+  );
+
+  return rows
+    .map((row: any) => ({
+      id: row.id,
+      groupId: row.group_id,
+      createdBy: row.created_by,
+      paidBy: row.paid_by,
+      description: row.description,
+      amount: row.amount,
+      splits: JSON.parse(row.splits_json || '[]'),
+      splitType: row.split_type,
+      currency: row.currency || 'INR',
+      tags: JSON.parse(row.tags_json || '[]'),
+      createdAt: new Date(row.created_at),
+      updatedAt: new Date(row.updated_at),
+      syncStatus: row.sync_status,
+      isDeleted: Boolean(row.is_deleted),
+    }))
+    .filter(
+      (e: Expense) =>
+        e.paidBy === uid ||
+        e.createdBy === uid ||
+        e.splits.some((s) => s.userId === uid)
+    );
+}
+
+/**
+ * Reads all direct settlements involving a user across all friendships from SQLite.
+ */
+export async function getAllDirectSettlementsForUserLocal(uid: string): Promise<Settlement[]> {
+  const database = await getDatabase();
+  const rows = await database.getAllAsync<any>(
+    `SELECT * FROM local_settlements
+     WHERE is_deleted = 0
+       AND group_id LIKE 'direct_%'
+       AND (from_user_id = ? OR to_user_id = ?)
+     ORDER BY created_at DESC`,
+    [uid, uid]
+  );
+
+  return rows.map((row: any) => ({
+    id: row.id,
+    groupId: row.group_id,
+    fromUserId: row.from_user_id,
+    toUserId: row.to_user_id,
+    fromUserName: row.from_user_name,
+    toUserName: row.to_user_name,
+    amount: row.amount,
+    currency: row.currency || 'INR',
     status: row.status,
     note: row.note ?? undefined,
     createdAt: new Date(row.created_at),

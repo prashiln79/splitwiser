@@ -90,6 +90,7 @@ import {
   getDefaultCurrency,
   normalizeCurrencyCode,
   getCurrencySymbol,
+  getCurrencyDecimals,
 } from '../utils/currency';
 import { APP_LIMITS } from '../constants/limits';
 import { PayerSelectionModal } from '../components/expense/PayerSelectionModal';
@@ -113,6 +114,8 @@ import {
   distributeCentsByPercentages,
   calculateAdjustmentSplits,
   calculateItemizedSplits,
+  inferShareRatiosFromAmounts,
+  validatePercentages,
 } from '../utils/splitMath';
 
 interface CategoryPickerItem {
@@ -377,27 +380,56 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
 
       // If editing an existing expense, prefill splits & payers
       if (expenseToEdit && expenseToEdit.splits && expenseToEdit.splits.length > 0) {
+        const editCurrency = expenseToEdit.currency
+          ? normalizeCurrencyCode(expenseToEdit.currency)
+          : currencyCode;
+        const editDecimals = getCurrencyDecimals(editCurrency);
+
         if (expenseToEdit.splitType === 'equal') {
           normalizedList.forEach((m) => {
             initSelected[m.userId] = expenseToEdit.splits.some((s: any) => s.userId === m.userId);
           });
         } else if (expenseToEdit.splitType === 'shares') {
-          normalizedList.forEach((m) => {
+          const minorAmounts = normalizedList.map((m) => {
             const found = expenseToEdit.splits.find((s: any) => s.userId === m.userId);
-            initShares[m.userId] = found ? '1' : '0';
+            return found ? toCents(found.amount, editCurrency) : 0;
+          });
+          const inferred = inferShareRatiosFromAmounts(minorAmounts);
+          normalizedList.forEach((m, idx) => {
+            initShares[m.userId] = String(inferred[idx] ?? 0);
           });
         } else if (expenseToEdit.splitType === 'unequal') {
           normalizedList.forEach((m) => {
             const found = expenseToEdit.splits.find((s: any) => s.userId === m.userId);
-            initExactAmounts[m.userId] = found ? String(found.amount) : '0.00';
+            initExactAmounts[m.userId] = found ? Number(found.amount).toFixed(editDecimals) : (0).toFixed(editDecimals);
           });
         } else if (expenseToEdit.splitType === 'percentage') {
           normalizedList.forEach((m) => {
             const found = expenseToEdit.splits.find((s: any) => s.userId === m.userId);
             if (found && expenseToEdit.amount > 0) {
-              initPercentages[m.userId] = String(Math.round((found.amount / expenseToEdit.amount) * 100));
+              const rawPct = (found.amount / expenseToEdit.amount) * 100;
+              initPercentages[m.userId] = String(Number(rawPct.toFixed(2)));
             } else {
               initPercentages[m.userId] = '0';
+            }
+          });
+        } else if (expenseToEdit.splitType === 'adjustment') {
+          const splitParticipantIds = new Set(expenseToEdit.splits.map((s: any) => s.userId));
+          const activeMembers = normalizedList.filter((m) => splitParticipantIds.has(m.userId));
+          const totalEditMinor = toCents(expenseToEdit.amount, editCurrency);
+          const baseMinorList = distributeCentsEqually(totalEditMinor, Math.max(1, activeMembers.length));
+          let activeIdx = 0;
+          normalizedList.forEach((m) => {
+            if (!splitParticipantIds.has(m.userId)) {
+              initSelected[m.userId] = false;
+              initAdjustments[m.userId] = (0).toFixed(editDecimals);
+            } else {
+              initSelected[m.userId] = true;
+              const found = expenseToEdit.splits.find((s: any) => s.userId === m.userId);
+              const actualMinor = found ? toCents(found.amount, editCurrency) : 0;
+              const diffMinor = actualMinor - (baseMinorList[activeIdx] ?? 0);
+              initAdjustments[m.userId] = fromCents(diffMinor, editCurrency).toFixed(editDecimals);
+              activeIdx++;
             }
           });
         }
@@ -603,10 +635,16 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
   }, [payerAmounts]);
 
   const handleAmountChange = (text: string) => {
+    const allowedDecimals = getCurrencyDecimals(currencyCode);
+    if (allowedDecimals === 0) {
+      const cleaned = text.replace(/[^0-9]/g, '');
+      setAmount(cleaned);
+      return;
+    }
     const cleaned = text.replace(/[^0-9.]/g, '');
     const parts = cleaned.split('.');
     if (parts.length > 2) return;
-    if (parts[1] && parts[1].length > 2) return;
+    if (parts[1] && parts[1].length > allowedDecimals) return;
     setAmount(cleaned);
   };
 
@@ -688,14 +726,17 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
       return;
     }
 
-    const totalExpenseCents = toCents(numericAmount);
+    const totalExpenseCents = toCents(numericAmount, currencyCode);
 
     if (!isPersonal && effectivePayerId === '__MULTIPLE__') {
-      const totalPaidCents = Object.values(payerAmounts).reduce((sum, v) => sum + toCents(v), 0);
+      const totalPaidCents = Object.values(payerAmounts).reduce(
+        (sum, v) => sum + toCents(v, currencyCode),
+        0
+      );
       if (totalPaidCents !== totalExpenseCents) {
         Alert.alert(
           'Payer Total Mismatch',
-          `The amounts entered for each payer sum to ${formatCents(totalPaidCents, currencySymbol)}, but total expense is ${formatCents(totalExpenseCents, currencySymbol)}.`
+          `The amounts entered for each payer sum to ${formatCents(totalPaidCents, currencySymbol, currencyCode)}, but total expense is ${formatCents(totalExpenseCents, currencySymbol, currencyCode)}.`
         );
         return;
       }
@@ -740,7 +781,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         const distributed = distributeCentsEqually(totalExpenseCents, included.length);
         splits = included.map((uid, i) => ({
           userId: uid,
-          amount: fromCents(distributed[i]),
+          amount: fromCents(distributed[i], currencyCode),
           type: 'equal',
         }));
       } else if (splitMethod === 'shares') {
@@ -757,48 +798,54 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           .filter((d) => d.cents > 0)
           .map((d) => ({
             userId: d.id,
-            amount: fromCents(d.cents),
+            amount: fromCents(d.cents, currencyCode),
             type: 'shares',
           }));
         finalSplitType = 'shares';
       } else if (splitMethod === 'unequal') {
-        const exactSumCents = Object.values(exactAmounts).reduce((sum, v) => sum + toCents(v), 0);
+        const exactSumCents = Object.values(exactAmounts).reduce(
+          (sum, v) => sum + toCents(v, currencyCode),
+          0
+        );
         if (Math.abs(exactSumCents - totalExpenseCents) !== 0) {
           throw new Error(
-            `Exact amounts sum to ${currencySymbol}${fromCents(exactSumCents).toFixed(2)}, but total is ${currencySymbol}${numericAmount.toFixed(2)}.`
+            `Exact amounts sum to ${formatCents(exactSumCents, currencySymbol, currencyCode)}, but total is ${formatCurrency(numericAmount, currencyCode)}.`
           );
         }
+        const invalidNeg = members.some((m) => toCents(exactAmounts[m.userId], currencyCode) < 0);
+        if (invalidNeg) {
+          throw new Error('Split amounts cannot be negative.');
+        }
         splits = members
-          .filter((m) => toCents(exactAmounts[m.userId]) > 0)
+          .filter((m) => toCents(exactAmounts[m.userId], currencyCode) > 0)
           .map((m) => ({
             userId: m.userId,
-            amount: fromCents(toCents(exactAmounts[m.userId])),
+            amount: fromCents(toCents(exactAmounts[m.userId], currencyCode), currencyCode),
             type: 'unequal',
           }));
         finalSplitType = 'unequal';
       } else if (splitMethod === 'percentage') {
-        if (Math.abs(percentageTotal - 100) > 0.05) {
-          throw new Error(
-            `Percentages must add up to 100%. Currently: ${percentageTotal.toFixed(1)}%`
-          );
-        }
         const pctList = members.map((m) => ({
           id: m.userId,
           pct: parseFloat(percentages[m.userId] || '0') || 0,
         }));
+        const pctValidation = validatePercentages(pctList);
+        if (!pctValidation.isValid) {
+          throw new Error(pctValidation.errorMessage || 'Percentages must add up to 100%.');
+        }
         const distributed = distributeCentsByPercentages(totalExpenseCents, pctList);
         splits = distributed
           .filter((d) => d.cents > 0)
           .map((d) => ({
             userId: d.id,
-            amount: fromCents(d.cents),
+            amount: fromCents(d.cents, currencyCode),
             type: 'percentage',
           }));
         finalSplitType = 'percentage';
       } else if (splitMethod === 'adjustment') {
         const adjMap: Record<string, number> = {};
         members.forEach((m) => {
-          adjMap[m.userId] = toCents(adjustments[m.userId] || '0');
+          adjMap[m.userId] = toCents(adjustments[m.userId] || '0', currencyCode);
         });
         const included = members.filter((m) => selectedMembers[m.userId]).map((m) => m.userId);
         const adjRes = calculateAdjustmentSplits(
@@ -813,7 +860,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           .filter((s) => s.cents > 0)
           .map((s) => ({
             userId: s.id,
-            amount: fromCents(s.cents),
+            amount: fromCents(s.cents, currencyCode),
             type: 'adjustment',
           }));
         finalSplitType = 'adjustment';
@@ -821,13 +868,13 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         const billItems = itemizedItems.map((it) => ({
           id: it.id,
           title: it.title,
-          amountCents: toCents(it.amount),
+          amountCents: toCents(it.amount, currencyCode),
           assignedMemberIds: it.assignedMemberIds,
         }));
         const itemRes = calculateItemizedSplits(
           billItems,
-          toCents(itemizedTax),
-          toCents(itemizedTip),
+          toCents(itemizedTax, currencyCode),
+          toCents(itemizedTip, currencyCode),
           members.map((m) => m.userId)
         );
         if (!itemRes.isValid) {
@@ -835,14 +882,14 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         }
         if (Math.abs(totalExpenseCents - itemRes.grandTotalCents) !== 0) {
           throw new Error(
-            `Itemized total (${currencySymbol}${fromCents(itemRes.grandTotalCents).toFixed(2)}) must equal expense amount (${currencySymbol}${numericAmount.toFixed(2)}).`
+            `Itemized total (${formatCents(itemRes.grandTotalCents, currencySymbol, currencyCode)}) must equal expense amount (${formatCurrency(numericAmount, currencyCode)}).`
           );
         }
         splits = members
           .filter((m) => itemRes.memberTotals[m.userId]?.totalCents > 0)
           .map((m) => ({
             userId: m.userId,
-            amount: fromCents(itemRes.memberTotals[m.userId].totalCents),
+            amount: fromCents(itemRes.memberTotals[m.userId].totalCents, currencyCode),
             type: 'itemized',
           }));
         finalSplitType = 'itemized';
@@ -853,12 +900,13 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
       if (sanitizedNotes) tags.push(`note:${sanitizedNotes}`);
       if (receiptImage) tags.push(`receipt:${receiptImage}`);
 
-      // Encode multiple payer tags if multiple people paid
+      // Encode multiple payer tags if multiple people paid (preserving currency precision)
+      const decimals = getCurrencyDecimals(currencyCode);
       if (!isPersonal && payerId === '__MULTIPLE__') {
         Object.entries(payerAmounts).forEach(([uid, val]) => {
           const amt = parseFloat(val || '0');
           if (amt > 0) {
-            tags.push(`payer:${uid}:${amt.toFixed(2)}`);
+            tags.push(`payer:${uid}:${amt.toFixed(decimals)}`);
           }
         });
       }
@@ -1830,6 +1878,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         payerAmounts={payerAmounts}
         totalAmount={numericAmount}
         currency={currencySymbol}
+        currencyCode={currencyCode}
         onSelectSinglePayer={(uid) => {
           setPayerId(uid);
           setPayerMode('single');
@@ -1849,6 +1898,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         currentUserId={user?.uid || ''}
         totalAmount={numericAmount}
         currency={currencySymbol}
+        currencyCode={currencyCode}
         initialSplitMethod={splitMethod}
         totalPaidAmount={payerId === '__MULTIPLE__' ? totalPaidAmount : numericAmount}
         initialData={{

@@ -18,7 +18,8 @@ import { X, Check, AlertCircle, RefreshCw, Users, User } from 'lucide-react-nati
 import * as Haptics from 'expo-haptics';
 import { GroupMember } from '../../types';
 import { MemberAvatar } from '../common/MemberAvatar';
-import { toCents, formatCents, distributeCentsEqually } from '../../utils/splitMath';
+import { toCents, fromCents, formatCents, distributeCentsEqually } from '../../utils/splitMath';
+import { getCurrencyDecimals } from '../../utils/currency';
 import { useAppTheme, ThemeColors } from '../../theme';
 
 interface PayerSelectionModalProps {
@@ -30,6 +31,7 @@ interface PayerSelectionModalProps {
   payerAmounts: Record<string, string>;
   totalAmount: number;
   currency: string;
+  currencyCode?: string;
   onSelectSinglePayer: (userId: string) => void;
   onConfirmMultiplePayers: (amounts: Record<string, string>) => void;
 }
@@ -43,6 +45,7 @@ export const PayerSelectionModal: React.FC<PayerSelectionModalProps> = ({
   payerAmounts,
   totalAmount,
   currency,
+  currencyCode,
   onSelectSinglePayer,
   onConfirmMultiplePayers,
 }) => {
@@ -97,11 +100,12 @@ export const PayerSelectionModal: React.FC<PayerSelectionModalProps> = ({
     }
   }, [visible, payerId, payerAmounts, members, currentUserId]);
 
-  const totalExpenseCents = toCents(totalAmount);
+  const decimals = getCurrencyDecimals(currencyCode);
+  const totalExpenseCents = toCents(totalAmount, currencyCode);
 
   const totalPaidCents = useMemo(() => {
-    return Object.values(localAmounts).reduce((sum, v) => sum + toCents(v), 0);
-  }, [localAmounts]);
+    return Object.values(localAmounts).reduce((sum, v) => sum + toCents(v, currencyCode), 0);
+  }, [localAmounts, currencyCode]);
 
   const diffCents = totalExpenseCents - totalPaidCents;
   const isBalanced = Math.abs(diffCents) === 0;
@@ -116,7 +120,7 @@ export const PayerSelectionModal: React.FC<PayerSelectionModalProps> = ({
     const distributed = distributeCentsEqually(totalExpenseCents, count);
     const updated: Record<string, string> = {};
     members.forEach((m, idx) => {
-      updated[m.userId] = (distributed[idx] / 100).toFixed(2);
+      updated[m.userId] = fromCents(distributed[idx], currencyCode).toFixed(decimals);
     });
     setLocalAmounts(updated);
   };
@@ -139,7 +143,7 @@ export const PayerSelectionModal: React.FC<PayerSelectionModalProps> = ({
       }
       Alert.alert(
         'Amounts Do Not Match',
-        `Total paid is ${formatCents(totalPaidCents, currency)}, but total expense is ${formatCents(totalExpenseCents, currency)}.`
+        `Total paid is ${formatCents(totalPaidCents, currency, currencyCode)}, but total expense is ${formatCents(totalExpenseCents, currency, currencyCode)}.`
       );
       return;
     }
@@ -203,7 +207,7 @@ export const PayerSelectionModal: React.FC<PayerSelectionModalProps> = ({
                 <Text style={styles.modalSubtitle}>
                   {mode === 'single'
                     ? 'Choose who paid for this expense'
-                    : `Expense Total: ${formatCents(totalExpenseCents, currency)}`}
+                    : `Expense Total: ${formatCents(totalExpenseCents, currency, currencyCode)}`}
                 </Text>
               </View>
               <TouchableOpacity
@@ -351,9 +355,9 @@ export const PayerSelectionModal: React.FC<PayerSelectionModalProps> = ({
                       <Text style={styles.validationText}>
                         Total paid:{' '}
                         <Text style={styles.validationValue}>
-                          {formatCents(totalPaidCents, currency)}
+                          {formatCents(totalPaidCents, currency, currencyCode)}
                         </Text>{' '}
-                        of {formatCents(totalExpenseCents, currency)}
+                        of {formatCents(totalExpenseCents, currency, currencyCode)}
                       </Text>
                     </View>
 
@@ -369,8 +373,8 @@ export const PayerSelectionModal: React.FC<PayerSelectionModalProps> = ({
                         <AlertCircle size={12} color="#E11D48" strokeWidth={2.5} />
                         <Text style={[styles.statusText, { color: '#E11D48' }]}>
                           {diffCents > 0
-                            ? `${formatCents(diffCents, currency)} left`
-                            : `${formatCents(Math.abs(diffCents), currency)} over`}
+                            ? `${formatCents(diffCents, currency, currencyCode)} left`
+                            : `${formatCents(Math.abs(diffCents), currency, currencyCode)} over`}
                         </Text>
                       </View>
                     )}
@@ -441,17 +445,17 @@ export const PayerSelectionModal: React.FC<PayerSelectionModalProps> = ({
                                 }, 100);
                               }}
                               onChangeText={(val) => {
-                                const cleaned = val.replace(/[^0-9.]/g, '');
+                                const cleaned = decimals === 0 ? val.replace(/[^0-9]/g, '') : val.replace(/[^0-9.]/g, '');
                                 const parts = cleaned.split('.');
                                 if (parts.length > 2) return;
-                                if (parts[1] && parts[1].length > 2) return;
+                                if (parts[1] && parts[1].length > decimals) return;
                                 setLocalAmounts((prev) => ({
                                   ...prev,
                                   [m.userId]: cleaned,
                                 }));
                               }}
-                              keyboardType="decimal-pad"
-                              placeholder="0.00"
+                              keyboardType={decimals === 0 ? 'number-pad' : 'decimal-pad'}
+                              placeholder={decimals === 0 ? '0' : decimals === 3 ? '0.000' : '0.00'}
                               placeholderTextColor={colors.textMuted}
                               selectTextOnFocus
                             />

@@ -41,8 +41,10 @@ import {
   distributeCentsByPercentages,
   calculateAdjustmentSplits,
   calculateItemizedSplits,
+  validatePercentages,
   ItemizedBillItem,
 } from '../../utils/splitMath';
+import { getCurrencyDecimals } from '../../utils/currency';
 import { useAppTheme, ThemeColors } from '../../theme';
 
 export interface SplitConfigurationData {
@@ -69,6 +71,7 @@ interface SplitConfigurationModalProps {
   currentUserId: string;
   totalAmount: number;
   currency: string;
+  currencyCode?: string;
   initialSplitMethod: SplitType;
   initialData: SplitConfigurationData;
   totalPaidAmount?: number;
@@ -91,6 +94,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
   currentUserId,
   totalAmount,
   currency,
+  currencyCode,
   initialSplitMethod,
   initialData,
   totalPaidAmount,
@@ -121,6 +125,27 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
   const [itemizedTip, setItemizedTip] = useState<string>('');
   const [keyboardHeight, setKeyboardHeight] = useState<number>(0);
   const isKeyboardVisible = keyboardHeight > 0;
+  const decimals = getCurrencyDecimals(currencyCode);
+  const sanitizeCurrencyInput = (val: string, allowNegative = false): string | null => {
+    const pattern =
+      decimals === 0
+        ? allowNegative
+          ? /[^0-9-]/g
+          : /[^0-9]/g
+        : allowNegative
+        ? /[^0-9.-]/g
+        : /[^0-9.]/g;
+    let cleaned = val.replace(pattern, '');
+    if (allowNegative && cleaned.includes('-')) {
+      const negative = cleaned.startsWith('-');
+      cleaned = (negative ? '-' : '') + cleaned.replace(/-/g, '');
+    }
+    const parts = cleaned.split('.');
+    if (parts.length > 2) return null;
+    if (parts[1] && parts[1].length > decimals) return null;
+    return cleaned;
+  };
+  const zeroPlaceholder = decimals === 0 ? '0' : decimals === 3 ? '0.000' : '0.00';
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -154,7 +179,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
               {
                 id: '1',
                 title: 'Item 1',
-                amount: totalAmount > 0 ? totalAmount.toFixed(2) : '',
+                amount: totalAmount > 0 ? totalAmount.toFixed(decimals) : '',
                 assignedMemberIds: members.map((m) => m.userId),
               },
             ]
@@ -162,9 +187,9 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
       setItemizedTax(initialData.itemizedTax || '');
       setItemizedTip(initialData.itemizedTip || '');
     }
-  }, [visible, initialSplitMethod, initialData, members, totalAmount]);
+  }, [visible, initialSplitMethod, initialData, members, totalAmount, decimals]);
 
-  const totalExpenseCents = toCents(totalAmount);
+  const totalExpenseCents = toCents(totalAmount, currencyCode);
 
   // 1. Equal Split Calculations
   const includedMemberIds = useMemo(() => {
@@ -183,8 +208,8 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
 
   // 2. Exact Amounts Calculations
   const exactAllocatedCents = useMemo(() => {
-    return Object.values(exactAmounts).reduce((sum, v) => sum + toCents(v), 0);
-  }, [exactAmounts]);
+    return Object.values(exactAmounts).reduce((sum, v) => sum + toCents(v, currencyCode), 0);
+  }, [exactAmounts, currencyCode]);
 
   // 3. Percentages Calculations
   const totalPercentage = useMemo(() => {
@@ -226,28 +251,28 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
   const adjustmentCalc = useMemo(() => {
     const adjInCents: Record<string, number> = {};
     members.forEach((m) => {
-      adjInCents[m.userId] = toCents(adjustments[m.userId] || '0');
+      adjInCents[m.userId] = toCents(adjustments[m.userId] || '0', currencyCode);
     });
     return calculateAdjustmentSplits(totalExpenseCents, includedMemberIds, adjInCents);
-  }, [totalExpenseCents, includedMemberIds, adjustments, members]);
+  }, [totalExpenseCents, includedMemberIds, adjustments, members, currencyCode]);
 
   // 6. Itemized Calculations
   const itemizedCalc = useMemo(() => {
     const billItems: ItemizedBillItem[] = itemizedItems.map((it) => ({
       id: it.id,
       title: it.title,
-      amountCents: toCents(it.amount),
+      amountCents: toCents(it.amount, currencyCode),
       assignedMemberIds: it.assignedMemberIds,
     }));
-    const taxCents = toCents(itemizedTax);
-    const tipCents = toCents(itemizedTip);
+    const taxCents = toCents(itemizedTax, currencyCode);
+    const tipCents = toCents(itemizedTip, currencyCode);
     return calculateItemizedSplits(
       billItems,
       taxCents,
       tipCents,
       members.map((m) => m.userId)
     );
-  }, [itemizedItems, itemizedTax, itemizedTip, members]);
+  }, [itemizedItems, itemizedTax, itemizedTip, members, currencyCode]);
 
   // Active Tab Total Allocated & Validation
   const activeTabMeta = useMemo(() => {
@@ -266,34 +291,41 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
       }
       case 'unequal': {
         const diff = totalExpenseCents - exactAllocatedCents;
-        const isValid = Math.abs(diff) === 0;
-        const participantCount = Object.values(exactAmounts).filter((v) => toCents(v) > 0).length;
+        const hasNegativeExact = Object.values(exactAmounts).some((v) => (parseFloat(v || '0') || 0) < 0);
+        const isValid = Math.abs(diff) === 0 && !hasNegativeExact;
+        const participantCount = Object.values(exactAmounts).filter((v) => toCents(v, currencyCode) > 0).length;
         return {
           allocatedCents: exactAllocatedCents,
           diffCents: diff,
           isValid: isValid && participantCount > 0,
-          errorMessage:
-            participantCount === 0
-              ? 'Enter amounts for participants.'
-              : !isValid
-              ? `Exact total differs by ${formatCents(Math.abs(diff), currency)}.`
-              : undefined,
+          errorMessage: hasNegativeExact
+            ? 'Split amounts cannot be negative.'
+            : participantCount === 0
+            ? 'Enter amounts for participants.'
+            : !isValid
+            ? `Exact total differs by ${formatCents(Math.abs(diff), currency, currencyCode)}.`
+            : undefined,
           participantCount,
         };
       }
       case 'percentage': {
         const diffPct = 100 - totalPercentage;
-        const isValid = Math.abs(diffPct) < 0.05;
-        const participantCount = Object.values(percentages).filter((v) => parseFloat(v || '0') > 0).length;
+        const pctEntries = members.map((m) => ({
+          id: m.userId,
+          pct: parseFloat(percentages[m.userId] || '0') || 0,
+        }));
+        const pctCheck = validatePercentages(pctEntries);
+        const isValid = pctCheck.isValid;
+        const participantCount = pctEntries.filter((p) => p.pct > 0).length;
         return {
           allocatedCents: Math.round((totalExpenseCents * totalPercentage) / 100),
           diffCents: Math.round((totalExpenseCents * diffPct) / 100),
           isValid: isValid && participantCount > 0,
           errorMessage:
-            participantCount === 0
+            participantCount === 0 && pctCheck.isValid
               ? 'Enter percentages for participants.'
               : !isValid
-              ? `Percentages must total 100% (currently ${totalPercentage.toFixed(1)}%).`
+              ? pctCheck.errorMessage || `Percentages must total 100% (currently ${totalPercentage.toFixed(1)}%).`
               : undefined,
           participantCount,
         };
@@ -331,7 +363,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
           errorMessage:
             itemizedCalc.errorMessage ||
             (Math.abs(diff) !== 0
-              ? `Itemized total (${formatCents(itemizedCalc.grandTotalCents, currency)}) differs from expense total.`
+              ? `Itemized total (${formatCents(itemizedCalc.grandTotalCents, currency, currencyCode)}) differs from expense total.`
               : undefined),
           participantCount,
         };
@@ -406,7 +438,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
     if (Platform.OS !== 'web') {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     }
-    const newTotal = fromCents(itemizedCalc.grandTotalCents);
+    const newTotal = fromCents(itemizedCalc.grandTotalCents, currencyCode);
     onConfirmSplit(
       {
         splitMethod: 'itemized',
@@ -489,7 +521,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
               <View>
                 <Text style={styles.modalTitle}>Split Options</Text>
                 <Text style={styles.modalSubtitle}>
-                  Expense: {formatCents(totalExpenseCents, currency)}
+                  Expense: {formatCents(totalExpenseCents, currency, currencyCode)}
                 </Text>
               </View>
               <TouchableOpacity
@@ -614,7 +646,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                           <View style={styles.memberRight}>
                             {isChecked && totalExpenseCents > 0 && (
                               <Text style={styles.shareAmountText}>
-                                {formatCents(shareCents, currency)}
+                                {formatCents(shareCents, currency, currencyCode)}
                               </Text>
                             )}
                             <View
@@ -638,8 +670,8 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                 <View style={styles.tabContent}>
                   <View style={styles.statusPillRow}>
                     <Text style={styles.bodySubheading}>
-                      Entered: {formatCents(exactAllocatedCents, currency)} of{' '}
-                      {formatCents(totalExpenseCents, currency)}
+                      Entered: {formatCents(exactAllocatedCents, currency, currencyCode)} of{' '}
+                      {formatCents(totalExpenseCents, currency, currencyCode)}
                     </Text>
                     {Math.abs(totalExpenseCents - exactAllocatedCents) === 0 ? (
                       <View style={[styles.statusBadge, styles.statusBadgeBalanced]}>
@@ -651,8 +683,8 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                         <AlertCircle size={12} color="#E11D48" strokeWidth={2.5} />
                         <Text style={[styles.statusBadgeText, { color: '#E11D48' }]}>
                           {totalExpenseCents > exactAllocatedCents
-                            ? `${formatCents(totalExpenseCents - exactAllocatedCents, currency)} left`
-                            : `${formatCents(exactAllocatedCents - totalExpenseCents, currency)} over`}
+                            ? `${formatCents(totalExpenseCents - exactAllocatedCents, currency, currencyCode)} left`
+                            : `${formatCents(exactAllocatedCents - totalExpenseCents, currency, currencyCode)} over`}
                         </Text>
                       </View>
                     )}
@@ -694,14 +726,12 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                                 }, 100);
                               }}
                               onChangeText={(val) => {
-                                const cleaned = val.replace(/[^0-9.]/g, '');
-                                const parts = cleaned.split('.');
-                                if (parts.length > 2) return;
-                                if (parts[1] && parts[1].length > 2) return;
+                                const cleaned = sanitizeCurrencyInput(val);
+                                if (cleaned === null) return;
                                 setExactAmounts((prev) => ({ ...prev, [m.userId]: cleaned }));
                               }}
-                              keyboardType="decimal-pad"
-                              placeholder="0.00"
+                              keyboardType={decimals === 0 ? 'number-pad' : 'decimal-pad'}
+                              placeholder={zeroPlaceholder}
                               placeholderTextColor="#9CA3AF"
                               selectTextOnFocus
                             />
@@ -760,7 +790,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                                 {isMe ? `${m.userName} (You)` : m.userName}
                               </Text>
                               <Text style={styles.calcSharePreview}>
-                                {formatCents(shareCents, currency)}
+                                {formatCents(shareCents, currency, currencyCode)}
                               </Text>
                             </View>
                           </View>
@@ -779,6 +809,8 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                               }}
                               onChangeText={(val) => {
                                 const cleaned = val.replace(/[^0-9.]/g, '');
+                                const parts = cleaned.split('.');
+                                if (parts.length > 2) return;
                                 setPercentages((prev) => ({ ...prev, [m.userId]: cleaned }));
                               }}
                               keyboardType="decimal-pad"
@@ -840,7 +872,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                                 {isMe ? `${m.userName} (You)` : m.userName}
                               </Text>
                               <Text style={styles.calcSharePreview}>
-                                {formatCents(shareCents, currency)}
+                                {formatCents(shareCents, currency, currencyCode)}
                               </Text>
                             </View>
                           </View>
@@ -889,7 +921,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                 <View style={styles.tabContent}>
                   <View style={styles.statusPillRow}>
                     <Text style={styles.bodySubheading}>
-                      Base: {formatCents(Math.floor(totalExpenseCents / Math.max(1, includedMemberIds.length)), currency)}/ea
+                      Base: {formatCents(Math.floor(totalExpenseCents / Math.max(1, includedMemberIds.length)), currency, currencyCode)}/ea
                     </Text>
                     {adjustmentCalc.netAdjustmentCents === 0 ? (
                       <View style={[styles.statusBadge, styles.statusBadgeBalanced]}>
@@ -900,7 +932,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                       <View style={[styles.statusBadge, styles.statusBadgeUnbalanced]}>
                         <AlertCircle size={12} color="#E11D48" strokeWidth={2.5} />
                         <Text style={[styles.statusBadgeText, { color: '#E11D48' }]}>
-                          Net: {formatCents(adjustmentCalc.netAdjustmentCents, currency)}
+                          Net: {formatCents(adjustmentCalc.netAdjustmentCents, currency, currencyCode)}
                         </Text>
                       </View>
                     )}
@@ -930,7 +962,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                                 {isMe ? `${m.userName} (You)` : m.userName}
                               </Text>
                               <Text style={styles.calcSharePreview}>
-                                Share: {formatCents(finalCents, currency)}
+                                Share: {formatCents(finalCents, currency, currencyCode)}
                               </Text>
                             </View>
                           </View>
@@ -949,7 +981,8 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                               }}
                               onChangeText={(val) => {
                                 // Allow negative and positive numbers
-                                const cleaned = val.replace(/[^0-9.-]/g, '');
+                                const cleaned = sanitizeCurrencyInput(val, true);
+                                if (cleaned === null) return;
                                 setAdjustments((prev) => ({ ...prev, [m.userId]: cleaned }));
                               }}
                               keyboardType="numbers-and-punctuation"
@@ -1016,13 +1049,14 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                                 }, 100);
                               }}
                               onChangeText={(val) => {
-                                const cleaned = val.replace(/[^0-9.]/g, '');
+                                const cleaned = sanitizeCurrencyInput(val);
+                                if (cleaned === null) return;
                                 setItemizedItems((prev) =>
                                   prev.map((it) => (it.id === item.id ? { ...it, amount: cleaned } : it))
                                 );
                               }}
-                              keyboardType="decimal-pad"
-                              placeholder="0.00"
+                              keyboardType={decimals === 0 ? 'number-pad' : 'decimal-pad'}
+                              placeholder={zeroPlaceholder}
                               placeholderTextColor="#9CA3AF"
                             />
                           </View>
@@ -1089,10 +1123,14 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                               itemizedScrollRef.current?.scrollToEnd({ animated: true });
                             }, 100);
                           }}
-                          onChangeText={(val) => setItemizedTax(val.replace(/[^0-9.]/g, ''))}
-                          placeholder="0.00"
+                          onChangeText={(val) => {
+                            const cleaned = sanitizeCurrencyInput(val);
+                            if (cleaned === null) return;
+                            setItemizedTax(cleaned);
+                          }}
+                          placeholder={zeroPlaceholder}
                           placeholderTextColor="#9CA3AF"
-                          keyboardType="decimal-pad"
+                          keyboardType={decimals === 0 ? 'number-pad' : 'decimal-pad'}
                         />
                       </View>
                       <View style={styles.taxTipCol}>
@@ -1105,10 +1143,14 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                               itemizedScrollRef.current?.scrollToEnd({ animated: true });
                             }, 100);
                           }}
-                          onChangeText={(val) => setItemizedTip(val.replace(/[^0-9.]/g, ''))}
-                          placeholder="0.00"
+                          onChangeText={(val) => {
+                            const cleaned = sanitizeCurrencyInput(val);
+                            if (cleaned === null) return;
+                            setItemizedTip(cleaned);
+                          }}
+                          placeholder={zeroPlaceholder}
                           placeholderTextColor="#9CA3AF"
-                          keyboardType="decimal-pad"
+                          keyboardType={decimals === 0 ? 'number-pad' : 'decimal-pad'}
                         />
                       </View>
                     </View>
@@ -1122,7 +1164,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                       >
                         <RefreshCw size={14} color="#059669" />
                         <Text style={styles.syncTotalBtnText}>
-                          Update total expense to {formatCents(itemizedCalc.grandTotalCents, currency)}
+                          Update total expense to {formatCents(itemizedCalc.grandTotalCents, currency, currencyCode)}
                         </Text>
                       </TouchableOpacity>
                     )}
@@ -1143,7 +1185,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                               {isMe ? `${m.userName} (You)` : m.userName}
                             </Text>
                             <Text style={styles.summaryMemberAmount}>
-                              {formatCents(mTot.totalCents, currency)}
+                              {formatCents(mTot.totalCents, currency, currencyCode)}
                             </Text>
                           </View>
                         );
@@ -1166,14 +1208,14 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                 <View style={styles.summaryMetric}>
                   <Text style={styles.summaryMetricLabel}>Expense</Text>
                   <Text style={[styles.summaryMetricValue, isKeyboardVisible && { fontSize: 13 }]}>
-                    {formatCents(totalExpenseCents, currency)}
+                    {formatCents(totalExpenseCents, currency, currencyCode)}
                   </Text>
                 </View>
 
                 <View style={styles.summaryMetric}>
                   <Text style={styles.summaryMetricLabel}>Allocated</Text>
                   <Text style={[styles.summaryMetricValue, isKeyboardVisible && { fontSize: 13 }]}>
-                    {formatCents(activeTabMeta.allocatedCents, currency)}
+                    {formatCents(activeTabMeta.allocatedCents, currency, currencyCode)}
                   </Text>
                 </View>
 
@@ -1187,8 +1229,8 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                     <AlertCircle size={13} color="#E11D48" strokeWidth={2.5} />
                     <Text style={[styles.statusBadgeText, { color: '#E11D48' }]}>
                       {activeTabMeta.diffCents > 0
-                        ? `${formatCents(activeTabMeta.diffCents, currency)} left`
-                        : `${formatCents(Math.abs(activeTabMeta.diffCents), currency)} over`}
+                        ? `${formatCents(activeTabMeta.diffCents, currency, currencyCode)} left`
+                        : `${formatCents(Math.abs(activeTabMeta.diffCents), currency, currencyCode)} over`}
                     </Text>
                   </View>
                 )}

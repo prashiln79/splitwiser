@@ -217,8 +217,7 @@ class SyncQueue {
               }
             } catch {}
 
-            const num = Number(amount) || 0;
-            const formatted = '₹' + num.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+            const formatted = formatCurrency(Number(amount) || 0, currency || 'INR');
 
             dispatchNotificationEvent({
               type: 'expense_created',
@@ -438,6 +437,14 @@ class SyncQueue {
   private async markEntitySynced(entityType: string, entityId: string): Promise<void> {
     if (entityType === 'user') return;
     const database = await getDatabase();
+    // Do not mark synced if newer queued operations for this entity are still pending/failed
+    const remaining = await database.getFirstAsync<{ count: number }>(
+      `SELECT COUNT(*) as count FROM sync_queue WHERE entity_type = ? AND entity_id = ? AND status IN ('pending', 'processing', 'failed')`,
+      [entityType, entityId]
+    );
+    if ((remaining?.count ?? 0) > 0) {
+      return;
+    }
     // Stamp updated_at with current time so the next incremental sync doesn't
     // re-download the same record (server updatedAt >= our local updated_at).
     const now = Date.now();
@@ -448,7 +455,7 @@ class SyncQueue {
       );
     } else if (entityType === 'settlement') {
       await database.runAsync(
-        `UPDATE local_settlements SET sync_status = 'synced', created_at = MAX(created_at, ?) WHERE id = ?`,
+        `UPDATE local_settlements SET sync_status = 'synced', updated_at = ? WHERE id = ?`,
         [now, entityId]
       );
     } else if (entityType === 'group') {

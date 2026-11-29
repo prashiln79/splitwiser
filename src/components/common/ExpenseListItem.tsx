@@ -6,6 +6,11 @@ import { CategoryIcon } from './CategoryIcon';
 import { useAppTheme, ThemeColors } from '../../theme';
 import { Expense } from '../../types';
 import { formatCurrency, normalizeCurrencyCode } from '../../utils/currency';
+import {
+  parseExpensePayers,
+  getUserNetImpactInExpense,
+  getCurrencyMinUnit,
+} from '../../utils/balanceCalculator';
 
 interface ExpenseListItemProps {
   expense: Expense;
@@ -31,14 +36,23 @@ export const ExpenseListItem: React.FC<ExpenseListItemProps> = React.memo(({
   };
 
   const expCurrency = normalizeCurrencyCode(expense.currency || 'INR');
-  const payerId = expense.paidBy || expense.createdBy;
-  const isPayerMe = payerId === currentUserId;
-  const mySplit = expense.splits?.find((s) => s.userId === currentUserId);
-  const myShare = mySplit ? mySplit.amount : 0;
+  const payers = useMemo(() => parseExpensePayers(expense), [expense]);
+  const { paid: myPaid, share: myShare, net } = useMemo(
+    () => getUserNetImpactInExpense(expense, currentUserId),
+    [expense, currentUserId]
+  );
+  const minUnit = getCurrencyMinUnit(expCurrency);
+  const isMultiPayer = payers.length > 1;
+  const isSinglePayerMe = !isMultiPayer && payers[0]?.userId === currentUserId;
+  const payerLabel = isMultiPayer
+    ? `${payers.length} people`
+    : isSinglePayerMe
+    ? 'You'
+    : payerName;
 
-  // Compute what I lent or borrowed
-  const lentAmount = isPayerMe ? expense.amount - myShare : 0;
-  const borrowedAmount = !isPayerMe ? myShare : 0;
+  const lentAmount = net >= minUnit ? net : 0;
+  const borrowedAmount = net <= -minUnit ? Math.abs(net) : 0;
+  const isSettledParticipant = lentAmount === 0 && borrowedAmount === 0 && (myPaid >= minUnit || myShare >= minUnit);
 
   // Format date like Splitwise: "Mar 18"
   const dateObj = expense.createdAt ? new Date(expense.createdAt) : null;
@@ -89,35 +103,31 @@ export const ExpenseListItem: React.FC<ExpenseListItemProps> = React.memo(({
           )}
         </View>
         <Text style={[styles.payer, { color: colors.textMuted }]} numberOfLines={1}>
-          {isPayerMe ? 'You' : payerName} paid {formatCurrency(expense.amount, expCurrency)}
+          {payerLabel} paid {formatCurrency(expense.amount, expCurrency)}
         </Text>
       </View>
 
       {/* Amount & net share */}
       <View style={styles.amountCol}>
-        {isPayerMe ? (
-          lentAmount > 0 ? (
-            <>
-              <Text style={[styles.lentLabel, { color: colors.income }]}>you lent</Text>
-              <Text style={[styles.lentAmount, { color: colors.income }]}>
-                {formatCurrency(lentAmount, expCurrency)}
-              </Text>
-            </>
-          ) : myShare > 0 ? (
-            <>
-              <Text style={[styles.lentLabel, { color: colors.textMuted }]}>you paid</Text>
-              <Text style={[styles.lentAmount, { color: colors.textPrimary }]}>
-                {formatCurrency(expense.amount, expCurrency)}
-              </Text>
-            </>
-          ) : (
-            <Text style={[styles.notInvolved, { color: colors.textMuted }]}>not involved</Text>
-          )
+        {lentAmount > 0 ? (
+          <>
+            <Text style={[styles.lentLabel, { color: colors.income }]}>you lent</Text>
+            <Text style={[styles.lentAmount, { color: colors.income }]}>
+              {formatCurrency(lentAmount, expCurrency)}
+            </Text>
+          </>
         ) : borrowedAmount > 0 ? (
           <>
             <Text style={[styles.borrowedLabel, { color: colors.expense }]}>you borrowed</Text>
             <Text style={[styles.borrowedAmount, { color: colors.expense }]}>
               {formatCurrency(borrowedAmount, expCurrency)}
+            </Text>
+          </>
+        ) : isSettledParticipant ? (
+          <>
+            <Text style={[styles.lentLabel, { color: colors.textMuted }]}>you paid</Text>
+            <Text style={[styles.lentAmount, { color: colors.textPrimary }]}>
+              {formatCurrency(myPaid > 0 ? myPaid : myShare, expCurrency)}
             </Text>
           </>
         ) : (

@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   Platform,
   ScrollView,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { Check, X, ArrowRight, Edit3 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
@@ -22,6 +23,7 @@ import {
   getCurrencySymbol,
   normalizeCurrencyCode,
 } from '../../utils/currency';
+import { getCurrencyMinUnit, roundToCurrency } from '../../utils/balanceCalculator';
 import { useAppTheme, ThemeColors } from '../../theme';
 import { shareService } from '../../services/shareService';
 import { SettlementSuccessModal } from '../settlement/SettlementSuccessModal';
@@ -34,6 +36,12 @@ interface SettleUpModalProps {
   currentUserId: string;
   groupCurrency?: string;
   members?: GroupMember[];
+  prefill?: {
+    fromUserId?: string;
+    toUserId?: string;
+    amount?: number;
+    currency?: string;
+  };
   onSuccess?: () => void;
 }
 
@@ -45,6 +53,7 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
   currentUserId,
   groupCurrency = 'INR',
   members,
+  prefill,
   onSuccess,
 }) => {
   const { colors, isDark } = useAppTheme();
@@ -72,11 +81,13 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
   // Track whether we have already auto-selected on this modal open,
   // to prevent repeated resets when the settlements prop changes after onSuccess refresh.
   const hasAutoSelected = React.useRef(false);
+  const isSubmittingRef = React.useRef(false);
 
   useEffect(() => {
     if (!visible) {
       // Reset all state when modal closes
       hasAutoSelected.current = false;
+      isSubmittingRef.current = false;
       setSelectedSettlement(null);
       setCustomAmount('');
       setIsEditingAmount(false);
@@ -84,14 +95,32 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
       return;
     }
 
-    // Auto-select only once per open, only when there is exactly 1 settlement
-    if (displaySettlements.length === 1 && !hasAutoSelected.current) {
-      hasAutoSelected.current = true;
-      const s = displaySettlements[0];
-      setSelectedSettlement(s);
-      setCustomAmount(String(s.amount));
+    if (!hasAutoSelected.current && displaySettlements.length > 0) {
+      if (prefill?.fromUserId || prefill?.toUserId) {
+        const matched = displaySettlements.find((s) => {
+          const matchesFrom = !prefill.fromUserId || s.fromUserId === prefill.fromUserId;
+          const matchesTo = !prefill.toUserId || s.toUserId === prefill.toUserId;
+          const matchesCurr =
+            !prefill.currency ||
+            (s.currency || groupCurrency || 'INR') === prefill.currency;
+          return matchesFrom && matchesTo && matchesCurr;
+        });
+        if (matched) {
+          hasAutoSelected.current = true;
+          setSelectedSettlement(matched);
+          setCustomAmount(String(prefill.amount ?? matched.amount));
+          return;
+        }
+      }
+
+      if (displaySettlements.length === 1) {
+        hasAutoSelected.current = true;
+        const s = displaySettlements[0];
+        setSelectedSettlement(s);
+        setCustomAmount(String(s.amount));
+      }
     }
-  }, [visible, displaySettlements]);
+  }, [visible, displaySettlements, prefill, groupCurrency]);
 
   const handleSelect = (s: OptimizedSettlement) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -100,23 +129,13 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
     setIsEditingAmount(false);
   };
 
-  const settlementCurrency = selectedSettlement?.currency || groupCurrency || 'INR';
+  const settlementCurrency = normalizeCurrencyCode(selectedSettlement?.currency || groupCurrency || 'INR');
 
-  const handleConfirmSettlement = async () => {
-    if (!selectedSettlement) return;
+  const executeSettlement = async (amountNum: number) => {
+    if (!selectedSettlement || isSubmittingRef.current) return;
+    const roundedAmount = roundToCurrency(amountNum, settlementCurrency);
 
-    const amountNum = customAmount.trim() ? parseFloat(customAmount) : selectedSettlement.amount;
-    const validation = isValidFinancialAmount(amountNum, settlementCurrency);
-    if (!validation.isValid) {
-      Alert.alert('Invalid Amount', validation.errorMessage || 'Please enter a valid settlement amount.');
-      return;
-    }
-
-    if (amountNum > selectedSettlement.amount * 1.5) {
-      // Gentle confirmation if paying significantly more than calculated debt
-      // (still allowable, but warns user)
-    }
-
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       await recordSettlementLocal(
@@ -125,7 +144,7 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
         selectedSettlement.toUserId,
         selectedSettlement.fromUserName,
         selectedSettlement.toUserName,
-        amountNum,
+        roundedAmount,
         settlementCurrency,
         note.trim() || undefined
       );
@@ -134,13 +153,12 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
 
-      const formatted = formatCurrency(amountNum, settlementCurrency);
       const fromPerson = selectedSettlement.fromUserName;
       const toPerson = selectedSettlement.toUserName;
       const paymentNote = note.trim() || undefined;
 
       setSuccessData({
-        amount: amountNum,
+        amount: roundedAmount,
         currency: settlementCurrency,
         fromName: fromPerson,
         toName: toPerson,
@@ -149,8 +167,45 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
     } catch (error: any) {
       Alert.alert('Error', error.message || 'Failed to record settlement.');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
+  };
+
+  const handleConfirmSettlement = async () => {
+    if (!selectedSettlement || isSubmittingRef.current) return;
+
+    if (selectedSettlement.fromUserId === selectedSettlement.toUserId) {
+      Alert.alert('Invalid Settlement', 'Payer and recipient cannot be the same user.');
+      return;
+    }
+
+    const amountNum = customAmount.trim() ? parseFloat(customAmount) : selectedSettlement.amount;
+    const validation = isValidFinancialAmount(amountNum, settlementCurrency);
+    if (!validation.isValid) {
+      Alert.alert('Invalid Amount', validation.errorMessage || 'Please enter a valid settlement amount.');
+      return;
+    }
+
+    const minUnit = getCurrencyMinUnit(settlementCurrency);
+    if (amountNum - selectedSettlement.amount >= minUnit) {
+      Alert.alert(
+        'Overpayment Warning',
+        `${formatCurrency(amountNum, settlementCurrency)} is more than the remaining balance of ${formatCurrency(selectedSettlement.amount, settlementCurrency)}. Record this overpayment anyway?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Record Payment',
+            onPress: () => {
+              void executeSettlement(amountNum);
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    await executeSettlement(amountNum);
   };
 
   const fromName =
@@ -161,7 +216,10 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
   return (
     <>
       <Modal visible={visible && !successData} transparent animationType="fade" onRequestClose={onDismiss}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.backdrop}
+      >
         <View style={styles.modalContent}>
           {/* Header */}
           <View style={styles.headerRow}>
@@ -188,7 +246,11 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
               {displaySettlements.length > 1 && (
                 <View style={styles.selectorContainer}>
                   <Text style={styles.sectionSubtitle}>Select balance to settle:</Text>
-                  <ScrollView style={styles.settlementsList} showsVerticalScrollIndicator={false}>
+                  <ScrollView
+                    style={styles.settlementsList}
+                    contentContainerStyle={{ gap: 8 }}
+                    showsVerticalScrollIndicator={false}
+                  >
                     {displaySettlements.map((s, idx) => {
                       const cur = s.currency || groupCurrency || 'INR';
                       const isSelected =
@@ -332,7 +394,7 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
             </>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
 
     <SettlementSuccessModal
@@ -420,7 +482,6 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       marginBottom: 8,
     },
     settlementsList: {
-      gap: 8,
       maxHeight: 180,
     },
     settlementChoice: {

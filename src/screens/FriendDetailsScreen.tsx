@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
   Alert,
   Modal,
   TextInput,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -38,10 +39,15 @@ import {
   deleteLocalFriendship,
   getDirectGroupId,
 } from '../repositories/friendRepository';
-import { computeDetailedFriendBalance } from '../utils/balanceCalculator';
+import { computeDetailedFriendBalance, getCurrencyMinUnit, roundToCurrency } from '../utils/balanceCalculator';
 import { syncQueue } from '../sync/syncQueue';
 import { syncService } from '../sync/syncService';
-import { formatCurrency } from '../utils/currency';
+import {
+  formatCurrency,
+  getCurrencySymbol,
+  normalizeCurrencyCode,
+  isValidFinancialAmount,
+} from '../utils/currency';
 import { Expense, Settlement } from '../types';
 import { shareService } from '../services/shareService';
 import { GroupDetailsSkeleton } from '../components/common/Skeleton';
@@ -189,6 +195,19 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
   const friendOwesMe = balanceData.netBalance > 0.01;
   const iOweFriend = balanceData.netBalance < -0.01;
 
+  const activeCurrency = useMemo(() => {
+    const currencies = Array.from(
+      new Set(
+        balanceData.transactions
+          .filter((t) => t.currency)
+          .map((t) => normalizeCurrencyCode(t.currency!))
+      )
+    );
+    return normalizeCurrencyCode(
+      currencies.length === 1 ? currencies[0] : user?.currency || 'INR'
+    );
+  }, [balanceData.transactions, user?.currency]);
+
   // Settle up modal open
   const openSettleModal = () => {
     if (Platform.OS !== 'web') {
@@ -201,14 +220,13 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
   };
 
   // Confirm settlement
-  const handleConfirmSettlement = async () => {
-    const numAmount = parseFloat(settleAmount);
-    if (isNaN(numAmount) || numAmount <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid payment amount.');
-      return;
-    }
-    if (!user) return;
+  const isSubmittingSettleRef = useRef(false);
+  const executeFriendSettlement = async (numAmount: number) => {
+    if (isSubmittingSettleRef.current || !user) return;
+    const settleCurrency = activeCurrency;
+    const roundedAmount = roundToCurrency(numAmount, settleCurrency);
 
+    isSubmittingSettleRef.current = true;
     setIsSubmittingSettle(true);
     try {
       const fromUserId = iOweFriend ? user.uid : friendId;
@@ -217,7 +235,6 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
       const toUserName = iOweFriend ? friendName : (user.name || 'You');
 
       const directGid = getDirectGroupId(user.uid, friendId);
-
       const noteText = `${paymentMethod.toUpperCase()}${settleNote.trim() ? ` · ${settleNote.trim()}` : ''}`;
 
       await recordSettlementLocal(
@@ -226,7 +243,8 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
         toUserId,
         fromUserName,
         toUserName,
-        numAmount,
+        roundedAmount,
+        settleCurrency,
         noteText
       );
 
@@ -238,8 +256,8 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
       await loadFriendData();
 
       setSuccessData({
-        amount: numAmount,
-        currency: user?.currency || 'INR',
+        amount: roundedAmount,
+        currency: settleCurrency,
         fromName: fromUserName,
         toName: toUserName,
         note: noteText,
@@ -247,8 +265,47 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to record settlement.');
     } finally {
+      isSubmittingSettleRef.current = false;
       setIsSubmittingSettle(false);
     }
+  };
+
+  const handleConfirmSettlement = async () => {
+    if (isSubmittingSettleRef.current) return;
+    if (!user) return;
+
+    if (user.uid === friendId) {
+      Alert.alert('Invalid Settlement', 'Payer and recipient cannot be the same user.');
+      return;
+    }
+
+    const numAmount = parseFloat(settleAmount);
+    const validation = isValidFinancialAmount(numAmount, activeCurrency);
+    if (!validation.isValid) {
+      Alert.alert('Invalid Amount', validation.errorMessage || 'Please enter a valid payment amount.');
+      return;
+    }
+
+    const remainingDebt = roundToCurrency(Math.abs(balanceData.netBalance), activeCurrency);
+    const minUnit = getCurrencyMinUnit(activeCurrency);
+    if (remainingDebt > 0 && numAmount - remainingDebt >= minUnit) {
+      Alert.alert(
+        'Overpayment Warning',
+        `${formatCurrency(numAmount, activeCurrency)} is more than the remaining balance of ${formatCurrency(remainingDebt, activeCurrency)}. Record this overpayment anyway?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Record Payment',
+            onPress: () => {
+              void executeFriendSettlement(numAmount);
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    await executeFriendSettlement(numAmount);
   };
 
   const handleRemoveFriend = () => {
@@ -333,14 +390,14 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
               <View style={styles.balanceCol}>
                 <Text style={[styles.owesMeSubtitle, { color: colors.income }]}>{friendName} owes you</Text>
                 <Text style={[styles.owesMeMainAmount, { color: colors.income }]}>
-                  {formatCurrency(balanceData.netBalance)}
+                  {formatCurrency(balanceData.netBalance, activeCurrency)}
                 </Text>
               </View>
             ) : (
               <View style={styles.balanceCol}>
                 <Text style={[styles.youOweSubtitle, { color: colors.expense }]}>You owe {friendName}</Text>
                 <Text style={[styles.youOweMainAmount, { color: colors.expense }]}>
-                  {formatCurrency(Math.abs(balanceData.netBalance))}
+                  {formatCurrency(Math.abs(balanceData.netBalance), activeCurrency)}
                 </Text>
               </View>
             )}
@@ -371,6 +428,7 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
                   isSettled && styles.settleUpBtnDisabled,
                 ]}
                 onPress={openSettleModal}
+                disabled={isSettled}
                 activeOpacity={0.8}
               >
                 <CreditCard size={18} color={isSettled ? colors.textMuted : colors.primary} style={{ marginRight: 6 }} />
@@ -577,7 +635,10 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
         animationType="fade"
         onRequestClose={() => setSettleModalVisible(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}
+        >
           <View style={[styles.modalDialog, { backgroundColor: colors.surface }]}>
             <View style={styles.modalHeaderRow}>
               <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>Settle with {friendName}</Text>
@@ -591,14 +652,16 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
 
             <Text style={[styles.modalSubtitle, { color: colors.textMuted }]}>
               {iOweFriend
-                ? `You owe ${friendName} ${formatCurrency(Math.abs(balanceData.netBalance))}`
+                ? `You owe ${friendName} ${formatCurrency(Math.abs(balanceData.netBalance), activeCurrency)}`
                 : friendOwesMe
-                ? `${friendName} owes you ${formatCurrency(balanceData.netBalance)}`
+                ? `${friendName} owes you ${formatCurrency(balanceData.netBalance, activeCurrency)}`
                 : `Currently settled up`}
             </Text>
 
             {/* Amount input */}
-            <Text style={[styles.modalInputLabel, { color: colors.textPrimary }]}>Payment Amount (₹)</Text>
+            <Text style={[styles.modalInputLabel, { color: colors.textPrimary }]}>
+              Payment Amount ({getCurrencySymbol(activeCurrency)})
+            </Text>
             <TextInput
               style={[styles.modalAmountInput, { backgroundColor: colors.inputBackground, borderColor: colors.border, color: colors.textPrimary }]}
               placeholder="0.00"
@@ -664,7 +727,7 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
                   { backgroundColor: parseFloat(settleAmount) > 0 ? colors.primary : (isDark ? colors.surfaceSecondary : '#E5E7EB') },
                 ]}
                 onPress={handleConfirmSettlement}
-                disabled={parseFloat(settleAmount) <= 0 || isSubmittingSettle}
+                disabled={!(parseFloat(settleAmount) > 0) || isSubmittingSettle}
               >
                 {isSubmittingSettle ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
@@ -681,7 +744,7 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* More Options Dropdown Modal */}

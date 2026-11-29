@@ -66,6 +66,7 @@ import {
   calculateGroupSettlementsByCurrency,
   computeNetBalancesByCurrency,
   getUserCurrencyBalances,
+  parseExpensePayers,
 } from '../utils/balanceCalculator';
 import { filterGroupExpenses } from '../utils/expenseSearch';
 import { getGroupConversionsLocal } from '../repositories/conversionRepository';
@@ -154,7 +155,12 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [settleModalVisible, setSettleModalVisible] = useState(false);
-  const [settlePrefill, setSettlePrefill] = useState<{ toUserId?: string; amount?: number }>({});
+  const [settlePrefill, setSettlePrefill] = useState<{
+    fromUserId?: string;
+    toUserId?: string;
+    amount?: number;
+    currency?: string;
+  }>({});
   const [onlyMemberPromptVisible, setOnlyMemberPromptVisible] = useState(false);
   const [coverModalVisible, setCoverModalVisible] = useState(false);
   const [isSearchActive, setIsSearchActive] = useState(false);
@@ -425,10 +431,15 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
+    const selectedPayers = parseExpensePayers(selectedExpense);
     const payerName =
-      (selectedExpense.paidBy || selectedExpense.createdBy) === user?.uid
+      selectedPayers.length > 1
+        ? selectedPayers
+            .map((p) => `${p.userId === user?.uid ? 'You' : getMemberName(p.userId)} (${formatAmount(p.amount, selectedExpense.currency)})`)
+            .join(', ')
+        : (selectedPayers[0]?.userId || selectedExpense.createdBy) === user?.uid
         ? 'You'
-        : getMemberName(selectedExpense.paidBy || selectedExpense.createdBy);
+        : getMemberName(selectedPayers[0]?.userId || selectedExpense.createdBy);
 
     const message = shareService.buildExpenseShareMessage({
       groupName: group.name,
@@ -567,11 +578,14 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const totalsByCurrency = useMemo(() => {
     const map = new Map<string, { total: number; myPaid: number; myShare: number }>();
     expenses.forEach((e) => {
-      const curr = e.currency || group?.currency || 'INR';
+      if (e.isDeleted) return;
+      const curr = normalizeCurrencyCode(e.currency || group?.currency || 'INR');
       const existing = map.get(curr) || { total: 0, myPaid: 0, myShare: 0 };
       existing.total += e.amount || 0;
-      if (user?.uid && (e.paidBy || e.createdBy) === user.uid) {
-        existing.myPaid += e.amount || 0;
+      if (user?.uid) {
+        existing.myPaid += parseExpensePayers(e)
+          .filter((p) => p.userId === user.uid)
+          .reduce((sum, p) => sum + p.amount, 0);
       }
       if (user?.uid && e.splits) {
         const mySplit = e.splits.find((s) => s.userId === user.uid);
@@ -609,8 +623,15 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const myPaidAmount = useMemo(() => {
     if (!user) return 0;
     return expenses
-      .filter((e) => (e.paidBy || e.createdBy) === user.uid)
-      .reduce((sum, e) => sum + (e.amount || 0), 0);
+      .filter((e) => !e.isDeleted)
+      .reduce(
+        (sum, e) =>
+          sum +
+          parseExpensePayers(e)
+            .filter((p) => p.userId === user.uid)
+            .reduce((s, p) => s + p.amount, 0),
+        0
+      );
   }, [expenses, user]);
 
   const myShareAmount = useMemo(() => {
@@ -718,8 +739,10 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     });
 
     expenses.forEach((e) => {
-      const payer = e.paidBy || e.createdBy;
-      paidMap.set(payer, (paidMap.get(payer) || 0) + e.amount);
+      if (e.isDeleted) return;
+      parseExpensePayers(e).forEach((p) => {
+        paidMap.set(p.userId, (paidMap.get(p.userId) || 0) + p.amount);
+      });
       e.splits?.forEach((s) => {
         shareMap.set(s.userId, (shareMap.get(s.userId) || 0) + s.amount);
       });
@@ -784,8 +807,10 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     });
 
     chartFilteredExpenses.forEach((e) => {
-      const payer = e.paidBy || e.createdBy;
-      paidMap.set(payer, (paidMap.get(payer) || 0) + e.amount);
+      if (e.isDeleted) return;
+      parseExpensePayers(e).forEach((p) => {
+        paidMap.set(p.userId, (paidMap.get(p.userId) || 0) + p.amount);
+      });
       e.splits?.forEach((s) => {
         shareMap.set(s.userId, (shareMap.get(s.userId) || 0) + s.amount);
       });
@@ -829,10 +854,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       });
 
       expenses
-        .filter((e) => (e.currency || group?.currency || 'INR') === curr)
+        .filter((e) => !e.isDeleted && normalizeCurrencyCode(e.currency || group?.currency || 'INR') === curr)
         .forEach((e) => {
-          const payer = e.paidBy || e.createdBy;
-          paidMap.set(payer, (paidMap.get(payer) || 0) + e.amount);
+          parseExpensePayers(e).forEach((p) => {
+            paidMap.set(p.userId, (paidMap.get(p.userId) || 0) + p.amount);
+          });
           e.splits?.forEach((s) => {
             shareMap.set(s.userId, (shareMap.get(s.userId) || 0) + s.amount);
           });
@@ -948,9 +974,15 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     scrollY.setValue(0);
   };
 
-  const openQuickSettle = (toUserId?: string, amount?: number, currency?: string) => {
-    setSettlePrefill({ toUserId, amount });
-    setSettleCurrency(currency || group?.currency || 'INR');
+  const openQuickSettle = (
+    toUserId?: string,
+    amount?: number,
+    currency?: string,
+    fromUserId?: string
+  ) => {
+    const resolvedCurrency = currency || group?.currency || 'INR';
+    setSettlePrefill({ fromUserId, toUserId, amount, currency: resolvedCurrency });
+    setSettleCurrency(resolvedCurrency);
     setSettleModalVisible(true);
   };
 
@@ -1002,7 +1034,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
               <ExpenseListItem
                 expense={item}
                 currentUserId={user?.uid || ''}
-                payerName={getMemberName(item.paidBy || item.createdBy)}
+                payerName={(() => {
+                  const payers = parseExpensePayers(item);
+                  if (payers.length > 1) return `${payers.length} people`;
+                  return getMemberName(payers[0]?.userId || item.createdBy);
+                })()}
                 onPress={() => setSelectedExpense(item)}
               />
             </View>
@@ -1159,7 +1195,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                     {(isMePayer || isMeReceiver) && (
                       <TouchableOpacity
                         style={styles.cardSettleBtn}
-                        onPress={() => openQuickSettle(isMePayer ? s.toUserId : undefined, s.amount, s.currency)}
+                        onPress={() => openQuickSettle(s.toUserId, s.amount, s.currency, s.fromUserId)}
                         activeOpacity={0.8}
                       >
                         <Handshake size={15} color="#FFFFFF" strokeWidth={2.2} />
@@ -1604,7 +1640,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                       {(isMeDebtor || isMeCreditor) && (
                         <TouchableOpacity
                           style={styles.cardSettleBtnSmall}
-                          onPress={() => openQuickSettle(isMeDebtor ? s.toUserId : undefined, s.amount, s.currency)}
+                          onPress={() => openQuickSettle(s.toUserId, s.amount, s.currency, s.fromUserId)}
                           activeOpacity={0.8}
                         >
                           <Text style={styles.cardSettleBtnSmallText}>Settle up</Text>
@@ -1685,7 +1721,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                 <View style={styles.gridCard}>
                   <Text style={styles.gridCardLabel}>Total Expenses</Text>
                   <Text style={styles.gridCardValue}>
-                    {formatAmount(totalsByCurrency[0]?.total || totalExpensesAmount, group?.currency)}
+                  {totalsByCurrency[0] ? formatAmount(totalsByCurrency[0].total, totalsByCurrency[0].currency) : formatAmount(totalExpensesAmount, group?.currency)}
                   </Text>
                 </View>
                 <View style={styles.gridCard}>
@@ -1695,13 +1731,13 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                 <View style={styles.gridCard}>
                   <Text style={styles.gridCardLabel}>You Paid</Text>
                   <Text style={[styles.gridCardValue, { color: '#059669' }]}>
-                    {formatAmount(totalsByCurrency[0]?.myPaid || myPaidAmount, group?.currency)}
+                    {totalsByCurrency[0] ? formatAmount(totalsByCurrency[0].myPaid, totalsByCurrency[0].currency) : formatAmount(myPaidAmount, group?.currency)}
                   </Text>
                 </View>
                 <View style={styles.gridCard}>
                   <Text style={styles.gridCardLabel}>Your Fair Share</Text>
                   <Text style={[styles.gridCardValue, { color: '#DC2626' }]}>
-                    {formatAmount(totalsByCurrency[0]?.myShare || myShareAmount, group?.currency)}
+                    {totalsByCurrency[0] ? formatAmount(totalsByCurrency[0].myShare, totalsByCurrency[0].currency) : formatAmount(myShareAmount, group?.currency)}
                   </Text>
                 </View>
               </View>
@@ -1843,6 +1879,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         currentUserId={user?.uid || ''}
         groupCurrency={settleCurrency || group?.currency || 'INR'}
         members={members}
+        prefill={settlePrefill}
         onSuccess={() => {
           fetchGroupData();
           loadLocalData();
@@ -1987,9 +2024,13 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                 </Text>
                 <Text style={[styles.expDetailAddedDate, { color: colors.textMuted }]}>
                   Added by{' '}
-                  {(selectedExpense.paidBy || selectedExpense.createdBy) === user?.uid
-                    ? 'you'
-                    : getMemberName(selectedExpense.paidBy || selectedExpense.createdBy)}{' '}
+                  {(() => {
+                    const creatorId =
+                      selectedExpense.createdBy ||
+                      parseExpensePayers(selectedExpense)[0]?.userId ||
+                      '';
+                    return creatorId === user?.uid ? 'you' : getMemberName(creatorId);
+                  })()}{' '}
                   on{' '}
                   {new Date(selectedExpense.createdAt).toLocaleDateString('en-GB', {
                     day: 'numeric',
@@ -2002,19 +2043,39 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
               {/* Payer and Tree Splits Breakdown */}
               <View style={[styles.expDetailTreeSection, { borderTopColor: colors.border }]}>
                 {/* Payer Row */}
-                <View style={styles.treePayerRow}>
-                  <MemberAvatar
-                    name={getMemberName(selectedExpense.paidBy || selectedExpense.createdBy)}
-                    imageUrl={memberPhotoMap.get(selectedExpense.paidBy || selectedExpense.createdBy)}
-                    size={42}
-                  />
-                  <Text style={[styles.treePayerText, { color: colors.textPrimary }]}>
-                    {(selectedExpense.paidBy || selectedExpense.createdBy) === user?.uid
-                      ? 'You'
-                      : getMemberName(selectedExpense.paidBy || selectedExpense.createdBy)}{' '}
-                    paid {formatAmount(selectedExpense.amount, selectedExpense.currency)}
-                  </Text>
-                </View>
+                {(() => {
+                  const detailPayers = parseExpensePayers(selectedExpense);
+                  if (detailPayers.length > 1) {
+                    return detailPayers.map((p) => (
+                      <View key={`payer-row-${p.userId}`} style={styles.treePayerRow}>
+                        <MemberAvatar
+                          name={getMemberName(p.userId)}
+                          imageUrl={memberPhotoMap.get(p.userId)}
+                          size={42}
+                        />
+                        <Text style={[styles.treePayerText, { color: colors.textPrimary }]}>
+                          {p.userId === user?.uid ? 'You' : getMemberName(p.userId)}{' '}
+                          paid {formatAmount(p.amount, selectedExpense.currency)}
+                        </Text>
+                      </View>
+                    ));
+                  }
+                  const singlePayerId =
+                    detailPayers[0]?.userId || selectedExpense.createdBy;
+                  return (
+                    <View style={styles.treePayerRow}>
+                      <MemberAvatar
+                        name={getMemberName(singlePayerId)}
+                        imageUrl={memberPhotoMap.get(singlePayerId)}
+                        size={42}
+                      />
+                      <Text style={[styles.treePayerText, { color: colors.textPrimary }]}>
+                        {singlePayerId === user?.uid ? 'You' : getMemberName(singlePayerId)}{' '}
+                        paid {formatAmount(selectedExpense.amount, selectedExpense.currency)}
+                      </Text>
+                    </View>
+                  );
+                })()}
 
                 {/* Tree Branches for Splits */}
                 <View style={styles.treeBranchesContainer}>
