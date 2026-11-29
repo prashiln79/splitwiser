@@ -26,6 +26,7 @@ import {
   Sparkles,
   X,
   Users,
+  Target,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '../context/AuthContext';
@@ -33,6 +34,8 @@ import { useAppTheme, ThemeColors } from '../theme';
 import { AppHeader } from '../components/common/AppHeader';
 import { getAllUserExpensesLocal } from '../repositories/expenseRepository';
 import { getLocalGroups } from '../repositories/groupRepository';
+import { getAllActiveGroupBudgetsLocal } from '../repositories/budgetRepository';
+import { calculateGroupBudgetStatus } from '../utils/budgetCalculator';
 import { syncQueue } from '../sync/syncQueue';
 import { syncService } from '../sync/syncService';
 import {
@@ -44,7 +47,7 @@ import { HierarchicalCategoryBreakdown } from '../components/common/Hierarchical
 import { SpendingTrendChart } from '../components/statistics/SpendingTrendChart';
 import { StatisticsSkeleton } from '../components/common/Skeleton';
 import { formatCurrency, getCurrencySymbol, normalizeCurrencyCode } from '../utils/currency';
-import { Group } from '../types';
+import { Group, GroupBudget, GroupBudgetStatusSummary } from '../types';
 import { shareService } from '../services/shareService';
 import {
   ScopedExpense,
@@ -67,6 +70,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
 
   const [expenses, setExpenses] = useState<ScopedExpense[]>([]);
   const [groupMap, setGroupMap] = useState<Map<string, Group>>(new Map());
+  const [groupBudgets, setGroupBudgets] = useState<GroupBudget[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -104,9 +108,10 @@ export const StatisticsScreen = ({ navigation }: any) => {
   const loadExpenses = useCallback(async () => {
     if (!user) return;
     try {
-      const [rows, localGroups] = await Promise.all([
+      const [rows, localGroups, localBudgets] = await Promise.all([
         getAllUserExpensesLocal(user.uid),
         getLocalGroups(user.uid).catch(() => [] as Group[]),
+        getAllActiveGroupBudgetsLocal().catch(() => [] as GroupBudget[]),
       ]);
       const withCategory: ScopedExpense[] = rows.map((e) => ({
         ...e,
@@ -114,6 +119,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
       }));
       setExpenses(withCategory);
       setGroupMap(new Map(localGroups.map((g) => [g.id, g])));
+      setGroupBudgets(localBudgets);
     } catch (err) {
       console.warn('Failed to load statistics expenses:', err);
     } finally {
@@ -126,10 +132,14 @@ export const StatisticsScreen = ({ navigation }: any) => {
     const unsubQueue = syncQueue.subscribe(() => {
       loadExpenses();
     });
+    const unsubFocus = navigation?.addListener?.('focus', () => {
+      loadExpenses();
+    });
     return () => {
       unsubQueue();
+      if (typeof unsubFocus === 'function') unsubFocus();
     };
-  }, [loadExpenses]);
+  }, [loadExpenses, navigation]);
 
   // Clear category selection when month/scope/currency changes
   useEffect(() => {
@@ -197,6 +207,31 @@ export const StatisticsScreen = ({ navigation }: any) => {
     }
     return availableCurrencies[0] || fallbackCurrency;
   }, [selectedCurrency, availableCurrencies, fallbackCurrency]);
+
+  // Separate shared group budget tracker (strictly isolated from personal/share spending figures)
+  const sharedBudgetRows = useMemo(() => {
+    if (filterType === 'personal' || groupBudgets.length === 0) {
+      return [] as { group: Group; summary: GroupBudgetStatusSummary }[];
+    }
+    const refDate = isCurrentMonth
+      ? new Date()
+      : new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0, 23, 59, 59, 999);
+
+    return groupBudgets
+      .map((budget) => {
+        const group = groupMap.get(budget.groupId);
+        if (!group || group.isPersonal || group.type === 'personal' || group.isArchived) {
+          return null;
+        }
+        const grpExpenses = expenses.filter((e) => e.groupId === budget.groupId);
+        const summary = calculateGroupBudgetStatus(budget, grpExpenses, refDate, [], {
+          isPersonalGroup: false,
+        });
+        return { group, summary };
+      })
+      .filter((item): item is { group: Group; summary: GroupBudgetStatusSummary } => item !== null)
+      .sort((a, b) => b.summary.percentageConsumed - a.summary.percentageConsumed);
+  }, [filterType, groupBudgets, groupMap, expenses, isCurrentMonth, selectedDate]);
 
   // 3. Currency-isolated monthly expenses
   const monthlyExpenses = useMemo(
@@ -746,6 +781,97 @@ export const StatisticsScreen = ({ navigation }: any) => {
                   </View>
                 </>
               )}
+            </>
+          )}
+
+          {/* 11. Shared Group Budgets (Separated from personal/actual spending analytics) */}
+          {filterType !== 'personal' && sharedBudgetRows.length > 0 && (
+            <>
+              <View style={[styles.sectionHeaderRow, { marginTop: 6 }]}>
+                <View style={styles.sectionTitleRow}>
+                  <Target size={18} color={colors.primary} style={{ marginRight: 8 }} />
+                  <Text style={styles.sectionTitle}>Group Budgets</Text>
+                </View>
+                <Text style={styles.sectionBadge}>Shared group bills</Text>
+              </View>
+
+              <View style={styles.groupCard}>
+                {sharedBudgetRows.map(({ group, summary }, idx) => {
+                  const pctBar = Math.min(100, Math.max(0, summary.percentageConsumed));
+                  const barColor =
+                    summary.status === 'over'
+                      ? '#EF4444'
+                      : summary.status === 'approaching' || summary.status === 'reached'
+                      ? '#F59E0B'
+                      : '#059669';
+                  const statusLabel =
+                    summary.status === 'over'
+                      ? `${formatCurrency(summary.overBudgetAmount, summary.currency)} over`
+                      : `${formatCurrency(summary.remainingAmount, summary.currency)} left`;
+
+                  return (
+                    <TouchableOpacity
+                      key={`stats-budget-${summary.budget.id}`}
+                      style={[
+                        styles.groupItemWrapper,
+                        idx === sharedBudgetRows.length - 1 && { paddingBottom: 0 },
+                      ]}
+                      activeOpacity={0.75}
+                      onPress={() => {
+                        if (Platform.OS !== 'web') {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                        }
+                        navigation.navigate('Groups', {
+                          screen: 'GroupBudget',
+                          params: { groupId: group.id },
+                        });
+                      }}
+                    >
+                      <View style={styles.groupTopRow}>
+                        <View style={styles.groupLeftCol}>
+                          {group.bannerUrl ? (
+                            <Image source={{ uri: group.bannerUrl }} style={styles.groupThumb} />
+                          ) : (
+                            <View style={styles.groupIconFallback}>
+                              <Target size={14} color={colors.primary} />
+                            </View>
+                          )}
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.groupItemName} numberOfLines={1}>
+                              {group.name}
+                            </Text>
+                            <Text style={styles.topExpenseMeta} numberOfLines={1}>
+                              {summary.window.label} · {summary.currency} · {statusLabel}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.groupRightCol}>
+                          <Text style={styles.groupItemAmount}>
+                            {formatCurrency(summary.totalSpent, summary.currency)}
+                          </Text>
+                          <Text style={styles.groupItemPct}>
+                            / {formatCurrency(summary.budgetAmount, summary.currency)}
+                          </Text>
+                        </View>
+                      </View>
+                      <View style={styles.progressBarBg}>
+                        <View
+                          style={[
+                            styles.progressBarFill,
+                            {
+                              width: `${pctBar}%`,
+                              backgroundColor: barColor,
+                            },
+                          ]}
+                        />
+                      </View>
+                      {idx < sharedBudgetRows.length - 1 && (
+                        <View style={styles.categoryDivider} />
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             </>
           )}
         </ScrollView>

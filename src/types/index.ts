@@ -253,4 +253,94 @@ export interface FriendTransactionItem {
   balanceImpact: number; // positive = increased what friend owes me, negative = decreased
 }
 
+// ─── Group Budgets ────────────────────────────────────────────────────────────
+export type BudgetPeriodType = 'weekly' | 'monthly' | 'trip' | 'custom';
+export type BudgetHealthStatus = 'within' | 'approaching' | 'reached' | 'over';
+
+export interface CategoryBudgetAllocation {
+  category: string;
+  amount: number;
+}
+
+export interface GroupBudget {
+  id: string;
+  groupId: string;
+  amount: number;
+  currency: string;
+  periodType: BudgetPeriodType;
+  startDate: Date;
+  endDate?: Date;
+  categoryBudgets: CategoryBudgetAllocation[];
+  warningThresholds: number[];
+  createdBy: string;
+  updatedBy?: string;
+  createdAt: Date;
+  updatedAt: Date;
+  syncStatus?: SyncStatus;
+  isDeleted?: boolean;
+}
+
+export interface BudgetPeriodWindow {
+  periodType: BudgetPeriodType;
+  periodKey: string;
+  label: string;
+  startDate: Date;
+  endDate: Date;
+  isCompleted: boolean;
+  isUpcoming: boolean;
+}
+
+export interface CategoryBudgetStatus {
+  category: string;
+  label: string;
+  color: string;
+  bgColor: string;
+  isAllocated: boolean;
+  budgetedAmount: number | null;
+  spentAmount: number;
+  remainingAmount: number | null;
+  percentageOfCategoryBudget: number | null;
+  percentageOfTotalSpent: number;
+  count: number;
+  status: BudgetHealthStatus | 'unallocated';
+  expenses: Expense[];
+}
+
+export interface OtherCurrencySpending {
+  currency: string;
+  amount: number;
+  count: number;
+  explicitConvertedAmount?: number;
+}
+
+export interface GroupBudgetStatusSummary {
+  budget: GroupBudget;
+  currency: string;
+  window: BudgetPeriodWindow;
+  budgetAmount: number;
+  totalSpent: number;
+  remainingAmount: number;
+  overBudgetAmount: number;
+  percentageConsumed: number;
+  status: BudgetHealthStatus;
+  allocatedBudgetTotal: number;
+  unallocatedBudget: number;
+  unallocatedSpent: number;
+  eligibleExpenses: Expense[];
+  categoryStatuses: CategoryBudgetStatus[];
+  otherCurrencySpending: OtherCurrencySpending[];
+  crossedThresholds: number[];
+  highestCrossedThreshold: number | null;
+}
+
+export interface BudgetPeriodHistoryItem {
+  window: BudgetPeriodWindow;
+  budgetAmount: number;
+  totalSpent: number;
+  remainingAmount: number;
+  percentageConsumed: number;
+  status: BudgetHealthStatus;
+  expenseCount: number;
+}
+
 export * from './notifications';

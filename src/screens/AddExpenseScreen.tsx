@@ -66,6 +66,7 @@ import {
   getGroupExpensesLocal,
   getAllUserExpensesLocal,
 } from '../repositories/expenseRepository';
+import { evaluateGroupBudgetAlerts } from '../services/budgetAlertService';
 import { getDirectGroupId } from '../repositories/friendRepository';
 import { findPotentialDuplicate, DuplicateMatch } from '../utils/duplicateDetector';
 import {
@@ -964,6 +965,21 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         if (!isPersonal) {
           setLastUsedSplitMethod(groupId, user.uid, finalSplitType).catch(() => {});
         }
+      }
+
+      // Evaluate shared group budget thresholds non-blockingly after saving expense
+      if (groupId && !isPersonal) {
+        evaluateGroupBudgetAlerts(groupId)
+          .then((alertResult) => {
+            if (
+              alertResult.triggeredThreshold !== null &&
+              alertResult.alertTitle &&
+              alertResult.alertMessage
+            ) {
+              Alert.alert(alertResult.alertTitle, alertResult.alertMessage);
+            }
+          })
+          .catch(() => {});
       }
 
       if (Platform.OS !== 'web') {

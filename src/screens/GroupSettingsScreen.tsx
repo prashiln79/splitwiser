@@ -33,6 +33,7 @@ import {
   Edit3,
   Sliders,
   Check,
+  Target,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -54,6 +55,8 @@ import { getGroupSettlements } from '../services/settlements';
 import { getGroupExpensesLocal } from '../repositories/expenseRepository';
 import { getLocalGroupById, getLocalGroupMembers } from '../repositories/groupRepository';
 import { getGroupSettlementsLocal } from '../repositories/settlementRepository';
+import { getGroupBudgetLocal } from '../repositories/budgetRepository';
+import { canUserManageGroupBudget } from '../utils/budgetCalculator';
 import { networkMonitor } from '../sync/networkMonitor';
 import { getOptimizedSettlements, calculateGroupSettlements } from '../utils/balanceCalculator';
 import { useAuth } from '../context/AuthContext';
@@ -72,7 +75,7 @@ import {
   getGroupUserPreferences,
   updateGroupUserPreferences,
 } from '../services/groupPreferencesService';
-import { AppUser, Group, GroupMember, GroupSettings, GroupType, Expense, Settlement, OptimizedSettlement } from '../types';
+import { AppUser, Group, GroupBudget, GroupMember, GroupSettings, GroupType, Expense, Settlement, OptimizedSettlement } from '../types';
 
 // Modular Settings Modals
 import { EditGroupInfoModal, GROUP_TYPES } from '../components/groupSettings/EditGroupInfoModal';
@@ -99,6 +102,7 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [recordedSettlements, setRecordedSettlements] = useState<Settlement[]>([]);
   const [settlements, setSettlements] = useState<OptimizedSettlement[]>([]);
+  const [groupBudget, setGroupBudget] = useState<GroupBudget | null>(null);
   const [hideUninvolved, setHideUninvolved] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [simplifyDebts, setSimplifyDebts] = useState<boolean>(true);
@@ -128,15 +132,23 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
     return me?.role === 'admin';
   }, [members, user?.uid]);
 
+  const canManageBudget = useMemo(
+    () => canUserManageGroupBudget(group, members, user?.uid),
+    [group, members, user?.uid]
+  );
+
   const loadData = useCallback(async () => {
     try {
       // 1. Instant local read
-      const [localG, localM, localE, localS] = await Promise.all([
+      const [localG, localM, localE, localS, localB] = await Promise.all([
         getLocalGroupById(groupId),
         getLocalGroupMembers(groupId),
         getGroupExpensesLocal(groupId),
         getGroupSettlementsLocal(groupId),
+        getGroupBudgetLocal(groupId).catch(() => null),
       ]);
+
+      setGroupBudget(localB);
 
       if (localG) setGroup(localG);
       if (localM && localM.length > 0) {
@@ -223,6 +235,15 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const unsub = navigation.addListener('focus', () => {
+      getGroupBudgetLocal(groupId)
+        .then(setGroupBudget)
+        .catch(() => {});
+    });
+    return unsub;
+  }, [navigation, groupId]);
 
   useEffect(() => {
     if (group?.settings?.simplifyDebts !== undefined) {
@@ -794,27 +815,58 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
             </TouchableOpacity>
 
             {!isPersonal && (
-              <TouchableOpacity
-                style={[styles.settingRow, styles.lastRow]}
-                onPress={() => {
-                  if (Platform.OS !== 'web') {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  }
-                  setPreferencesModalVisible(true);
-                }}
-                activeOpacity={0.7}
-              >
-                <View style={styles.rowIcon}>
-                  <Sliders size={16} color="#7C3AED" />
-                </View>
-                <View style={styles.rowMeta}>
-                  <Text style={styles.rowTitle}>Split & Permission Rules</Text>
-                  <Text style={styles.rowSubtitle}>
-                    Default split: {group?.settings?.defaultSplitType || 'equal'}
-                  </Text>
-                </View>
-                <ChevronRight size={18} color="#D1D5DB" />
-              </TouchableOpacity>
+              <>
+                <TouchableOpacity
+                  style={styles.settingRow}
+                  onPress={() => {
+                    if (Platform.OS !== 'web') {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    }
+                    setPreferencesModalVisible(true);
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.rowIcon}>
+                    <Sliders size={16} color="#7C3AED" />
+                  </View>
+                  <View style={styles.rowMeta}>
+                    <Text style={styles.rowTitle}>Split & Permission Rules</Text>
+                    <Text style={styles.rowSubtitle}>
+                      Default split: {group?.settings?.defaultSplitType || 'equal'}
+                    </Text>
+                  </View>
+                  <ChevronRight size={18} color="#D1D5DB" />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.settingRow, styles.lastRow]}
+                  onPress={() => {
+                    if (Platform.OS !== 'web') {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    }
+                    navigation.navigate('GroupBudget', {
+                      groupId,
+                      openSetup: !groupBudget && canManageBudget.allowed,
+                    });
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.rowIcon}>
+                    <Target size={16} color="#059669" />
+                  </View>
+                  <View style={styles.rowMeta}>
+                    <Text style={styles.rowTitle}>Group Budget</Text>
+                    <Text style={styles.rowSubtitle}>
+                      {groupBudget
+                        ? `${formatCurrency(groupBudget.amount, groupBudget.currency)} · ${groupBudget.periodType}`
+                        : canManageBudget.allowed
+                        ? 'Set a shared spending limit'
+                        : 'Not set (Admins only)'}
+                    </Text>
+                  </View>
+                  <ChevronRight size={18} color="#D1D5DB" />
+                </TouchableOpacity>
+              </>
             )}
           </View>
         </View>

@@ -69,6 +69,12 @@ import {
 } from '../utils/balanceCalculator';
 import { filterGroupExpenses } from '../utils/expenseSearch';
 import { getGroupConversionsLocal } from '../repositories/conversionRepository';
+import { getGroupBudgetLocal } from '../repositories/budgetRepository';
+import {
+  calculateGroupBudgetStatus,
+  canUserManageGroupBudget,
+} from '../utils/budgetCalculator';
+import { GroupBudgetCard } from '../components/budget/GroupBudgetCard';
 import { CurrencyConversionModal } from '../components/currency/CurrencyConversionModal';
 import { useAuth } from '../context/AuthContext';
 import { useAppTheme, ThemeColors } from '../theme';
@@ -99,6 +105,7 @@ import { EmptyState } from '../components/common/EmptyState';
 import {
   Expense,
   Group,
+  GroupBudget,
   GroupMember,
   OptimizedSettlement,
   Settlement,
@@ -154,6 +161,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [recordedSettlements, setRecordedSettlements] = useState<Settlement[]>([]);
   const [recordedConversions, setRecordedConversions] = useState<CurrencyConversionRecord[]>([]);
+  const [groupBudget, setGroupBudget] = useState<GroupBudget | null>(null);
   const [conversionModalVisible, setConversionModalVisible] = useState(false);
   const [settleCurrency, setSettleCurrency] = useState<string>('INR');
   const [settlements, setSettlements] = useState<OptimizedSettlement[]>([]);
@@ -288,13 +296,15 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   // Load from local SQLite immediately
   const loadLocalData = async () => {
     try {
-      const [localG, localM, localExp, localSet, localConv] = await Promise.all([
+      const [localG, localM, localExp, localSet, localConv, localBudget] = await Promise.all([
         getLocalGroupById(groupId),
         getLocalGroupMembers(groupId),
         getGroupExpensesLocal(groupId),
         getGroupSettlementsLocal(groupId),
         getGroupConversionsLocal(groupId),
+        getGroupBudgetLocal(groupId).catch(() => null),
       ]);
+      setGroupBudget(localBudget);
       if (localG) setGroup(localG);
       if (localM && localM.length > 0) {
         const currentUserPhoto = user
@@ -934,6 +944,18 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
 
   const hasCover = Boolean(group?.coverPhoto?.imageUrl?.trim() || group?.bannerUrl?.trim());
 
+  const canManageBudget = useMemo(
+    () => canUserManageGroupBudget(group, members, user?.uid),
+    [group, members, user?.uid]
+  );
+
+  const budgetSummary = useMemo(() => {
+    if (!group || isPersonal || !groupBudget) return null;
+    return calculateGroupBudgetStatus(groupBudget, expenses, new Date(), recordedConversions, {
+      isPersonalGroup: false,
+    });
+  }, [group, isPersonal, groupBudget, expenses, recordedConversions]);
+
   // Shared scrollable cover header with inline navigation pill tabs
   const renderSharedHeader = () => (
     <GroupCoverHeader
@@ -1012,7 +1034,21 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         style={{ flex: 1 }}
         data={filteredExpenses}
         keyExtractor={(item) => item.id}
-        ListHeaderComponent={renderSharedHeader}
+        ListHeaderComponent={
+          <>
+            {renderSharedHeader()}
+            {Boolean(group && !isPersonal) && !isSearching && (budgetSummary || canManageBudget.allowed) && (
+              <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
+                <GroupBudgetCard
+                  summary={budgetSummary}
+                  canConfigure={canManageBudget.allowed}
+                  onPress={() => navigation.navigate('GroupBudget', { groupId })}
+                  onPressSetup={() => navigation.navigate('GroupBudget', { groupId, openSetup: true })}
+                />
+              </View>
+            )}
+          </>
+        }
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.pageScrollContent,

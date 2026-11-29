@@ -17,7 +17,8 @@ import { syncQueue } from './syncQueue';
 import { upsertRemoteExpenses } from '../repositories/expenseRepository';
 import { upsertRemoteSettlements } from '../repositories/settlementRepository';
 import { upsertRemoteGroups, upsertRemoteMembers } from '../repositories/groupRepository';
-import { Expense, Settlement, Group, GroupMember } from '../types';
+import { upsertRemoteBudgets } from '../repositories/budgetRepository';
+import { Expense, Settlement, Group, GroupMember, GroupBudget } from '../types';
 import { normalizeCurrencyCode } from '../utils/currency';
 
 // Overlap window in ms to avoid missing records at cursor boundary
@@ -30,6 +31,8 @@ function mapFirestoreDocToGroup(id: string, data: Record<string, any>): Group {
   return {
     id,
     name: data.name,
+    type: data.type || data.icon || undefined,
+    isPersonal: Boolean(data.isPersonal || data.type === 'personal' || data.icon === 'personal'),
     currency: data.currency ?? 'INR',
     joinCode: data.joinCode ?? '',
     createdBy: data.createdBy,
@@ -39,6 +42,7 @@ function mapFirestoreDocToGroup(id: string, data: Record<string, any>): Group {
     coverPhoto,
     icon: data.icon,
     memberIds: data.memberIds ?? [],
+    settings: data.settings || undefined,
     updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate() : new Date(),
     syncStatus: 'synced',
   };
@@ -255,6 +259,43 @@ class SyncService {
       }
     );
     unsubscribers.push(unsubMembers);
+
+    // 4. Group budgets listener
+    const budgetsCol = collection(db, 'splitwiser', 'data', 'groups', groupId, 'budgets');
+    const unsubBudgets = onSnapshot(
+      budgetsCol,
+      async (snap) => {
+        const remoteBudgets: GroupBudget[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            groupId,
+            amount: data.amount ?? 0,
+            currency: data.currency ? normalizeCurrencyCode(data.currency) : 'INR',
+            periodType: data.periodType || 'monthly',
+            startDate: data.startDate?.toDate ? data.startDate.toDate() : new Date(),
+            endDate: data.endDate?.toDate ? data.endDate.toDate() : undefined,
+            categoryBudgets: Array.isArray(data.categoryBudgets) ? data.categoryBudgets : [],
+            warningThresholds: Array.isArray(data.warningThresholds)
+              ? data.warningThresholds
+              : [75, 90, 100],
+            createdBy: data.createdBy ?? '',
+            updatedBy: data.updatedBy ?? undefined,
+            createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
+            updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate() : new Date(),
+            syncStatus: 'synced',
+            isDeleted: Boolean(data.isDeleted),
+          };
+        });
+
+        await upsertRemoteBudgets(groupId, remoteBudgets);
+        onDataUpdated();
+      },
+      (error) => {
+        console.warn(`[SyncService] budgets snapshot error: ${error.message}`);
+      }
+    );
+    unsubscribers.push(unsubBudgets);
 
     this.activeGroupUnsubscribers.set(groupId, unsubscribers);
 

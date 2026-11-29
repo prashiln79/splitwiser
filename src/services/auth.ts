@@ -839,6 +839,19 @@ export async function migrateAnonymousDataToExistingGoogleAccount(
         await updateDoc(doc(db, 'splitwiser', 'data', 'groups', groupId, 'settlements', setDocSnap.id), updates);
       }
     }
+
+    // Migrate budgets created/updated by guest UID
+    const budgetsColRef = collection(db, 'splitwiser', 'data', 'groups', groupId, 'budgets');
+    const budgetsSnap = await getDocs(budgetsColRef);
+    for (const budgetSnap of budgetsSnap.docs) {
+      const bData = budgetSnap.data();
+      const bUpdates: Record<string, any> = {};
+      if (bData.createdBy === anonymousUid) bUpdates.createdBy = googleUid;
+      if (bData.updatedBy === anonymousUid) bUpdates.updatedBy = googleUid;
+      if (Object.keys(bUpdates).length > 0) {
+        await updateDoc(doc(db, 'splitwiser', 'data', 'groups', groupId, 'budgets', budgetSnap.id), bUpdates);
+      }
+    }
   }
 
   // Load and return the Google user profile

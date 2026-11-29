@@ -16,6 +16,7 @@ export interface LocalGroupRow {
   group_type?: string | null;
   is_personal?: number;
   member_ids_json: string;
+  settings_json?: string | null;
   updated_at: number;
   sync_status: string;
   is_deleted: number;
@@ -36,6 +37,15 @@ function rowToGroup(row: LocalGroupRow): Group {
     memberIds = JSON.parse(row.member_ids_json);
   } catch {
     memberIds = [];
+  }
+
+  let settings: Group['settings'] = undefined;
+  if (row.settings_json) {
+    try {
+      settings = JSON.parse(row.settings_json);
+    } catch {
+      settings = undefined;
+    }
   }
 
   let coverPhoto = undefined;
@@ -68,6 +78,7 @@ function rowToGroup(row: LocalGroupRow): Group {
     icon: row.icon ?? undefined,
     isPersonal,
     memberIds,
+    settings,
     updatedAt: new Date(row.updated_at),
     syncStatus: row.sync_status as any,
     isDeleted: Boolean(row.is_deleted),
@@ -294,6 +305,10 @@ export async function updateGroupLocal(
     fields.push('icon = ?');
     params.push(updates.icon);
   }
+  if (updates.settings !== undefined) {
+    fields.push('settings_json = ?');
+    params.push(updates.settings ? JSON.stringify(updates.settings) : null);
+  }
   if (updates.isDeleted !== undefined) {
     fields.push('is_deleted = ?');
     params.push(updates.isDeleted ? 1 : 0);
@@ -337,7 +352,13 @@ export async function deleteGroupLocal(groupId: string): Promise<void> {
     [groupId]
   );
 
-  // 4. Remove cached members
+  // 4. Clean up cached group budgets
+  await database.runAsync(
+    `UPDATE local_group_budgets SET is_deleted = 1, updated_at = ? WHERE group_id = ?`,
+    [now, groupId]
+  );
+
+  // 5. Remove cached members
   await database.runAsync(
     `DELETE FROM local_group_members WHERE group_id = ?`,
     [groupId]
@@ -402,6 +423,10 @@ export async function leaveGroupLocal(groupId: string, uid: string): Promise<voi
     `DELETE FROM local_settlements WHERE group_id = ?`,
     [groupId]
   );
+  await database.runAsync(
+    `DELETE FROM local_group_budgets WHERE group_id = ?`,
+    [groupId]
+  );
 }
 
 /**
@@ -427,6 +452,7 @@ export async function upsertRemoteGroups(remoteGroups: Group[], userId?: string)
     const createdAtMs = group.createdAt.getTime();
     const updatedAtMs = group.updatedAt ? group.updatedAt.getTime() : createdAtMs;
     const memberIdsJson = JSON.stringify(group.memberIds || []);
+    const settingsJson = group.settings ? JSON.stringify(group.settings) : null;
 
     // Change detection: skip SQLite write if nothing has changed
     if (
@@ -440,6 +466,7 @@ export async function upsertRemoteGroups(remoteGroups: Group[], userId?: string)
       (local.image_url ?? null) === (group.imageUrl ?? null) &&
       (local.banner_url ?? null) === (group.bannerUrl ?? null) &&
       (local.icon ?? null) === (group.icon ?? null) &&
+      (local.settings_json ?? null) === settingsJson &&
       local.member_ids_json === memberIdsJson
     ) {
       continue;
@@ -450,8 +477,8 @@ export async function upsertRemoteGroups(remoteGroups: Group[], userId?: string)
 
     await database.runAsync(
       `INSERT INTO local_groups (
-        id, name, currency, join_code, created_by, created_at, image_url, banner_url, icon, group_type, is_personal, member_ids_json, updated_at, sync_status, is_deleted
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
+        id, name, currency, join_code, created_by, created_at, image_url, banner_url, icon, group_type, is_personal, member_ids_json, settings_json, updated_at, sync_status, is_deleted
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         currency = excluded.currency,
@@ -462,6 +489,7 @@ export async function upsertRemoteGroups(remoteGroups: Group[], userId?: string)
         group_type = excluded.group_type,
         is_personal = excluded.is_personal,
         member_ids_json = excluded.member_ids_json,
+        settings_json = excluded.settings_json,
         updated_at = excluded.updated_at,
         sync_status = 'synced',
         is_deleted = 0
@@ -480,6 +508,7 @@ export async function upsertRemoteGroups(remoteGroups: Group[], userId?: string)
         groupTypeVal,
         isPersonalVal,
         memberIdsJson,
+        settingsJson,
         updatedAtMs,
       ]
     );

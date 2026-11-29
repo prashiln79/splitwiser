@@ -41,6 +41,7 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
           group_type TEXT DEFAULT 'home',
           is_personal INTEGER NOT NULL DEFAULT 0,
           member_ids_json TEXT NOT NULL DEFAULT '[]',
+          settings_json TEXT,
           updated_at INTEGER NOT NULL,
           sync_status TEXT NOT NULL DEFAULT 'synced',
           is_deleted INTEGER NOT NULL DEFAULT 0
@@ -139,6 +140,34 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
           is_deleted INTEGER NOT NULL DEFAULT 0
         );
 
+        -- Group Budgets Table
+        CREATE TABLE IF NOT EXISTS local_group_budgets (
+          id TEXT PRIMARY KEY,
+          group_id TEXT NOT NULL,
+          amount REAL NOT NULL,
+          currency TEXT NOT NULL DEFAULT 'INR',
+          period_type TEXT NOT NULL DEFAULT 'monthly',
+          start_date INTEGER NOT NULL,
+          end_date INTEGER,
+          category_budgets_json TEXT NOT NULL DEFAULT '[]',
+          warning_thresholds_json TEXT NOT NULL DEFAULT '[75,90,100]',
+          created_by TEXT NOT NULL,
+          updated_by TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          sync_status TEXT NOT NULL DEFAULT 'synced',
+          is_deleted INTEGER NOT NULL DEFAULT 0
+        );
+
+        -- Durable Budget Threshold Notification Deduplication Table
+        CREATE TABLE IF NOT EXISTS local_budget_alert_states (
+          budget_id TEXT NOT NULL,
+          period_key TEXT NOT NULL,
+          threshold INTEGER NOT NULL,
+          notified_at INTEGER NOT NULL,
+          PRIMARY KEY (budget_id, period_key, threshold)
+        );
+
         -- Durable Synchronization Queue
         CREATE TABLE IF NOT EXISTS sync_queue (
           id TEXT PRIMARY KEY,
@@ -181,6 +210,9 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
 
         CREATE INDEX IF NOT EXISTS idx_conversions_group 
           ON local_currency_conversions (group_id, is_deleted, created_at DESC);
+
+        CREATE INDEX IF NOT EXISTS idx_budgets_group 
+          ON local_group_budgets (group_id, is_deleted, updated_at DESC);
       `);
 
       // Safe schema migrations for existing SQLite installations
@@ -224,6 +256,40 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       try {
         await db.execAsync(`ALTER TABLE local_groups ADD COLUMN group_type TEXT DEFAULT 'home';`);
       } catch (_) {}
+      try {
+        await db.execAsync(`ALTER TABLE local_groups ADD COLUMN settings_json TEXT;`);
+      } catch (_) {}
+
+      // Group budgets & deduplicated threshold alert states tables
+      try {
+        await db.execAsync(`
+          CREATE TABLE IF NOT EXISTS local_group_budgets (
+            id TEXT PRIMARY KEY,
+            group_id TEXT NOT NULL,
+            amount REAL NOT NULL,
+            currency TEXT NOT NULL DEFAULT 'INR',
+            period_type TEXT NOT NULL DEFAULT 'monthly',
+            start_date INTEGER NOT NULL,
+            end_date INTEGER,
+            category_budgets_json TEXT NOT NULL DEFAULT '[]',
+            warning_thresholds_json TEXT NOT NULL DEFAULT '[75,90,100]',
+            created_by TEXT NOT NULL,
+            updated_by TEXT,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            sync_status TEXT NOT NULL DEFAULT 'synced',
+            is_deleted INTEGER NOT NULL DEFAULT 0
+          );
+          CREATE INDEX IF NOT EXISTS idx_budgets_group ON local_group_budgets (group_id, is_deleted, updated_at DESC);
+          CREATE TABLE IF NOT EXISTS local_budget_alert_states (
+            budget_id TEXT NOT NULL,
+            period_key TEXT NOT NULL,
+            threshold INTEGER NOT NULL,
+            notified_at INTEGER NOT NULL,
+            PRIMARY KEY (budget_id, period_key, threshold)
+          );
+        `);
+      } catch (_) {}
 
       // Expense comments table & index migration
       try {
@@ -263,6 +329,8 @@ export async function clearLocalData(): Promise<void> {
     DELETE FROM local_currency_conversions;
     DELETE FROM local_friendships;
     DELETE FROM local_expense_comments;
+    DELETE FROM local_group_budgets;
+    DELETE FROM local_budget_alert_states;
     DELETE FROM sync_queue;
     DELETE FROM sync_metadata;
     VACUUM;

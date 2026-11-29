@@ -12,6 +12,8 @@ export type QueueOperation =
   | 'DELETE_EXPENSE'
   | 'RECORD_SETTLEMENT'
   | 'RECORD_CONVERSION'
+  | 'SAVE_BUDGET'
+  | 'DELETE_BUDGET'
   | 'CREATE_GROUP'
   | 'DELETE_GROUP'
   | 'LEAVE_GROUP'
@@ -71,7 +73,7 @@ class SyncQueue {
    * Enqueues an operation into the durable SQLite queue.
    */
   public async enqueue(
-    entityType: 'expense' | 'settlement' | 'group' | 'friendship' | 'user' | 'conversion',
+    entityType: 'expense' | 'settlement' | 'group' | 'friendship' | 'user' | 'conversion' | 'budget',
     entityId: string,
     operation: QueueOperation,
     payload: Record<string, any>
@@ -337,6 +339,61 @@ class SyncQueue {
         break;
       }
 
+      case 'SAVE_BUDGET': {
+        const {
+          id,
+          groupId,
+          amount,
+          currency,
+          periodType,
+          startDate,
+          endDate,
+          categoryBudgets,
+          warningThresholds,
+          createdBy,
+          updatedBy,
+          createdAt,
+          updatedAt,
+        } = payload;
+        const ref = doc(db, 'splitwiser', 'data', 'groups', groupId, 'budgets', id);
+        await setDoc(
+          ref,
+          {
+            groupId,
+            amount,
+            currency: currency || 'INR',
+            periodType,
+            startDate: startDate ? Timestamp.fromMillis(startDate) : serverTimestamp(),
+            endDate: endDate ? Timestamp.fromMillis(endDate) : null,
+            categoryBudgets: Array.isArray(categoryBudgets) ? categoryBudgets : [],
+            warningThresholds: Array.isArray(warningThresholds) ? warningThresholds : [75, 90, 100],
+            createdBy,
+            updatedBy: updatedBy || createdBy,
+            createdAt: createdAt ? Timestamp.fromMillis(createdAt) : serverTimestamp(),
+            updatedAt: updatedAt ? Timestamp.fromMillis(updatedAt) : serverTimestamp(),
+            isDeleted: false,
+          },
+          { merge: true }
+        );
+        break;
+      }
+
+      case 'DELETE_BUDGET': {
+        const { id, groupId, updatedBy, updatedAt } = payload;
+        const ref = doc(db, 'splitwiser', 'data', 'groups', groupId, 'budgets', id);
+        await setDoc(
+          ref,
+          {
+            groupId,
+            isDeleted: true,
+            updatedBy: updatedBy || null,
+            updatedAt: updatedAt ? Timestamp.fromMillis(updatedAt) : serverTimestamp(),
+          },
+          { merge: true }
+        );
+        break;
+      }
+
       case 'CREATE_GROUP': {
         const { id, name, currency, joinCode, createdBy, createdAt, memberIds, creatorName, imageUrl, icon, type, isPersonal } = payload;
         const groupRef = doc(db, 'splitwiser', 'data', 'groups', id);
@@ -468,6 +525,11 @@ class SyncQueue {
         `UPDATE local_friendships SET sync_status = 'synced', updated_at = ? WHERE id = ?`,
         [now, entityId]
       );
+    } else if (entityType === 'budget') {
+      await database.runAsync(
+        `UPDATE local_group_budgets SET sync_status = 'synced', updated_at = ? WHERE id = ?`,
+        [now, entityId]
+      );
     }
   }
 
@@ -486,6 +548,11 @@ class SyncQueue {
     } else if (entityType === 'friendship') {
       await database.runAsync(
         `UPDATE local_friendships SET sync_status = 'failed' WHERE id = ?`,
+        [entityId]
+      );
+    } else if (entityType === 'budget') {
+      await database.runAsync(
+        `UPDATE local_group_budgets SET sync_status = 'failed' WHERE id = ?`,
         [entityId]
       );
     }

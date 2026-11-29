@@ -4,6 +4,7 @@ import HomeScreen from '../screens/HomeScreen';
 import GroupDetailsScreen from '../screens/GroupDetailsScreen';
 import AddExpenseScreen from '../screens/AddExpenseScreen';
 import GroupSettingsScreen from '../screens/GroupSettingsScreen';
+import GroupBudgetScreen from '../screens/GroupBudgetScreen';
 import JoinGroupScreen from '../screens/JoinGroupScreen';
 import CreateGroupScreen from '../screens/CreateGroupScreen';
 
@@ -22,6 +23,7 @@ const GroupsStackNavigator = () => {
       <Stack.Screen name="GroupDetails" component={GroupDetailsScreen} />
       <Stack.Screen name="AddExpense" component={AddExpenseScreen} />
       <Stack.Screen name="GroupSettings" component={GroupSettingsScreen} />
+      <Stack.Screen name="GroupBudget" component={GroupBudgetScreen} />
       <Stack.Screen name="JoinGroup" component={JoinGroupScreen} />
     </Stack.Navigator>
   );
