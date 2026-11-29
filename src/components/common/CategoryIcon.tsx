@@ -3,6 +3,9 @@ import { View, StyleSheet } from 'react-native';
 import {
   Utensils,
   Car,
+  TrainFront,
+  TramFront,
+  Bus,
   ShoppingCart,
   Film,
   ShoppingBag,
@@ -210,6 +213,22 @@ export function detectCategory(description: string, tags?: string[]): ExpenseCat
   return detectCategoryEngine(description, tags);
 }
 
+const METRO_SUBWAY_RE = /\b(metro|subway|tram|underground|tube|mrt|lrt|dmrc|monorail)\b|地铁|電車/i;
+const TRAIN_RAIL_RE = /\b(train|trains|rail|railway|irctc|shinkansen|express|tren|kereta|قطار)\b|高铁|新幹線/i;
+const BUS_RE = /\b(bus|buses|coach|autobus|onibus)\b|公交车|バス|حافلة/i;
+
+export function resolveTransportIcon(
+  description: string = '',
+  tags?: string[]
+): React.ComponentType<{ size: number; color: string; strokeWidth?: number }> {
+  const combined = [description, ...(tags || [])].join(' ').trim();
+  if (!combined) return Car;
+  if (METRO_SUBWAY_RE.test(combined)) return TramFront;
+  if (TRAIN_RAIL_RE.test(combined)) return TrainFront;
+  if (BUS_RE.test(combined)) return Bus;
+  return Car;
+}
+
 interface CategoryIconProps {
   category?: string;
   description?: string;
@@ -225,7 +244,7 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
 }) => {
   const cat = (category as ExpenseCategory) || detectCategory(description, tags);
   const config = CATEGORIES_CONFIG[cat] || CATEGORIES_CONFIG.General;
-  const IconComp = config.icon;
+  const IconComp = cat === 'Transport' ? resolveTransportIcon(description, tags) : config.icon;
   const iconSize = Math.round(size * 0.52);
 
   return (

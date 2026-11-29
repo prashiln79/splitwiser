@@ -48,6 +48,7 @@ import {
   Gem,
   RefreshCw,
   Share2,
+  Search,
 } from 'lucide-react-native';
 import { shareService } from '../services/shareService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -65,6 +66,7 @@ import {
   computeNetBalancesByCurrency,
   getUserCurrencyBalances,
 } from '../utils/balanceCalculator';
+import { filterGroupExpenses } from '../utils/expenseSearch';
 import { getGroupConversionsLocal } from '../repositories/conversionRepository';
 import { CurrencyConversionModal } from '../components/currency/CurrencyConversionModal';
 import { useAuth } from '../context/AuthContext';
@@ -153,6 +155,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [settlePrefill, setSettlePrefill] = useState<{ toUserId?: string; amount?: number }>({});
   const [onlyMemberPromptVisible, setOnlyMemberPromptVisible] = useState(false);
   const [coverModalVisible, setCoverModalVisible] = useState(false);
+  const [expenseSearchQuery, setExpenseSearchQuery] = useState('');
 
   // Expense details modal state
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
@@ -463,7 +466,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     if (!isPersonal && members.length <= 1) {
       setOnlyMemberPromptVisible(true);
     } else {
-      navigation.navigate('AddExpense', { groupId });
+      navigation.navigate('AddExpense', {
+        groupId,
+        initialGroup: group,
+        initialMembers: members,
+      });
     }
   };
 
@@ -474,6 +481,8 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     navigation.navigate('AddExpense', {
       groupId,
       expenseToEdit: exp,
+      initialGroup: group,
+      initialMembers: members,
     });
   };
 
@@ -505,10 +514,18 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     return map;
   }, [members, user]);
 
-  const getMemberName = (uid: string) => {
-    if (uid === user?.uid && user?.name) return user.name;
-    return memberMap.get(uid) || 'Member';
-  };
+  const getMemberName = useCallback(
+    (uid: string) => {
+      if (uid === user?.uid && user?.name) return user.name;
+      return memberMap.get(uid) || 'Member';
+    },
+    [memberMap, user?.uid, user?.name]
+  );
+
+  const filteredExpenses = useMemo(
+    () => filterGroupExpenses(expenses, expenseSearchQuery, getMemberName),
+    [expenses, expenseSearchQuery, getMemberName]
+  );
 
   // Multi-currency net balances for current user
   const myCurrencyBalances = useMemo(() => {
@@ -902,12 +919,52 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
 
   // Section 0: Expenses (Default)
   const renderExpensesSection = () => {
+    const isSearching = expenseSearchQuery.trim().length > 0;
+    const listHeader = (
+      <View>
+        {renderSharedHeader()}
+        {expenses.length > 0 && (
+          <View style={styles.searchBarContainer}>
+            <View style={styles.searchInputBox}>
+              <Search size={16} color={colors.textMuted} strokeWidth={2} />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search description, amount, category, or member..."
+                placeholderTextColor={colors.textMuted}
+                value={expenseSearchQuery}
+                onChangeText={setExpenseSearchQuery}
+                returnKeyType="search"
+                clearButtonMode="never"
+                accessibilityLabel="Search group expenses"
+              />
+              {isSearching && (
+                <TouchableOpacity
+                  onPress={() => setExpenseSearchQuery('')}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityLabel="Clear search"
+                  accessibilityRole="button"
+                >
+                  <X size={16} color={colors.textMuted} strokeWidth={2.2} />
+                </TouchableOpacity>
+              )}
+            </View>
+            {isSearching && (
+              <Text style={styles.searchResultCount}>
+                {filteredExpenses.length} of {expenses.length}
+              </Text>
+            )}
+          </View>
+        )}
+      </View>
+    );
+
     return (
       <FlatList
         style={{ flex: 1 }}
-        data={expenses}
+        data={filteredExpenses}
         keyExtractor={(item) => item.id}
-        ListHeaderComponent={renderSharedHeader}
+        ListHeaderComponent={listHeader}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.pageScrollContent,
           {
@@ -928,7 +985,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           });
           const prevMonthYear =
             index > 0
-              ? new Date(expenses[index - 1].createdAt).toLocaleDateString('en-US', {
+              ? new Date(filteredExpenses[index - 1].createdAt).toLocaleDateString('en-US', {
                   month: 'long',
                   year: 'numeric',
                 })
@@ -952,13 +1009,23 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           );
         }}
         ListEmptyComponent={
-          <EmptyState
-            icon={Receipt}
-            title="No expenses yet"
-            description="Keep track of meals, bills, or trips by adding the first expense to this group."
-            actionLabel="Add Expense"
-            onAction={handleAddExpenseClick}
-          />
+          isSearching ? (
+            <EmptyState
+              icon={Search}
+              title="No matching expenses"
+              description={`No expenses matched "${expenseSearchQuery.trim()}". Try a different description, amount, category, or member.`}
+              actionLabel="Clear search"
+              onAction={() => setExpenseSearchQuery('')}
+            />
+          ) : (
+            <EmptyState
+              icon={Receipt}
+              title="No expenses yet"
+              description="Keep track of meals, bills, or trips by adding the first expense to this group."
+              actionLabel="Add Expense"
+              onAction={handleAddExpenseClick}
+            />
+          )
         }
         refreshControl={
           <RefreshControl
@@ -2125,7 +2192,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                 style={styles.onlyMemberPrimaryBtn}
                 onPress={() => {
                   setOnlyMemberPromptVisible(false);
-                  navigation.navigate('AddExpense', { groupId });
+                  navigation.navigate('AddExpense', {
+                    groupId,
+                    initialGroup: group,
+                    initialMembers: members,
+                  });
                 }}
                 activeOpacity={0.85}
               >
@@ -2269,6 +2340,40 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
+  },
+  searchBarContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    backgroundColor: colors.background,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+    gap: 10,
+  },
+  searchInputBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 12,
+    paddingVertical: Platform.OS === 'ios' ? 8 : 6,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: colors.textPrimary,
+    padding: 0,
+  },
+  searchResultCount: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textMuted,
+    fontVariant: ['tabular-nums'],
   },
   pillTabsScrollContent: {
     paddingHorizontal: 16,

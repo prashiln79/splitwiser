@@ -1,0 +1,216 @@
+import assert from 'assert';
+import { detectCategory } from '../src/services/categoryDetector';
+import { filterGroupExpenses } from '../src/utils/expenseSearch';
+import { findPotentialDuplicate } from '../src/utils/duplicateDetector';
+import {
+  buildDescriptionHistory,
+  getDescriptionSuggestions,
+} from '../src/utils/descriptionAutocomplete';
+import { Expense } from '../src/types';
+
+console.log('--- STARTING UX FINDINGS VERIFICATION TESTS ---');
+
+// 1. Transport & Transit Category Detection
+const transportCases = [
+  'Train',
+  'Train to Mumbai',
+  'Train ticket',
+  'Local train pass',
+  'Metro',
+  'Metro card recharge',
+  'Subway ticket',
+  'Bus fare',
+  'Bus to office',
+  'IRCTC booking',
+  'DMRC metro',
+];
+
+for (const desc of transportCases) {
+  assert.strictEqual(
+    detectCategory(desc),
+    'Transport',
+    `Expected "${desc}" to detect as Transport, got ${detectCategory(desc)}`
+  );
+}
+assert.strictEqual(
+  detectCategory('Auto repair mechanic'),
+  'Services',
+  'Auto repair must remain Services'
+);
+console.log(`✅ [PASS] 1. Transport detection verified across ${transportCases.length} train/metro/bus cases`);
+
+// 2. Group Search Functionality
+const now = new Date();
+const sampleExpenses: Expense[] = [
+  {
+    id: 'e1',
+    groupId: 'g1',
+    createdBy: 'u1',
+    paidBy: 'u1',
+    description: 'Metro Card Recharge',
+    amount: 500,
+    currency: 'INR',
+    splitType: 'equal',
+    splits: [
+      { userId: 'u1', amount: 250, type: 'equal' },
+      { userId: 'u2', amount: 250, type: 'equal' },
+    ],
+    tags: ['Transport'],
+    createdAt: now,
+    updatedAt: now,
+    syncStatus: 'synced',
+  },
+  {
+    id: 'e2',
+    groupId: 'g1',
+    createdBy: 'u2',
+    paidBy: 'u2',
+    description: 'Dinner at Taj',
+    amount: 1200,
+    currency: 'USD',
+    splitType: 'equal',
+    splits: [
+      { userId: 'u1', amount: 600, type: 'equal' },
+      { userId: 'u2', amount: 600, type: 'equal' },
+    ],
+    tags: ['Food', 'note:birthday celebration'],
+    createdAt: now,
+    updatedAt: now,
+    syncStatus: 'pending',
+  },
+];
+
+const memberNames: Record<string, string> = { u1: 'You', u2: 'Rahul' };
+const getMemberName = (id: string) => memberNames[id] || 'Member';
+
+assert.strictEqual(filterGroupExpenses(sampleExpenses, '', getMemberName).length, 2);
+assert.strictEqual(filterGroupExpenses(sampleExpenses, 'met', getMemberName)[0].id, 'e1');
+assert.strictEqual(filterGroupExpenses(sampleExpenses, '1200', getMemberName)[0].id, 'e2');
+assert.strictEqual(filterGroupExpenses(sampleExpenses, 'rahul food', getMemberName)[0].id, 'e2');
+assert.strictEqual(filterGroupExpenses(sampleExpenses, 'birthday', getMemberName)[0].id, 'e2');
+assert.strictEqual(filterGroupExpenses(sampleExpenses, 'nonexistent', getMemberName).length, 0);
+console.log('✅ [PASS] 2. Group search verified (partial, amount, category, member, note, empty)');
+
+// 3. Duplicate Transaction Detection
+const dupExact = findPotentialDuplicate(
+  {
+    groupId: 'g1',
+    description: 'Metro Card Recharge',
+    amount: 500,
+    currency: 'INR',
+    paidBy: 'u1',
+    createdAt: now,
+  },
+  sampleExpenses
+);
+assert.ok(dupExact !== null, 'Exact same expense must trigger duplicate warning');
+
+// Same amount + same date + DIFFERENT description must NOT flag
+const nonDupDiffDesc = findPotentialDuplicate(
+  {
+    groupId: 'g1',
+    description: 'Coffee and Croissant',
+    amount: 500,
+    currency: 'INR',
+    paidBy: 'u1',
+    createdAt: now,
+  },
+  sampleExpenses
+);
+assert.strictEqual(nonDupDiffDesc, null, 'Same amount + date alone must NOT flag as duplicate');
+
+// Different currency must NOT flag
+const nonDupCurrency = findPotentialDuplicate(
+  {
+    groupId: 'g1',
+    description: 'Metro Card Recharge',
+    amount: 500,
+    currency: 'USD',
+    paidBy: 'u1',
+    createdAt: now,
+  },
+  sampleExpenses
+);
+assert.strictEqual(nonDupCurrency, null, 'Different currency must NOT flag as duplicate');
+
+// Editing self (excludeExpenseId) must NOT flag
+const nonDupSelf = findPotentialDuplicate(
+  {
+    groupId: 'g1',
+    description: 'Metro Card Recharge',
+    amount: 500,
+    currency: 'INR',
+    paidBy: 'u1',
+    createdAt: now,
+    excludeExpenseId: 'e1',
+  },
+  sampleExpenses
+);
+assert.strictEqual(nonDupSelf, null, 'Editing existing expense must exclude itself');
+
+// Offline pending expense must still be detected
+const dupPending = findPotentialDuplicate(
+  {
+    groupId: 'g1',
+    description: 'dinner at taj',
+    amount: 1200,
+    currency: 'USD',
+    paidBy: 'u2',
+    createdAt: now,
+  },
+  sampleExpenses
+);
+assert.ok(dupPending !== null, 'Pending offline expense must be detected as duplicate');
+console.log('✅ [PASS] 3. Duplicate detection verified (exact, offline pending, anti-false-positive, currency, self-edit)');
+
+// 4. Description Autocomplete
+const otherGroupExpenses: Expense[] = [
+  {
+    ...sampleExpenses[0],
+    id: 'o1',
+    groupId: 'g2',
+    description: 'Metro Airport Express',
+  },
+  {
+    ...sampleExpenses[0],
+    id: 'o2',
+    groupId: 'g2',
+    description: 'Metro Airport Express',
+  },
+];
+
+const history = buildDescriptionHistory(sampleExpenses, otherGroupExpenses, 'g1');
+const suggestions = getDescriptionSuggestions(history, 'met', 5);
+assert.ok(suggestions.length === 2, 'Should match both metro descriptions');
+assert.strictEqual(
+  suggestions[0].description,
+  'Metro Card Recharge',
+  'Current group description must rank above other-group descriptions'
+);
+assert.strictEqual(
+  getDescriptionSuggestions(history, 'Metro Card Recharge', 5).length,
+  0,
+  'Exact match hides redundant suggestion'
+);
+console.log('✅ [PASS] 4. Description autocomplete verified (group priority, partial match, exact-hide)');
+
+// 5. Large History Performance Benchmark (2,000 expenses)
+const largeExpenses: Expense[] = Array.from({ length: 2000 }, (_, i) => ({
+  ...sampleExpenses[i % 2],
+  id: `bulk-${i}`,
+  description: i % 5 === 0 ? `Train Commute ${i}` : `Expense Item ${i}`,
+  amount: 100 + (i % 500),
+}));
+
+const t0 = Date.now();
+const searchRes = filterGroupExpenses(largeExpenses, 'train 100', getMemberName);
+const largeHist = buildDescriptionHistory(largeExpenses, [], 'g1');
+const autoRes = getDescriptionSuggestions(largeHist, 'train', 5);
+const elapsedMs = Date.now() - t0;
+
+assert.ok(searchRes.length > 0, 'Large dataset search returns matches');
+assert.ok(autoRes.length > 0, 'Large dataset autocomplete returns matches');
+assert.ok(elapsedMs < 250, `Expected < 250ms for 2,000 expenses, took ${elapsedMs}ms`);
+console.log(`✅ [PASS] 5. 2,000-expense search + autocomplete benchmark completed in ${elapsedMs}ms`);
+
+console.log('--- ALL UX FINDINGS TESTS PASSED ---');

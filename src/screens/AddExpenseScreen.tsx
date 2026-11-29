@@ -60,8 +60,19 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { getGroupMembers, getGroupById } from '../services/groups';
 import { getLocalGroupById, getLocalGroupMembers } from '../repositories/groupRepository';
-import { createExpenseLocal, updateExpenseLocal } from '../repositories/expenseRepository';
+import {
+  createExpenseLocal,
+  updateExpenseLocal,
+  getGroupExpensesLocal,
+  getAllUserExpensesLocal,
+} from '../repositories/expenseRepository';
 import { getDirectGroupId } from '../repositories/friendRepository';
+import { findPotentialDuplicate, DuplicateMatch } from '../utils/duplicateDetector';
+import {
+  buildDescriptionHistory,
+  getDescriptionSuggestions,
+  DescriptionSuggestion,
+} from '../utils/descriptionAutocomplete';
 import { useAuth } from '../context/AuthContext';
 import { useAppTheme, ThemeColors } from '../theme';
 import { resolveProfilePicture } from '../utils/profilePhotoHelper';
@@ -72,7 +83,7 @@ import {
   CategoryIcon,
   ExpenseCategory,
 } from '../components/common/CategoryIcon';
-import { GroupMember, ExpenseSplit, SplitType, Group } from '../types';
+import { GroupMember, ExpenseSplit, SplitType, Group, Expense } from '../types';
 import {
   formatCurrency,
   isValidFinancialAmount,
@@ -127,7 +138,7 @@ const CATEGORY_PICKER_ITEMS: CategoryPickerItem[] = [
   { key: 'Health', label: 'Personal...', color: '#EF4444', icon: Heart },
   { key: 'Fitness', label: 'Savings', color: '#4D908E', icon: Sprout },
   { key: 'Shopping', label: 'Shopping', color: '#F472B6', icon: ShoppingBag },
-  { key: 'Transport', label: 'Transfers', color: '#5C92A8', icon: ArrowLeftRight },
+  { key: 'Transport', label: 'Transport', color: '#0284C7', icon: Car },
   { key: 'Coffee', label: 'Coffee', color: '#D97706', icon: Coffee },
   { key: 'Drinks', label: 'Drinks', color: '#F59E0B', icon: Beer },
   { key: 'PersonalCare', label: 'Beauty', color: '#EC4899', icon: Sparkles },
@@ -138,7 +149,14 @@ const CATEGORY_PICKER_ITEMS: CategoryPickerItem[] = [
 ];
 
 export const AddExpenseScreen = ({ route, navigation }: any) => {
-  const { groupId: passedGroupId, friendId, friendName, expenseToEdit } = route.params || {};
+  const {
+    groupId: passedGroupId,
+    friendId,
+    friendName,
+    expenseToEdit,
+    initialGroup,
+    initialMembers,
+  } = route.params || {};
   const isEditing = Boolean(expenseToEdit);
   const { user } = useAuth();
   const { colors, isDark } = useAppTheme();
@@ -178,11 +196,43 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
     return user?.currency ? normalizeCurrencyCode(user.currency) : getDefaultCurrency() || 'INR';
   });
   const [manualCategory, setManualCategory] = useState<ExpenseCategory | null>(initialCategory);
-  const [group, setGroup] = useState<Group | null>(null);
+  const [group, setGroup] = useState<Group | null>(initialGroup || null);
   const isPersonal = useMemo(() => Boolean(group?.type === 'personal' || group?.isPersonal), [group]);
-  const [members, setMembers] = useState<GroupMember[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+
+  const initialSeedMembers: GroupMember[] = useMemo(() => {
+    if (Array.isArray(initialMembers) && initialMembers.length > 0) {
+      return initialMembers;
+    }
+    if (isDirectFriendExpense && user?.uid && friendId) {
+      return [
+        {
+          userId: user.uid,
+          userName: user.name || 'You',
+          role: 'member',
+          joinedAt: new Date(),
+        },
+        {
+          userId: friendId,
+          userName: friendName || 'Friend',
+          role: 'member',
+          joinedAt: new Date(),
+        },
+      ];
+    }
+    return [];
+  }, [initialMembers, isDirectFriendExpense, user?.uid, user?.name, friendId, friendName]);
+
+  const [members, setMembers] = useState<GroupMember[]>(initialSeedMembers);
+  const [isLoading, setIsLoading] = useState(() => !isEditing && initialSeedMembers.length === 0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
+  const hasInitializedMembersRef = useRef(false);
+
+  // Local history for duplicate detection & description autocomplete
+  const [groupExpenses, setGroupExpenses] = useState<Expense[]>([]);
+  const [descriptionHistory, setDescriptionHistory] = useState<DescriptionSuggestion[]>([]);
+  const [isDescriptionFocused, setIsDescriptionFocused] = useState(false);
+  const [duplicateMatch, setDuplicateMatch] = useState<DuplicateMatch | null>(null);
 
   // Split & Payer states
   const [splitMethod, setSplitMethod] = useState<SplitType>(expenseToEdit?.splitType || 'equal');
@@ -235,18 +285,41 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
   const detectedCategory = useMemo(() => detectCategory(description), [description]);
   const activeCategory: ExpenseCategory = manualCategory || detectedCategory || 'General';
 
-  // Directly focus on description input on click / screen mount
+  const descriptionSuggestions = useMemo(
+    () => getDescriptionSuggestions(descriptionHistory, description, 5),
+    [descriptionHistory, description]
+  );
+
+  // Directly focus on description input on new expense mount (skip on edit to keep transition instant)
   useEffect(() => {
+    if (isEditing) return;
     const timer = setTimeout(() => {
       descriptionInputRef.current?.focus();
     }, 150);
     return () => clearTimeout(timer);
-  }, []);
+  }, [isEditing]);
+
+  // Load local-first expense history asynchronously for duplicate detection & description autocomplete
+  useEffect(() => {
+    if (!user?.uid) return;
+    let cancelled = false;
+    Promise.all([
+      groupId ? getGroupExpensesLocal(groupId).catch(() => []) : Promise.resolve([]),
+      getAllUserExpensesLocal(user.uid).catch(() => []),
+    ]).then(([gExps, allExps]) => {
+      if (cancelled) return;
+      setGroupExpenses(gExps);
+      setDescriptionHistory(buildDescriptionHistory(gExps, allExps, groupId));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [groupId, user?.uid]);
 
   useEffect(() => {
     if (!user) return;
 
-    const initMemberList = (memberList: GroupMember[]) => {
+    const initMemberList = (memberList: GroupMember[], onlyIfUninitialized: boolean = false) => {
       const currentUserPhoto = user
         ? resolveProfilePicture(user).displayUrl || user.imageUrl || user.photoURL || user.googlePhotoUrl
         : null;
@@ -263,8 +336,13 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         : memberList;
       setMembers(normalizedList);
 
+      if (onlyIfUninitialized && hasInitializedMembersRef.current) {
+        return;
+      }
+
       const numMembers = memberList.length;
       if (numMembers === 0) return;
+      hasInitializedMembersRef.current = true;
 
       const basePercentage = Math.floor(100 / numMembers);
       const remainder = 100 - basePercentage * numMembers;
@@ -416,13 +494,22 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         }
       };
 
-      getLocalGroupById(groupId).then((g) => {
-        if (g) applyGroupCurrencyFallback(g);
-      });
+      if (initialSeedMembers.length > 0) {
+        initMemberList(initialSeedMembers);
+        setIsLoading(false);
+      }
+
+      if (initialGroup) {
+        applyGroupCurrencyFallback(initialGroup);
+      } else {
+        getLocalGroupById(groupId).then((g) => {
+          if (g) applyGroupCurrencyFallback(g);
+        });
+      }
 
       getLocalGroupMembers(groupId).then((localMembers) => {
         if (localMembers && localMembers.length > 0) {
-          initMemberList(localMembers);
+          initMemberList(localMembers, initialSeedMembers.length > 0);
           setIsLoading(false);
         }
       });
@@ -435,7 +522,9 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
 
       getGroupMembers(groupId)
         .then((memberList) => {
-          initMemberList(memberList);
+          if (memberList && memberList.length > 0) {
+            initMemberList(memberList, true);
+          }
         })
         .catch((e) => {
           console.warn('[AddExpenseScreen] Remote members fetch skipped:', e.message);
@@ -572,7 +661,8 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
     );
   };
 
-  const handleAddExpense = async () => {
+  const handleAddExpense = async (bypassDuplicateCheck: boolean = false) => {
+    if (isSubmittingRef.current) return;
     const trimmedDesc = description.trim().replace(/\r?\n+/g, ' ');
     if (!trimmedDesc) {
       Alert.alert('Missing Description', 'Please enter a description for the expense.');
@@ -628,6 +718,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       let splits: ExpenseSplit[] = [];
@@ -776,6 +867,25 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         ? (user?.uid || effectivePayerId)
         : (payerId === '__MULTIPLE__' ? '__MULTIPLE__' : (payerId || user?.uid || ''));
 
+      if (!bypassDuplicateCheck) {
+        const dup = findPotentialDuplicate(
+          {
+            groupId,
+            description: trimmedDesc,
+            amount: numericAmount,
+            currency: currencyCode,
+            paidBy: finalPaidBy,
+            createdAt: expenseDate,
+            excludeExpenseId: isEditing ? expenseToEdit?.id : undefined,
+          },
+          groupExpenses
+        );
+        if (dup) {
+          setDuplicateMatch(dup);
+          return;
+        }
+      }
+
       if (isEditing && expenseToEdit) {
         await updateExpenseLocal(groupId, expenseToEdit.id, {
           description: trimmedDesc,
@@ -815,6 +925,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
     } catch (error: any) {
       Alert.alert('Error', error.message || 'Failed to save expense.');
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -938,7 +1049,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         <Text style={styles.headerTitle}>{isEditing ? 'Edit expense' : 'Add expense'}</Text>
 
         <TouchableOpacity
-          onPress={handleAddExpense}
+          onPress={() => handleAddExpense(false)}
           disabled={isSubmitting}
           style={styles.headerBtn}
           accessibilityRole="button"
@@ -992,7 +1103,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
               accessibilityLabel={`Category: ${activeCategory}. Tap to change.`}
               accessibilityRole="button"
             >
-              <CategoryIcon category={activeCategory} size={36} />
+              <CategoryIcon category={activeCategory} description={description} size={36} />
             </TouchableOpacity>
 
             <View style={styles.descriptionInputWrapper}>
@@ -1003,7 +1114,9 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                 placeholderTextColor="#9CA3AF"
                 value={description}
                 onChangeText={setDescription}
-                autoFocus={true}
+                autoFocus={!isEditing}
+                onFocus={() => setIsDescriptionFocused(true)}
+                onBlur={() => setTimeout(() => setIsDescriptionFocused(false), 180)}
                 returnKeyType="next"
                 maxLength={APP_LIMITS.EXPENSE.MAX_DESCRIPTION_LENGTH}
                 onSubmitEditing={() => amountInputRef.current?.focus()}
@@ -1011,6 +1124,37 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
               />
             </View>
           </View>
+
+          {/* Description Autocomplete Suggestions */}
+          {isDescriptionFocused && descriptionSuggestions.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="always"
+              style={styles.autocompleteRow}
+              contentContainerStyle={styles.autocompleteRowContent}
+            >
+              {descriptionSuggestions.map((s) => (
+                <TouchableOpacity
+                  key={s.normalized}
+                  style={styles.autocompleteChip}
+                  onPress={() => {
+                    if (Platform.OS !== 'web') {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    }
+                    setDescription(s.description);
+                    setIsDescriptionFocused(false);
+                  }}
+                  activeOpacity={0.75}
+                >
+                  <CategoryIcon category={s.category} description={s.description} size={20} />
+                  <Text style={styles.autocompleteChipText} numberOfLines={1}>
+                    {s.description}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
 
           {/* 4. Amount Hero Input with Currency Selector Box */}
           <View style={styles.formRow}>
@@ -1568,7 +1712,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           {/* 8. Full-Width Save CTA Button */}
           <TouchableOpacity
             style={styles.saveCtaBtn}
-            onPress={handleAddExpense}
+            onPress={() => handleAddExpense(false)}
             disabled={isSubmitting}
             activeOpacity={0.88}
             accessibilityRole="button"
@@ -2052,6 +2196,87 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           </View>
         </TouchableOpacity>
       </Modal>
+
+      {/* ── Contextual Modal 7: Potential Duplicate Warning ────────────────── */}
+      <Modal
+        visible={Boolean(duplicateMatch)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDuplicateMatch(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.selectionDialog}>
+            <View style={styles.modalHeaderRow}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <AlertCircle size={20} color="#D97706" />
+                <Text style={styles.modalTitle}>Possible Duplicate</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setDuplicateMatch(null)}
+                style={styles.modalCloseBtn}
+                accessibilityLabel="Close duplicate warning"
+              >
+                <X size={20} color="#6B7280" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.duplicateWarningSubtitle}>
+              A similar expense already exists in this group ({duplicateMatch?.reason?.toLowerCase()}):
+            </Text>
+
+            {duplicateMatch && (
+              <View style={styles.duplicatePreviewCard}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.duplicatePreviewDesc} numberOfLines={1}>
+                    {duplicateMatch.existingExpense.description}
+                  </Text>
+                  <Text style={styles.duplicatePreviewMeta}>
+                    {new Date(duplicateMatch.existingExpense.createdAt).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}{' '}
+                    • Paid by{' '}
+                    {members.find(
+                      (m) =>
+                        m.userId ===
+                        (duplicateMatch.existingExpense.paidBy ||
+                          duplicateMatch.existingExpense.createdBy)
+                    )?.userName || 'Member'}
+                  </Text>
+                </View>
+                <Text style={styles.duplicatePreviewAmount}>
+                  {formatCurrency(
+                    duplicateMatch.existingExpense.amount,
+                    duplicateMatch.existingExpense.currency || currencyCode
+                  )}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.duplicateActionRow}>
+              <TouchableOpacity
+                style={styles.duplicateCancelBtn}
+                onPress={() => setDuplicateMatch(null)}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.duplicateCancelBtnText}>Review</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.duplicateProceedBtn}
+                onPress={() => {
+                  setDuplicateMatch(null);
+                  handleAddExpense(true);
+                }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.duplicateProceedBtnText}>Save Anyway</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -2066,6 +2291,96 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: colors.background,
+  },
+  autocompleteRow: {
+    marginTop: -6,
+    marginBottom: 14,
+  },
+  autocompleteRowContent: {
+    gap: 8,
+    paddingLeft: 60,
+    paddingRight: 8,
+  },
+  autocompleteChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 18,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    gap: 6,
+    maxWidth: 180,
+  },
+  autocompleteChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  duplicateWarningSubtitle: {
+    fontSize: 14,
+    color: colors.textSecondary,
+    lineHeight: 20,
+    marginBottom: 12,
+  },
+  duplicatePreviewCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: isDark ? colors.surfaceSecondary : '#FFFBEB',
+    borderWidth: 1,
+    borderColor: isDark ? colors.border : '#FDE68A',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+    gap: 12,
+  },
+  duplicatePreviewDesc: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  duplicatePreviewMeta: {
+    fontSize: 12,
+    color: colors.textMuted,
+    marginTop: 2,
+  },
+  duplicatePreviewAmount: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  duplicateActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  duplicateCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSecondary,
+    alignItems: 'center',
+  },
+  duplicateCancelBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  duplicateProceedBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#059669',
+    alignItems: 'center',
+  },
+  duplicateProceedBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   // 1. Header
   header: {

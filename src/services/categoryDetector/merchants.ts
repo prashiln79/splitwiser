@@ -172,6 +172,13 @@ export const MERCHANTS_CONFIG: MerchantRule[] = [
     aliases: ['subway'],
     defaultCategory: 'Food',
     confidence: 0.95,
+    contextOverrides: [
+      {
+        matchPatterns: ['ticket', 'fare', 'pass', 'station', 'train', 'metro', 'card', 'ride'],
+        category: 'Transport',
+        confidence: 0.96,
+      },
+    ],
   },
   {
     brand: 'Haldiram',
