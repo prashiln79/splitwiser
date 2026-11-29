@@ -149,9 +149,11 @@ const styles = StyleSheet.create({
   },
   owedAmount: {
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   oweAmount: {
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   filterBtn: {
     width: 36,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { Check, ArrowUpRight, ArrowDownLeft, Shield, User, Copy } from 'lucide-react-native';
 import { useAppTheme, typography, spacing, radii } from '../../theme';
 
@@ -136,7 +136,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   codeText: {
-    fontFamily: 'Courier',
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
     fontWeight: '700',
     letterSpacing: 0.8,
   },

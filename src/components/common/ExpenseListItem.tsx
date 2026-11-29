@@ -197,6 +197,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       fontWeight: '700',
       marginTop: 1,
       lineHeight: 20,
+      fontVariant: ['tabular-nums'],
     },
     borrowedLabel: {
       fontSize: 10,
@@ -210,6 +211,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       fontWeight: '700',
       marginTop: 1,
       lineHeight: 20,
+      fontVariant: ['tabular-nums'],
     },
     notInvolved: {
       fontSize: 12,

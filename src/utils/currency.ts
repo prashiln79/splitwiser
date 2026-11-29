@@ -139,7 +139,27 @@ export function isSafeMinorUnit(cents: number): boolean {
 }
 
 /**
- * Formats a monetary amount into a clean currency string.
+ * Formats a numeric value with locale-aware thousands grouping and fixed decimal precision.
+ * Uses Indian numbering (1,25,000.00) for INR and standard international grouping (1,250.00) otherwise.
+ */
+function formatGroupedNumber(absAmount: number, currencyCode: string, decimals: number): string {
+  const locale = currencyCode === 'INR' ? 'en-IN' : 'en-US';
+  try {
+    return new Intl.NumberFormat(locale, {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+      useGrouping: true,
+    }).format(absAmount);
+  } catch {
+    const fixed = absAmount.toFixed(decimals);
+    const [intPart, decPart] = fixed.split('.');
+    const groupedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return decPart !== undefined ? `${groupedInt}.${decPart}` : groupedInt;
+  }
+}
+
+/**
+ * Formats a monetary amount into a clean currency string with grouping separators.
  * Preserves the exact currency decimal precision and handles NaN/infinite edge cases safely.
  */
 export function formatCurrency(amount: number, currency?: string): string {
@@ -149,5 +169,22 @@ export function formatCurrency(amount: number, currency?: string): string {
   if (isNaN(amount) || !isFinite(amount)) {
     return `${symbol}${(0).toFixed(decimals)}`;
   }
-  return `${symbol}${Math.abs(amount).toFixed(decimals)}`;
+  return `${symbol}${formatGroupedNumber(Math.abs(amount), curr, decimals)}`;
+}
+
+/**
+ * Formats a signed monetary amount with the sign placed before the currency symbol
+ * (e.g., "-₹450.00" or "+₹2,500.00").
+ */
+export function formatSignedCurrency(
+  amount: number,
+  currency?: string,
+  showPlus = true
+): string {
+  const formatted = formatCurrency(amount, currency);
+  if (isNaN(amount) || !isFinite(amount) || amount === 0) {
+    return formatted;
+  }
+  if (amount < 0) return `-${formatted}`;
+  return showPlus ? `+${formatted}` : formatted;
 }

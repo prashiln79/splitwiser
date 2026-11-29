@@ -207,6 +207,9 @@ export const typography = {
     semibold: '600' as const,
     bold: '700' as const,
   },
+  numeric: {
+    fontVariant: ['tabular-nums'] as ['tabular-nums'],
+  },
 };
 
 export const spacing = {

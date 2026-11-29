@@ -2,6 +2,7 @@ import assert from 'assert';
 import { APP_LIMITS } from '../src/constants/limits';
 import {
   formatCurrency,
+  formatSignedCurrency,
   getCurrencyDecimals,
   getCurrencySymbol,
   isValidFinancialAmount,
@@ -84,14 +85,17 @@ console.log('--- STARTING APPLICATION LIMITS, OVERFLOW & BOUNDARY UNIT TESTS ---
   console.log('✅ [PASS] 5. Currency symbol mapping and fallback verified');
 }
 
-// 6. Safe Currency Formatting (Zero NaN crash guarantee)
+// 6. Safe Currency Formatting (Zero NaN crash guarantee + Locale Grouping)
 {
-  assert.strictEqual(formatCurrency(1234.5, 'INR'), '₹1234.50');
-  assert.strictEqual(formatCurrency(1234, 'JPY'), '¥1234');
+  assert.strictEqual(formatCurrency(1234.5, 'INR'), '₹1,234.50');
+  assert.strictEqual(formatCurrency(125000, 'INR'), '₹1,25,000.00');
+  assert.strictEqual(formatCurrency(1234, 'JPY'), '¥1,234');
   assert.strictEqual(formatCurrency(12.345, 'KWD'), 'KWD12.345');
   assert.strictEqual(formatCurrency(NaN, 'INR'), '₹0.00', 'NaN formats to 0.00 without crash');
   assert.strictEqual(formatCurrency(Infinity, 'INR'), '₹0.00', 'Infinity formats to 0.00 without crash');
-  console.log('✅ [PASS] 6. formatCurrency handles all precisions and non-finite numbers safely');
+  assert.strictEqual(formatSignedCurrency(-450, 'INR'), '-₹450.00');
+  assert.strictEqual(formatSignedCurrency(2500, 'INR'), '+₹2,500.00');
+  console.log('✅ [PASS] 6. formatCurrency handles all precisions, grouping, and non-finite numbers safely');
 }
 
 // 7. Shares Split Boundary: Extreme Shares Bounding

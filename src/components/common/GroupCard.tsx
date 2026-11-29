@@ -229,6 +229,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     balanceText: {
       fontSize: 14,
       fontWeight: '600',
+      fontVariant: ['tabular-nums'],
     },
     subBalancesList: {
       marginTop: 3,
@@ -243,9 +244,11 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     subAmountOwed: {
       color: colors.income,
       fontWeight: '600',
+      fontVariant: ['tabular-nums'],
     },
     subAmountOwe: {
       color: colors.expense,
       fontWeight: '600',
+      fontVariant: ['tabular-nums'],
     },
   });
