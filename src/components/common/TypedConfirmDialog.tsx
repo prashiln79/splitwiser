@@ -177,12 +177,13 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     instruction: {
       fontSize: 12,
+      lineHeight: 16,
       color: colors.textMuted,
       marginBottom: 8,
     },
     boldTarget: {
-      fontWeight: '800',
-      color: '#DC2626',
+      fontWeight: '700',
+      color: colors.textNegative,
       letterSpacing: 0.5,
     },
     textInput: {
@@ -193,6 +194,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       paddingHorizontal: 12,
       paddingVertical: 8,
       fontSize: 14,
+      lineHeight: 20,
       fontWeight: '700',
       color: colors.textPrimary,
     },

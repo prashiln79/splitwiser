@@ -407,16 +407,17 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 20,
-    fontWeight: '800',
+    lineHeight: 26,
+    fontWeight: '700',
     textAlign: 'center',
     marginBottom: 6,
     letterSpacing: -0.3,
   },
   subtitle: {
-    fontSize: 13.5,
+    fontSize: 14,
     textAlign: 'center',
     paddingHorizontal: 16,
-    lineHeight: 19,
+    lineHeight: 20,
     marginBottom: 10,
   },
   errorContainer: {

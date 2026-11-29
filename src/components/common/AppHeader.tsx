@@ -153,13 +153,13 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 18,
+    lineHeight: 24,
     fontWeight: '700',
-    color: '#1A1A1A',
     letterSpacing: -0.3,
   },
   subtitle: {
     fontSize: 13,
-    color: '#6B6B6B',
+    lineHeight: 18,
     marginTop: 1,
   },
   rightContainer: {
@@ -188,7 +188,8 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     fontSize: 9,
-    fontWeight: '800',
+    lineHeight: 12,
+    fontWeight: '700',
     color: '#FFFFFF',
   },
 });

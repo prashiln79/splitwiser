@@ -57,6 +57,14 @@ export interface ThemeColors {
   navInactiveLabel: string;
   statusBarBackground: string;
   systemBarStyle: 'dark' | 'light';
+
+  // Semantic state & financial tokens
+  textPositive: string;
+  textNegative: string;
+  brandAccent: string;
+  brandAccentLight: string;
+  skeleton: string;
+  skeletonHighlight: string;
 }
 
 export const lightColors: ThemeColors = {
@@ -115,6 +123,13 @@ export const lightColors: ThemeColors = {
   navInactiveLabel: '#64748B',
   statusBarBackground: '#FFFFFF',
   systemBarStyle: 'dark',
+
+  textPositive: '#059669',
+  textNegative: '#DC2626',
+  brandAccent: '#059669',
+  brandAccentLight: '#D1FAE5',
+  skeleton: '#E2E8F0',
+  skeletonHighlight: '#F1F5F9',
 };
 
 export const darkColors: ThemeColors = {
@@ -173,7 +188,32 @@ export const darkColors: ThemeColors = {
   navInactiveLabel: '#94A3B8',
   statusBarBackground: '#151F32',
   systemBarStyle: 'light',
+
+  textPositive: '#34D399',
+  textNegative: '#F87171',
+  brandAccent: '#10B981',
+  brandAccentLight: '#064E3B',
+  skeleton: '#1E293B',
+  skeletonHighlight: '#243248',
 };
+
+export type TypographyRole =
+  | 'displayLarge'
+  | 'displaySmall'
+  | 'titleLarge'
+  | 'titleMedium'
+  | 'bodyLarge'
+  | 'bodyMedium'
+  | 'labelLarge'
+  | 'labelSmall'
+  | 'caption';
+
+export interface TypographyStyle {
+  fontSize: number;
+  lineHeight: number;
+  fontWeight: '400' | '500' | '600' | '700';
+  letterSpacing?: number;
+}
 
 export const typography = {
   fontFamilies: {
@@ -209,6 +249,83 @@ export const typography = {
   },
   numeric: {
     fontVariant: ['tabular-nums'] as ['tabular-nums'],
+  },
+  roles: {
+    displayLarge: {
+      fontSize: 32,
+      lineHeight: 40,
+      fontWeight: '700' as const,
+      letterSpacing: -0.5,
+    },
+    displaySmall: {
+      fontSize: 24,
+      lineHeight: 32,
+      fontWeight: '600' as const,
+      letterSpacing: -0.25,
+    },
+    titleLarge: {
+      fontSize: 20,
+      lineHeight: 28,
+      fontWeight: '600' as const,
+      letterSpacing: 0,
+    },
+    titleMedium: {
+      fontSize: 17,
+      lineHeight: 24,
+      fontWeight: '600' as const,
+      letterSpacing: 0,
+    },
+    bodyLarge: {
+      fontSize: 15,
+      lineHeight: 22,
+      fontWeight: '400' as const,
+      letterSpacing: 0,
+    },
+    bodyMedium: {
+      fontSize: 14,
+      lineHeight: 20,
+      fontWeight: '400' as const,
+      letterSpacing: 0,
+    },
+    labelLarge: {
+      fontSize: 14,
+      lineHeight: 20,
+      fontWeight: '600' as const,
+      letterSpacing: 0.1,
+    },
+    labelSmall: {
+      fontSize: 12,
+      lineHeight: 16,
+      fontWeight: '500' as const,
+      letterSpacing: 0.2,
+    },
+    caption: {
+      fontSize: 11,
+      lineHeight: 14,
+      fontWeight: '400' as const,
+      letterSpacing: 0.3,
+    },
+  } as Record<TypographyRole, TypographyStyle>,
+};
+
+export const stateLayer = {
+  pressed: 'rgba(5, 150, 105, 0.12)',
+  focused: 'rgba(5, 150, 105, 0.12)',
+  hovered: 'rgba(5, 150, 105, 0.08)',
+  dragged: 'rgba(5, 150, 105, 0.16)',
+  selected: 'rgba(5, 150, 105, 0.08)',
+};
+
+export const icons = {
+  strokeWidth: {
+    default: 2.0,
+    emphasis: 2.4,
+  },
+  size: {
+    sm: 16,
+    md: 20,
+    lg: 24,
+    xl: 32,
   },
 };
 

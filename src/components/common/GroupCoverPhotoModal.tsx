@@ -567,18 +567,21 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     previewGroupName: {
       fontSize: 17,
-      fontWeight: '800',
+      lineHeight: 22,
+      fontWeight: '700',
       color: '#FFFFFF',
       letterSpacing: -0.2,
     },
     previewSubtitle: {
       fontSize: 11,
+      lineHeight: 16,
       color: 'rgba(255, 255, 255, 0.85)',
       marginTop: 2,
     },
     previewSubtitleEmpty: {
       fontSize: 11,
-      color: '#94A3B8',
+      lineHeight: 16,
+      color: colors.textMuted,
       marginTop: 2,
     },
     actionButtonsRow: {

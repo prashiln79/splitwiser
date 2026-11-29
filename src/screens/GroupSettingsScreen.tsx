@@ -1210,7 +1210,8 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   groupMainTitle: {
     fontSize: 18,
-    fontWeight: '800',
+    lineHeight: 24,
+    fontWeight: '700',
     color: colors.textPrimary,
     letterSpacing: -0.3,
   },
@@ -1304,15 +1305,18 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   rowSubtitle: {
     fontSize: 12,
+    lineHeight: 16,
     color: colors.textMuted,
     marginTop: 2,
   },
   rowCodeText: {
     fontSize: 14,
-    fontWeight: '800',
+    lineHeight: 20,
+    fontWeight: '700',
     color: colors.primary,
     letterSpacing: 1,
     marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
   codeShareBtn: {
     backgroundColor: colors.primary,

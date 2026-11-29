@@ -340,6 +340,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     shareCodeTitle: {
       fontSize: 11,
+      lineHeight: 14,
       color: colors.primary,
       fontWeight: '600',
       textTransform: 'uppercase',
@@ -347,10 +348,12 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     shareCodeNumber: {
       fontSize: 20,
-      fontWeight: '800',
+      lineHeight: 26,
+      fontWeight: '700',
       color: colors.primary,
       letterSpacing: 2,
       marginTop: 2,
+      fontVariant: ['tabular-nums'],
     },
     shareBtn: {
       flexDirection: 'row',

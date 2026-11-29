@@ -307,7 +307,8 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     title: {
       fontSize: 24,
-      fontWeight: '800',
+      lineHeight: 30,
+      fontWeight: '700',
       color: colors.textPrimary,
       letterSpacing: -0.5,
       marginBottom: 8,
@@ -341,7 +342,8 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     avatarInitials: {
       fontSize: 34,
-      fontWeight: '800',
+      lineHeight: 42,
+      fontWeight: '700',
     },
     cameraBadge: {
       position: 'absolute',

@@ -502,7 +502,8 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     inputLabel: {
       fontSize: 11,
-      fontWeight: '800',
+      lineHeight: 14,
+      fontWeight: '700',
       color: '#A5B4FC',
       letterSpacing: 1,
       marginBottom: 8,
@@ -515,6 +516,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       height: 52,
       paddingHorizontal: 18,
       fontSize: 16,
+      lineHeight: 22,
       color: '#FFFFFF',
       fontWeight: '600',
     },

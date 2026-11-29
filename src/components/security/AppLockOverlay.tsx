@@ -308,7 +308,8 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 22,
-    fontWeight: '800',
+    lineHeight: 28,
+    fontWeight: '700',
     textAlign: 'center',
     marginBottom: 6,
     letterSpacing: -0.4,

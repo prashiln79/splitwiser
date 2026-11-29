@@ -487,7 +487,8 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     title: {
       fontSize: 24,
-      fontWeight: '800',
+      lineHeight: 30,
+      fontWeight: '700',
       color: colors.textPrimary,
       letterSpacing: -0.5,
       marginBottom: 6,
@@ -600,7 +601,8 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     modalTitle: {
       fontSize: 20,
-      fontWeight: '800',
+      lineHeight: 26,
+      fontWeight: '700',
       color: colors.textPrimary,
     },
     closeBtn: {
@@ -608,7 +610,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     tabBar: {
       flexDirection: 'row',
-      backgroundColor: isDark ? colors.surfaceSecondary : '#F3F4F6',
+      backgroundColor: colors.surfaceSecondary,
       borderRadius: radii.lg,
       padding: 4,
       marginBottom: 20,

@@ -788,23 +788,29 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     summaryLabelOwed: {
       fontSize: 12,
+      lineHeight: 16,
       fontWeight: '600',
       color: colors.income,
     },
     summaryAmountOwed: {
       fontSize: 18,
-      fontWeight: '800',
+      lineHeight: 24,
+      fontWeight: '700',
       color: colors.income,
+      fontVariant: ['tabular-nums'],
     },
     summaryLabelOwe: {
       fontSize: 12,
+      lineHeight: 16,
       fontWeight: '600',
       color: colors.expense,
     },
     summaryAmountOwe: {
       fontSize: 18,
-      fontWeight: '800',
+      lineHeight: 24,
+      fontWeight: '700',
       color: colors.expense,
+      fontVariant: ['tabular-nums'],
     },
     // Filter chips
     filterChipsRow: {
@@ -816,7 +822,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       paddingHorizontal: 12,
       paddingVertical: 6,
       borderRadius: 16,
-      backgroundColor: isDark ? colors.surfaceSecondary : '#E5E7EB',
+      backgroundColor: isDark ? colors.surfaceSecondary : colors.borderLight,
     },
     filterChipSelected: {
       backgroundColor: colors.primary,

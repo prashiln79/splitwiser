@@ -135,6 +135,12 @@ async function runThemeTests() {
       'navInactiveLabel',
       'statusBarBackground',
       'systemBarStyle',
+      'textPositive',
+      'textNegative',
+      'brandAccent',
+      'brandAccentLight',
+      'skeleton',
+      'skeletonHighlight',
     ];
 
     for (const token of requiredSemanticTokens) {
@@ -149,15 +155,43 @@ async function runThemeTests() {
     // Brand emerald green
     assert.strictEqual(lightColors.primary, '#059669', 'Light primary matches brand emerald 600');
     assert.strictEqual(darkColors.primary, '#10B981', 'Dark primary matches brand emerald 500 for high dark contrast');
+    assert.strictEqual(lightColors.brandAccent, '#059669', 'Light brandAccent matches brand emerald');
+    assert.strictEqual(darkColors.brandAccent, '#10B981', 'Dark brandAccent matches brand emerald');
 
     // Income / positive balances
     assert.strictEqual(lightColors.income, '#10B981', 'Light income is emerald');
     assert.strictEqual(darkColors.income, '#34D399', 'Dark income is vibrant emerald');
+    assert.strictEqual(lightColors.textPositive, '#059669', 'Light textPositive is emerald 600');
+    assert.strictEqual(darkColors.textPositive, '#34D399', 'Dark textPositive is vibrant emerald 400');
     assert.strictEqual(lightColors.success, lightColors.income, 'Light success matches income');
     assert.strictEqual(darkColors.success, darkColors.income, 'Dark success matches income');
 
     // Expense / negative balances / debts
     assert.strictEqual(lightColors.expense, '#EF4444', 'Light expense is red');
+    assert.strictEqual(darkColors.expense, '#F87171', 'Dark expense is red 400');
+    assert.strictEqual(lightColors.textNegative, '#DC2626', 'Light textNegative is red 600');
+    assert.strictEqual(darkColors.textNegative, '#F87171', 'Dark textNegative is red 400');
+
+    // 9-role typography scale verification
+    const expectedRoles = [
+      'displayLarge',
+      'displaySmall',
+      'titleLarge',
+      'titleMedium',
+      'bodyLarge',
+      'bodyMedium',
+      'labelLarge',
+      'labelSmall',
+      'caption',
+    ];
+    for (const role of expectedRoles) {
+      const style = (typography as any).roles[role];
+      assert.ok(style, `Typography role ${role} must exist`);
+      assert.ok(style.fontSize > 0, `Role ${role} must have a valid fontSize`);
+      assert.ok(style.lineHeight > style.fontSize, `Role ${role} lineHeight must exceed fontSize`);
+      assert.ok(style.fontWeight, `Role ${role} must have a valid fontWeight`);
+    }
+    console.log('✅ [PASS] 4. Semantic tokens, financial contrast, and 9-role typography scale verified');
     assert.strictEqual(darkColors.expense, '#F87171', 'Dark expense is vibrant red');
     assert.strictEqual(lightColors.danger, lightColors.expense, 'Light danger matches expense');
     assert.strictEqual(darkColors.danger, darkColors.expense, 'Dark danger matches expense');

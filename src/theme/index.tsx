@@ -13,6 +13,10 @@ import {
   lightColors,
   darkColors,
   typography,
+  TypographyRole,
+  TypographyStyle,
+  stateLayer,
+  icons,
   spacing,
   radii,
   shadows,
@@ -20,11 +24,13 @@ import {
 } from './colors';
 import { syncThemeToFirestore, fetchThemeFromFirestore } from '../services/themeService';
 
-export type { AppearanceMode, ResolvedTheme, ThemeColors };
+export type { AppearanceMode, ResolvedTheme, ThemeColors, TypographyRole, TypographyStyle };
 export {
   lightColors,
   darkColors,
   typography,
+  stateLayer,
+  icons,
   spacing,
   radii,
   shadows,

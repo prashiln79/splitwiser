@@ -1,4 +1,5 @@
 export * from './AppHeader';
+export * from './AppText';
 export * from './MemberAvatar';
 export * from './StatusBadge';
 export * from './CategoryIcon';

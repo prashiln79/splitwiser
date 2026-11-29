@@ -788,25 +788,31 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     owesMeSubtitle: {
       fontSize: 14,
+      lineHeight: 18,
       fontWeight: '600',
       color: colors.income,
     },
     owesMeMainAmount: {
       fontSize: 28,
-      fontWeight: '800',
+      lineHeight: 36,
+      fontWeight: '700',
       color: colors.income,
       marginTop: 2,
+      fontVariant: ['tabular-nums'],
     },
     youOweSubtitle: {
       fontSize: 14,
+      lineHeight: 18,
       fontWeight: '600',
       color: colors.expense,
     },
     youOweMainAmount: {
       fontSize: 28,
-      fontWeight: '800',
+      lineHeight: 36,
+      fontWeight: '700',
       color: colors.expense,
       marginTop: 2,
+      fontVariant: ['tabular-nums'],
     },
     actionsRow: {
       flexDirection: 'row',
@@ -965,12 +971,14 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     transactionDateMonth: {
       fontSize: 9,
+      lineHeight: 12,
       fontWeight: '700',
       color: colors.textMuted,
     },
     transactionDateDay: {
       fontSize: 14,
-      fontWeight: '800',
+      lineHeight: 18,
+      fontWeight: '700',
       color: colors.textPrimary,
     },
     transactionInfo: {
@@ -978,6 +986,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     transactionTitle: {
       fontSize: 14,
+      lineHeight: 20,
       fontWeight: '600',
       color: colors.textPrimary,
     },

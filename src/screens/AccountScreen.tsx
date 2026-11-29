@@ -1180,7 +1180,8 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     headerTitle: {
       fontSize: 24,
-      fontWeight: '800',
+      lineHeight: 30,
+      fontWeight: '700',
       color: colors.textPrimary,
     },
     headerSearchBtn: {

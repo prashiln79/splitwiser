@@ -343,14 +343,15 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     slideTitle: {
       fontSize: 24,
-      fontWeight: '800',
+      lineHeight: 30,
+      fontWeight: '700',
       color: '#FFFFFF',
       textAlign: 'center',
       letterSpacing: -0.4,
       marginBottom: 10,
     },
     slideDescription: {
-      fontSize: 14.5,
+      fontSize: 15,
       lineHeight: 22,
       color: 'rgba(255, 255, 255, 0.72)',
       textAlign: 'center',

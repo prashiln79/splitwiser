@@ -142,16 +142,20 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     calloutMonthText: {
       fontSize: 12,
+      lineHeight: 16,
       fontWeight: '600',
       color: colors.primary,
     },
     calloutAmountText: {
       fontSize: 13,
-      fontWeight: '800',
+      lineHeight: 18,
+      fontWeight: '700',
       color: colors.primary,
+      fontVariant: ['tabular-nums'],
     },
     calloutCountText: {
       fontSize: 11,
+      lineHeight: 14,
       color: colors.primary,
     },
     calloutBannerHint: {
@@ -160,6 +164,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     calloutHintText: {
       fontSize: 11,
+      lineHeight: 14,
       color: colors.textMuted,
     },
     chartWrapper: {
@@ -182,6 +187,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     topBadgeText: {
       fontSize: 9,
+      lineHeight: 12,
       fontWeight: '700',
       color: '#FFFFFF',
     },
@@ -198,13 +204,14 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     monthLabel: {
       fontSize: 11,
+      lineHeight: 14,
       color: colors.textMuted,
       fontWeight: '500',
       marginTop: 8,
     },
     monthLabelSelected: {
       color: colors.primary,
-      fontWeight: '800',
+      fontWeight: '700',
     },
     monthLabelHighest: {
       color: colors.textPrimary,

@@ -2164,7 +2164,8 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   bannerGroupTitle: {
     fontSize: 26,
-    fontWeight: '800',
+    lineHeight: 32,
+    fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: -0.5,
     marginBottom: 14,
@@ -2390,8 +2391,10 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   settlementAmountText: {
     fontSize: 18,
-    fontWeight: '800',
+    lineHeight: 24,
+    fontWeight: '700',
     color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
   },
   settlementSubRole: {
     fontSize: 11,
@@ -2518,15 +2521,17 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   chartsHeroAmount: {
     fontSize: 26,
-    fontWeight: '800',
+    lineHeight: 32,
+    fontWeight: '700',
     color: colors.textPrimary,
     marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
   sparkleIconBadge: {
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.2)' : '#ECFDF5',
+    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.2)' : colors.brandAccentLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2777,17 +2782,20 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   suggestedPaymentAmount: {
     fontSize: 16,
-    fontWeight: '800',
+    lineHeight: 22,
+    fontWeight: '700',
     color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
   },
   cardSettleBtnSmall: {
-    backgroundColor: '#059669',
+    backgroundColor: colors.brandAccent,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 14,
   },
   cardSettleBtnSmallText: {
     fontSize: 12,
+    lineHeight: 16,
     fontWeight: '700',
     color: '#FFFFFF',
   },
@@ -2812,6 +2820,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   gridCardLabel: {
     fontSize: 11,
+    lineHeight: 14,
     fontWeight: '600',
     color: colors.textMuted,
     marginBottom: 4,
@@ -2819,8 +2828,10 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   gridCardValue: {
     fontSize: 18,
-    fontWeight: '800',
+    lineHeight: 24,
+    fontWeight: '700',
     color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
   },
   ledgerHeaderRow: {
     flexDirection: 'row',
@@ -2938,15 +2949,18 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   expenseDetailTitle: {
     fontSize: 20,
-    fontWeight: '800',
+    lineHeight: 26,
+    fontWeight: '700',
     color: colors.textPrimary,
     marginBottom: 4,
   },
   expenseDetailAmount: {
     fontSize: 26,
-    fontWeight: '800',
-    color: '#059669',
+    lineHeight: 32,
+    fontWeight: '700',
+    color: colors.brandAccent,
     marginBottom: 4,
+    fontVariant: ['tabular-nums'],
   },
   expenseDetailDate: {
     fontSize: 12,
@@ -3028,7 +3042,8 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   onlyMemberTitle: {
     fontSize: 18,
-    fontWeight: '800',
+    lineHeight: 24,
+    fontWeight: '700',
     color: colors.textPrimary,
     textAlign: 'center',
     marginBottom: 8,
@@ -3160,16 +3175,19 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   expDetailTitleText: {
     fontSize: 26,
+    lineHeight: 32,
     fontWeight: '700',
     color: colors.textPrimary,
     letterSpacing: -0.3,
   },
   expDetailAmountText: {
     fontSize: 34,
-    fontWeight: '800',
+    lineHeight: 42,
+    fontWeight: '700',
     color: colors.textPrimary,
     marginTop: 2,
     marginBottom: 6,
+    fontVariant: ['tabular-nums'],
   },
   expDetailAddedDate: {
     fontSize: 13,

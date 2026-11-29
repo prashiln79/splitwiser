@@ -817,6 +817,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   summarySubTitle: {
     fontSize: 13,
+    lineHeight: 18,
     fontWeight: '500',
     color: colors.textMuted,
     marginBottom: 4,
@@ -825,14 +826,16 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   summaryMainAmount: {
     fontSize: 28,
-    fontWeight: '800',
+    lineHeight: 36,
+    fontWeight: '700',
     color: colors.textPrimary,
+    fontVariant: ['tabular-nums'],
   },
   trendingIconBox: {
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: isDark ? colors.surfaceSecondary : '#ECFDF5',
+    backgroundColor: isDark ? colors.surfaceSecondary : colors.brandAccentLight,
     alignItems: 'center',
     justifyContent: 'center',
   },

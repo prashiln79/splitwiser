@@ -97,7 +97,7 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
 
   const hasValidImage = Boolean(imageUri && !imageError);
   const isPersonal = Boolean(group.type === 'personal' || group.isPersonal);
-  const smartConfig = isPersonal ? { icon: Wallet, bg: '#059669' } : getGroupSmartIcon(group.name || '');
+  const smartConfig = isPersonal ? { icon: Wallet, bg: colors.primary } : getGroupSmartIcon(group.name || '');
   const bgColor = smartConfig?.bg || getGroupColor(group.name || 'Group');
   const SmartIcon = smartConfig?.icon;
   const initial = (group.name || '?').trim().charAt(0).toUpperCase();
@@ -126,7 +126,7 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
           backgroundColor: colors.surface,
           borderBottomColor: colors.border,
         },
-        pressed && { backgroundColor: isDark ? '#1E293B' : '#F8F8F8' },
+        pressed && { backgroundColor: colors.surfaceVariant },
       ]}
       onPress={handlePress}
       accessibilityRole="button"
@@ -200,7 +200,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       width: 58,
       height: 58,
       borderRadius: 8,
-      backgroundColor: isDark ? colors.surfaceSecondary : '#F1F5F9',
+      backgroundColor: colors.surfaceSecondary,
     },
     thumbnailPlaceholder: {
       width: 58,
@@ -212,6 +212,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     thumbnailInitial: {
       color: '#FFFFFF',
       fontSize: 24,
+      lineHeight: 28,
       fontWeight: '700',
     },
     infoContainer: {
@@ -221,6 +222,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     groupName: {
       fontSize: 16,
+      lineHeight: 22,
       fontWeight: '600',
       color: colors.textPrimary,
       letterSpacing: -0.2,
@@ -228,6 +230,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     balanceText: {
       fontSize: 14,
+      lineHeight: 20,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },
@@ -237,6 +240,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     subBalanceLine: {
       fontSize: 13,
+      lineHeight: 18,
     },
     subMemberName: {
       color: colors.textSecondary,

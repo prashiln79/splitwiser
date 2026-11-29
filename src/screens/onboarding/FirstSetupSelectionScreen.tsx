@@ -275,13 +275,15 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     headerSub: {
       fontSize: 11,
-      fontWeight: '800',
+      lineHeight: 14,
+      fontWeight: '700',
       color: '#34D399',
       letterSpacing: 1.2,
     },
     title: {
       fontSize: 26,
-      fontWeight: '800',
+      lineHeight: 32,
+      fontWeight: '700',
       color: '#FFFFFF',
       letterSpacing: -0.5,
       marginBottom: 8,

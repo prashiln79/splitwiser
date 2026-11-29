@@ -695,7 +695,7 @@ const styles = StyleSheet.create({
   },
   groupTitleText: {
     fontSize: 24,
-    fontWeight: '800',
+    fontWeight: '700',
     textAlign: 'center',
     letterSpacing: -0.4,
     lineHeight: 30,

@@ -4,6 +4,7 @@ import Svg, { G, Circle, Text as SvgText } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { Platform } from 'react-native';
 import { formatCurrency } from '../../utils/currency';
+import { useAppTheme } from '../../theme';
 
 export interface DonutDataItem {
   category: string;
@@ -28,6 +29,7 @@ export const SpendingDonutChart: React.FC<SpendingDonutChartProps> = ({
   currencySymbol = '₹',
   onSelectCategory,
 }) => {
+  const { colors } = useAppTheme();
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
   const radius = size * 0.38;
@@ -60,14 +62,14 @@ export const SpendingDonutChart: React.FC<SpendingDonutChartProps> = ({
             cx={center}
             cy={center}
             r={radius}
-            stroke="#E5E7EB"
+            stroke={colors.border}
             strokeWidth={strokeWidth}
             fill="transparent"
           />
         </Svg>
         <View style={styles.centerOverlay}>
-          <Text style={styles.emptyTitle}>No Expenses</Text>
-          <Text style={styles.emptySubtitle}>in this period</Text>
+          <Text style={[styles.emptyTitle, { color: colors.textMuted }]}>No Expenses</Text>
+          <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>in this period</Text>
         </View>
       </View>
     );
@@ -129,13 +131,13 @@ export const SpendingDonutChart: React.FC<SpendingDonutChartProps> = ({
           onSelectCategory?.(null);
         }}
       >
-        <Text style={styles.centerTitle} numberOfLines={1}>
+        <Text style={[styles.centerTitle, { color: colors.textSecondary }]} numberOfLines={1}>
           {displayTitle}
         </Text>
-        <Text style={styles.centerAmount} numberOfLines={1}>
+        <Text style={[styles.centerAmount, { color: colors.textPrimary }]} numberOfLines={1}>
           {formatCurrency(displayAmount)}
         </Text>
-        <Text style={styles.centerSubtitle} numberOfLines={1}>
+        <Text style={[styles.centerSubtitle, { color: colors.primary }]} numberOfLines={1}>
           {displaySubtitle}
         </Text>
       </TouchableOpacity>
@@ -159,31 +161,32 @@ const styles = StyleSheet.create({
   },
   centerTitle: {
     fontSize: 12,
+    lineHeight: 16,
     fontWeight: '600',
-    color: '#6B7280',
     textTransform: 'uppercase',
     letterSpacing: 0.4,
     marginBottom: 2,
   },
   centerAmount: {
     fontSize: 18,
-    fontWeight: '800',
-    color: '#111827',
+    lineHeight: 24,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   centerSubtitle: {
     fontSize: 11,
-    color: '#059669',
+    lineHeight: 14,
     fontWeight: '600',
     marginTop: 2,
   },
   emptyTitle: {
     fontSize: 14,
+    lineHeight: 18,
     fontWeight: '700',
-    color: '#9CA3AF',
   },
   emptySubtitle: {
     fontSize: 11,
-    color: '#D1D5DB',
+    lineHeight: 14,
     marginTop: 2,
   },
 });

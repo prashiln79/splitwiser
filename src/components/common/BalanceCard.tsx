@@ -145,6 +145,7 @@ const styles = StyleSheet.create({
   },
   settledText: {
     fontSize: 15,
+    lineHeight: 22,
     fontWeight: '500',
   },
   owedAmount: {

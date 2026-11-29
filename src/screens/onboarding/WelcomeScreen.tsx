@@ -183,13 +183,15 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     brandTitle: {
       fontSize: 28,
-      fontWeight: '800',
-      color: isDark ? '#FFFFFF' : '#111827',
+      lineHeight: 36,
+      fontWeight: '700',
+      color: colors.textPrimary,
       letterSpacing: -0.6,
       marginBottom: 6,
     },
     brandTagline: {
       fontSize: 15,
+      lineHeight: 22,
       fontWeight: '500',
       color: colors.textSecondary,
       textAlign: 'center',
