@@ -1,0 +1,436 @@
+import { Expense } from '../types';
+import { ExpenseCategory } from '../services/categoryDetector/types';
+import { normalizeCurrencyCode } from './currency';
+
+export type StatsScopeFilter = 'all' | 'shared' | 'personal';
+export type TrendTimeframe = 'daily' | 'weekly' | 'monthly';
+
+export interface ScopedExpense extends Expense {
+  groupName?: string;
+  category: ExpenseCategory;
+  isPersonal?: boolean;
+}
+
+export interface CategoryTotal {
+  category: ExpenseCategory;
+  totalAmount: number;
+  yourShare: number;
+  count: number;
+  percentage: number;
+}
+
+export interface GroupSpending {
+  groupId: string;
+  groupName: string;
+  totalAmount: number;
+  yourShare: number;
+  percentage: number;
+}
+
+export interface TrendPoint {
+  key: string;
+  label: string;
+  fullLabel: string;
+  amount: number;
+  count: number;
+  expenses: ScopedExpense[];
+}
+
+export interface FinancialInsight {
+  id: string;
+  title: string;
+  value: string;
+  detail: string;
+  tone: 'neutral' | 'positive' | 'warning';
+}
+
+/**
+ * Computes how much the given user actually paid for an expense,
+ * including multi-payer tags (`payer:<uid>:<amount>`).
+ */
+export function getUserPaidForExpense(exp: Expense, userId: string): number {
+  if (!userId) return 0;
+  const payerTags = (exp.tags || []).filter(
+    (t) => typeof t === 'string' && t.startsWith('payer:')
+  );
+  if (payerTags.length > 0) {
+    let sum = 0;
+    for (const tag of payerTags) {
+      const parts = tag.split(':');
+      if (parts[1] === userId) {
+        const amt = parseFloat(parts[2] || '0');
+        if (!isNaN(amt) && amt > 0) sum += amt;
+      }
+    }
+    return sum;
+  }
+  return exp.paidBy === userId ? exp.amount : 0;
+}
+
+/**
+ * Computes the user's fair share for an expense without silently counting
+ * an entire shared expense when split metadata is missing.
+ */
+export function getUserShareForExpense(
+  exp: Expense & { isPersonal?: boolean },
+  userId: string
+): number {
+  if (!userId) return 0;
+  if (exp.splits && exp.splits.length > 0) {
+    const found = exp.splits.find((s) => s.userId === userId);
+    return found ? found.amount : 0;
+  }
+  return exp.isPersonal ? exp.amount : 0;
+}
+
+export function filterExpensesByScopeAndMonth(
+  expenses: ScopedExpense[],
+  targetDate: Date,
+  scope: StatsScopeFilter
+): ScopedExpense[] {
+  const targetMonth = targetDate.getMonth();
+  const targetYear = targetDate.getFullYear();
+
+  return expenses.filter((e) => {
+    const d = new Date(e.createdAt);
+    if (d.getMonth() !== targetMonth || d.getFullYear() !== targetYear) return false;
+    if (scope === 'personal') return Boolean(e.isPersonal);
+    if (scope === 'shared') return !e.isPersonal;
+    return true;
+  });
+}
+
+export function isolateByCurrency(
+  expenses: ScopedExpense[],
+  currency: string,
+  fallbackCurrency: string = 'INR'
+): ScopedExpense[] {
+  const target = normalizeCurrencyCode(currency);
+  return expenses.filter(
+    (e) => normalizeCurrencyCode(e.currency || fallbackCurrency) === target
+  );
+}
+
+export function aggregateMonthlyStats(
+  monthlyExpenses: ScopedExpense[],
+  userId: string
+): {
+  totalSpending: number;
+  totalYouPaid: number;
+  totalYourShare: number;
+  categoryBreakdown: CategoryTotal[];
+  groupBreakdown: GroupSpending[];
+  topExpenses: ScopedExpense[];
+} {
+  if (!userId || monthlyExpenses.length === 0) {
+    return {
+      totalSpending: 0,
+      totalYouPaid: 0,
+      totalYourShare: 0,
+      categoryBreakdown: [],
+      groupBreakdown: [],
+      topExpenses: [],
+    };
+  }
+
+  let totalSpending = 0;
+  let totalYouPaid = 0;
+  let totalYourShare = 0;
+  let sharedTotalForGroups = 0;
+
+  const catMap = new Map<ExpenseCategory, { total: number; yourShare: number; count: number }>();
+  const grpMap = new Map<string, { groupName: string; total: number; yourShare: number }>();
+
+  for (const exp of monthlyExpenses) {
+    totalSpending += exp.amount;
+    const paid = getUserPaidForExpense(exp, userId);
+    const share = getUserShareForExpense(exp, userId);
+    totalYouPaid += paid;
+    totalYourShare += share;
+
+    const prevCat = catMap.get(exp.category) || { total: 0, yourShare: 0, count: 0 };
+    catMap.set(exp.category, {
+      total: prevCat.total + exp.amount,
+      yourShare: prevCat.yourShare + share,
+      count: prevCat.count + 1,
+    });
+
+    // Exclude personal expenses from shared group breakdown
+    if (!exp.isPersonal) {
+      sharedTotalForGroups += exp.amount;
+      const gId = exp.groupId;
+      const gName = exp.groupName || 'Group';
+      const prevGrp = grpMap.get(gId) || { groupName: gName, total: 0, yourShare: 0 };
+      grpMap.set(gId, {
+        groupName: gName,
+        total: prevGrp.total + exp.amount,
+        yourShare: prevGrp.yourShare + share,
+      });
+    }
+  }
+
+  const categoryBreakdown: CategoryTotal[] = Array.from(catMap.entries())
+    .map(([category, data]) => ({
+      category,
+      totalAmount: data.total,
+      yourShare: data.yourShare,
+      count: data.count,
+      percentage: totalSpending > 0 ? (data.total / totalSpending) * 100 : 0,
+    }))
+    .sort((a, b) => b.totalAmount - a.totalAmount);
+
+  const groupBreakdown: GroupSpending[] = Array.from(grpMap.entries())
+    .map(([groupId, data]) => ({
+      groupId,
+      groupName: data.groupName,
+      totalAmount: data.total,
+      yourShare: data.yourShare,
+      percentage: sharedTotalForGroups > 0 ? (data.total / sharedTotalForGroups) * 100 : 0,
+    }))
+    .sort((a, b) => b.totalAmount - a.totalAmount);
+
+  const topExpenses = [...monthlyExpenses]
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 5);
+
+  return {
+    totalSpending,
+    totalYouPaid,
+    totalYourShare,
+    categoryBreakdown,
+    groupBreakdown,
+    topExpenses,
+  };
+}
+
+/**
+ * Builds interactive trend points for Daily, Weekly, or 6-Month Monthly views.
+ * Always currency-isolated and scoped.
+ */
+export function buildSpendingTrend(
+  allExpenses: ScopedExpense[],
+  monthlyExpenses: ScopedExpense[],
+  selectedDate: Date,
+  scope: StatsScopeFilter,
+  currency: string,
+  timeframe: TrendTimeframe,
+  fallbackCurrency: string = 'INR'
+): TrendPoint[] {
+  const year = selectedDate.getFullYear();
+  const month = selectedDate.getMonth();
+  const monthShort = selectedDate.toLocaleDateString('en-US', { month: 'short' });
+
+  if (timeframe === 'daily') {
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const buckets: TrendPoint[] = Array.from({ length: daysInMonth }, (_, i) => {
+      const day = i + 1;
+      return {
+        key: `day-${day}`,
+        label: String(day),
+        fullLabel: `${monthShort} ${day}, ${year}`,
+        amount: 0,
+        count: 0,
+        expenses: [],
+      };
+    });
+
+    for (const exp of monthlyExpenses) {
+      const d = new Date(exp.createdAt);
+      const dayIdx = d.getDate() - 1;
+      if (dayIdx >= 0 && dayIdx < buckets.length) {
+        buckets[dayIdx].amount += exp.amount;
+        buckets[dayIdx].count += 1;
+        buckets[dayIdx].expenses.push(exp);
+      }
+    }
+    return buckets;
+  }
+
+  if (timeframe === 'weekly') {
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const weekRanges = [
+      { label: 'W1', start: 1, end: 7 },
+      { label: 'W2', start: 8, end: 14 },
+      { label: 'W3', start: 15, end: 21 },
+      { label: 'W4', start: 22, end: 28 },
+    ];
+    if (daysInMonth > 28) {
+      weekRanges.push({ label: 'W5', start: 29, end: daysInMonth });
+    }
+
+    const buckets: TrendPoint[] = weekRanges.map((w) => ({
+      key: `week-${w.label}`,
+      label: w.label,
+      fullLabel: `${monthShort} ${w.start}–${w.end}`,
+      amount: 0,
+      count: 0,
+      expenses: [],
+    }));
+
+    for (const exp of monthlyExpenses) {
+      const day = new Date(exp.createdAt).getDate();
+      const idx = Math.min(Math.floor((day - 1) / 7), buckets.length - 1);
+      if (idx >= 0) {
+        buckets[idx].amount += exp.amount;
+        buckets[idx].count += 1;
+        buckets[idx].expenses.push(exp);
+      }
+    }
+    return buckets;
+  }
+
+  // Monthly: last 6 months ending at selectedDate
+  const buckets: TrendPoint[] = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(year, month - i, 1);
+    const mShort = d.toLocaleDateString('en-US', { month: 'short' });
+    const scoped = isolateByCurrency(
+      filterExpensesByScopeAndMonth(allExpenses, d, scope),
+      currency,
+      fallbackCurrency
+    );
+    const total = scoped.reduce((s, e) => s + e.amount, 0);
+    buckets.push({
+      key: `month-${d.getFullYear()}-${d.getMonth()}`,
+      label: mShort,
+      fullLabel: `${mShort} ${d.getFullYear()}`,
+      amount: total,
+      count: scoped.length,
+      expenses: scoped,
+    });
+  }
+  return buckets;
+}
+
+/**
+ * Generates factual, currency-isolated financial insights from real expense data.
+ * Accounts for incomplete current-month pacing when comparing against the previous month.
+ */
+export function generateFinancialInsights({
+  allExpenses,
+  monthlyExpenses,
+  selectedDate,
+  isCurrentMonth,
+  scope,
+  currency,
+  categoryBreakdown,
+  groupBreakdown,
+  formatAmount,
+  fallbackCurrency = 'INR',
+}: {
+  allExpenses: ScopedExpense[];
+  monthlyExpenses: ScopedExpense[];
+  selectedDate: Date;
+  isCurrentMonth: boolean;
+  scope: StatsScopeFilter;
+  currency: string;
+  categoryBreakdown: CategoryTotal[];
+  groupBreakdown: GroupSpending[];
+  formatAmount: (amt: number, curr?: string) => string;
+  fallbackCurrency?: string;
+}): FinancialInsight[] {
+  if (monthlyExpenses.length === 0) return [];
+
+  const insights: FinancialInsight[] = [];
+  const totalSpending = monthlyExpenses.reduce((s, e) => s + e.amount, 0);
+  const year = selectedDate.getFullYear();
+  const month = selectedDate.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const activeDays = isCurrentMonth
+    ? Math.max(1, Math.min(new Date().getDate(), daysInMonth))
+    : daysInMonth;
+
+  // 1. Month-over-Month pacing comparison
+  const prevMonthDate = new Date(year, month - 1, 1);
+  const prevMonthAll = isolateByCurrency(
+    filterExpensesByScopeAndMonth(allExpenses, prevMonthDate, scope),
+    currency,
+    fallbackCurrency
+  );
+  const prevCutoffDay = isCurrentMonth
+    ? Math.min(activeDays, new Date(prevMonthDate.getFullYear(), prevMonthDate.getMonth() + 1, 0).getDate())
+    : new Date(prevMonthDate.getFullYear(), prevMonthDate.getMonth() + 1, 0).getDate();
+
+  const prevComparableTotal = prevMonthAll
+    .filter((e) => new Date(e.createdAt).getDate() <= prevCutoffDay)
+    .reduce((s, e) => s + e.amount, 0);
+
+  if (prevComparableTotal > 0 && totalSpending > 0) {
+    const pctChange = ((totalSpending - prevComparableTotal) / prevComparableTotal) * 100;
+    const prevShort = prevMonthDate.toLocaleDateString('en-US', { month: 'short' });
+    const currShort = selectedDate.toLocaleDateString('en-US', { month: 'short' });
+    const periodNote = isCurrentMonth
+      ? `${currShort} 1–${activeDays} vs ${prevShort} 1–${prevCutoffDay}`
+      : `${currShort} vs ${prevShort}`;
+
+    const absPct = Math.abs(pctChange).toFixed(0);
+    insights.push({
+      id: 'mom-change',
+      title: pctChange > 2 ? 'Spending Up' : pctChange < -2 ? 'Spending Down' : 'Steady Pace',
+      value: `${pctChange >= 0 ? '+' : '-'}${absPct}%`,
+      detail: `${periodNote} (${formatAmount(prevComparableTotal, currency)} prior)`,
+      tone: pctChange > 10 ? 'warning' : pctChange < -5 ? 'positive' : 'neutral',
+    });
+  }
+
+  // 2. Highest Spending Category
+  if (categoryBreakdown.length > 0) {
+    const topCat = categoryBreakdown[0];
+    insights.push({
+      id: 'top-category',
+      title: 'Top Category',
+      value: topCat.category,
+      detail: `${formatAmount(topCat.totalAmount, currency)} (${topCat.percentage.toFixed(0)}% of spend)`,
+      tone: 'neutral',
+    });
+  }
+
+  // 3. Average Daily Spending
+  const avgDaily = totalSpending / activeDays;
+  insights.push({
+    id: 'avg-daily',
+    title: 'Daily Average',
+    value: formatAmount(avgDaily, currency),
+    detail: `Across ${activeDays} ${activeDays === 1 ? 'day' : 'days'} in ${selectedDate.toLocaleDateString('en-US', { month: 'short' })}`,
+    tone: 'neutral',
+  });
+
+  // 4. Highest Spending Day (when >= 2 distinct days have transactions)
+  const dayTotals = new Map<number, number>();
+  for (const exp of monthlyExpenses) {
+    const day = new Date(exp.createdAt).getDate();
+    dayTotals.set(day, (dayTotals.get(day) || 0) + exp.amount);
+  }
+  if (dayTotals.size >= 2) {
+    let peakDay = 1;
+    let peakAmt = 0;
+    dayTotals.forEach((amt, day) => {
+      if (amt > peakAmt) {
+        peakAmt = amt;
+        peakDay = day;
+      }
+    });
+    const mShort = selectedDate.toLocaleDateString('en-US', { month: 'short' });
+    insights.push({
+      id: 'peak-day',
+      title: 'Peak Day',
+      value: `${mShort} ${peakDay}`,
+      detail: `${formatAmount(peakAmt, currency)} recorded`,
+      tone: 'neutral',
+    });
+  }
+
+  // 5. Highest Spending Shared Group (if >1 shared group)
+  if (scope !== 'personal' && groupBreakdown.length > 1) {
+    const topGrp = groupBreakdown[0];
+    insights.push({
+      id: 'top-group',
+      title: 'Top Group',
+      value: topGrp.groupName,
+      detail: `${formatAmount(topGrp.totalAmount, currency)} (${topGrp.percentage.toFixed(0)}%)`,
+      tone: 'neutral',
+    });
+  }
+
+  return insights;
+}

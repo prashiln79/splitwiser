@@ -19,6 +19,8 @@ interface SpendingDonutChartProps {
   totalAmount: number;
   size?: number;
   currencySymbol?: string;
+  currencyCode?: string;
+  selectedCategory?: string | null;
   onSelectCategory?: (category: string | null) => void;
 }
 
@@ -27,10 +29,14 @@ export const SpendingDonutChart: React.FC<SpendingDonutChartProps> = ({
   totalAmount,
   size = 200,
   currencySymbol = '₹',
+  currencyCode,
+  selectedCategory: controlledCategory,
   onSelectCategory,
 }) => {
   const { colors } = useAppTheme();
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [internalCategory, setInternalCategory] = useState<string | null>(null);
+  const selectedCategory =
+    controlledCategory !== undefined ? controlledCategory : internalCategory;
 
   const radius = size * 0.38;
   const strokeWidth = size * 0.14;
@@ -50,7 +56,9 @@ export const SpendingDonutChart: React.FC<SpendingDonutChartProps> = ({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
     const next = selectedCategory === category ? null : category;
-    setSelectedCategory(next);
+    if (controlledCategory === undefined) {
+      setInternalCategory(next);
+    }
     onSelectCategory?.(next);
   };
 
@@ -127,7 +135,9 @@ export const SpendingDonutChart: React.FC<SpendingDonutChartProps> = ({
         style={styles.centerOverlay}
         activeOpacity={0.8}
         onPress={() => {
-          setSelectedCategory(null);
+          if (controlledCategory === undefined) {
+            setInternalCategory(null);
+          }
           onSelectCategory?.(null);
         }}
       >
@@ -135,7 +145,7 @@ export const SpendingDonutChart: React.FC<SpendingDonutChartProps> = ({
           {displayTitle}
         </Text>
         <Text style={[styles.centerAmount, { color: colors.textPrimary }]} numberOfLines={1}>
-          {formatCurrency(displayAmount)}
+          {formatCurrency(displayAmount, currencyCode)}
         </Text>
         <Text style={[styles.centerSubtitle, { color: colors.primary }]} numberOfLines={1}>
           {displaySubtitle}

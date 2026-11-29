@@ -7,7 +7,8 @@ import {
   TouchableOpacity,
   RefreshControl,
   Platform,
-  ActivityIndicator,
+  Modal,
+  Image,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -22,6 +23,9 @@ import {
   Calendar,
   Layers,
   Share2,
+  Sparkles,
+  X,
+  Users,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '../context/AuthContext';
@@ -31,33 +35,29 @@ import { getAllUserExpensesLocal } from '../repositories/expenseRepository';
 import { getLocalGroups } from '../repositories/groupRepository';
 import { syncQueue } from '../sync/syncQueue';
 import { syncService } from '../sync/syncService';
-import { detectCategory, CATEGORIES_CONFIG, ExpenseCategory } from '../components/common/CategoryIcon';
+import {
+  detectCategory,
+  CATEGORIES_CONFIG,
+  CategoryIcon,
+  ExpenseCategory,
+} from '../components/common/CategoryIcon';
+import { SpendingDonutChart, DonutDataItem } from '../components/common/SpendingDonutChart';
+import { SpendingTrendChart } from '../components/statistics/SpendingTrendChart';
 import { StatisticsSkeleton } from '../components/common/Skeleton';
-import { formatCurrency } from '../utils/currency';
-import { Expense } from '../types';
+import { formatCurrency, getCurrencySymbol, normalizeCurrencyCode } from '../utils/currency';
+import { Group } from '../types';
 import { shareService } from '../services/shareService';
-
-interface GroupedExpense extends Expense {
-  groupName?: string;
-  category: ExpenseCategory;
-  isPersonal?: boolean;
-}
-
-interface CategoryTotal {
-  category: ExpenseCategory;
-  totalAmount: number;
-  yourShare: number;
-  count: number;
-  percentage: number;
-}
-
-interface GroupSpending {
-  groupId: string;
-  groupName: string;
-  totalAmount: number;
-  yourShare: number;
-  percentage: number;
-}
+import {
+  ScopedExpense,
+  StatsScopeFilter,
+  TrendTimeframe,
+  TrendPoint,
+  filterExpensesByScopeAndMonth,
+  isolateByCurrency,
+  aggregateMonthlyStats,
+  buildSpendingTrend,
+  generateFinancialInsights,
+} from '../utils/statisticsAnalytics';
 
 export const StatisticsScreen = ({ navigation }: any) => {
   const { user } = useAuth();
@@ -65,17 +65,28 @@ export const StatisticsScreen = ({ navigation }: any) => {
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
-  const [expenses, setExpenses] = useState<GroupedExpense[]>([]);
+  const [expenses, setExpenses] = useState<ScopedExpense[]>([]);
+  const [groupMap, setGroupMap] = useState<Map<string, Group>>(new Map());
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Month navigation: 0 = current month, -1 = last month, etc.
+  // Month, Scope, Currency, and Chart state
   const [monthOffset, setMonthOffset] = useState(0);
-  const [filterType, setFilterType] = useState<'all' | 'shared' | 'personal'>('all');
+  const [filterType, setFilterType] = useState<StatsScopeFilter>('all');
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
+  const [trendTimeframe, setTrendTimeframe] = useState<TrendTimeframe>('daily');
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+
+  // Drill-down modal state (for inspecting a trend date or category transactions)
+  const [drilldownModal, setDrilldownModal] = useState<{
+    title: string;
+    subtitle: string;
+    items: ScopedExpense[];
+  } | null>(null);
 
   const selectedDate = useMemo(() => {
     const d = new Date();
+    d.setDate(1);
     d.setMonth(d.getMonth() + monthOffset);
     return d;
   }, [monthOffset]);
@@ -89,16 +100,20 @@ export const StatisticsScreen = ({ navigation }: any) => {
 
   const isCurrentMonth = monthOffset === 0;
 
-  // Load all expenses from SQLite
+  // Load expenses & local group metadata from SQLite
   const loadExpenses = useCallback(async () => {
     if (!user) return;
     try {
-      const rows = await getAllUserExpensesLocal(user.uid);
-      const withCategory: GroupedExpense[] = rows.map((e) => ({
+      const [rows, localGroups] = await Promise.all([
+        getAllUserExpensesLocal(user.uid),
+        getLocalGroups(user.uid).catch(() => [] as Group[]),
+      ]);
+      const withCategory: ScopedExpense[] = rows.map((e) => ({
         ...e,
         category: detectCategory(e.description, e.tags),
       }));
       setExpenses(withCategory);
+      setGroupMap(new Map(localGroups.map((g) => [g.id, g])));
     } catch (err) {
       console.warn('Failed to load statistics expenses:', err);
     } finally {
@@ -108,16 +123,18 @@ export const StatisticsScreen = ({ navigation }: any) => {
 
   useEffect(() => {
     loadExpenses();
-
-    // Listen to sync queue to auto-refresh whenever sync finishes
     const unsubQueue = syncQueue.subscribe(() => {
       loadExpenses();
     });
-
     return () => {
       unsubQueue();
     };
   }, [loadExpenses]);
+
+  // Clear category selection when month/scope/currency changes
+  useEffect(() => {
+    setSelectedCategory(null);
+  }, [monthOffset, filterType, selectedCurrency]);
 
   const onRefresh = async () => {
     setIsRefreshing(true);
@@ -147,11 +164,135 @@ export const StatisticsScreen = ({ navigation }: any) => {
   };
 
   const handleResetCurrentMonth = () => {
+    if (isCurrentMonth) return;
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
     setMonthOffset(0);
   };
+
+  const fallbackCurrency = normalizeCurrencyCode(user?.currency || 'INR');
+
+  // 1. Month + Scope filtering
+  const monthlyScopedExpenses = useMemo(
+    () => filterExpensesByScopeAndMonth(expenses, selectedDate, filterType),
+    [expenses, selectedDate, filterType]
+  );
+
+  // 2. Distinct currencies available in this month & scope
+  const availableCurrencies = useMemo(() => {
+    const set = new Set<string>();
+    monthlyScopedExpenses.forEach((e) => {
+      set.add(normalizeCurrencyCode(e.currency || fallbackCurrency));
+    });
+    return Array.from(set);
+  }, [monthlyScopedExpenses, fallbackCurrency]);
+
+  const activeCurrency = useMemo(() => {
+    if (selectedCurrency && availableCurrencies.includes(selectedCurrency)) {
+      return selectedCurrency;
+    }
+    if (availableCurrencies.includes(fallbackCurrency)) {
+      return fallbackCurrency;
+    }
+    return availableCurrencies[0] || fallbackCurrency;
+  }, [selectedCurrency, availableCurrencies, fallbackCurrency]);
+
+  // 3. Currency-isolated monthly expenses
+  const monthlyExpenses = useMemo(
+    () => isolateByCurrency(monthlyScopedExpenses, activeCurrency, fallbackCurrency),
+    [monthlyScopedExpenses, activeCurrency, fallbackCurrency]
+  );
+
+  // 4. Core aggregations (multi-payer & split-safe)
+  const {
+    totalSpending,
+    totalYouPaid,
+    totalYourShare,
+    categoryBreakdown,
+    groupBreakdown,
+    topExpenses,
+  } = useMemo(
+    () => aggregateMonthlyStats(monthlyExpenses, user?.uid || ''),
+    [monthlyExpenses, user?.uid]
+  );
+
+  // 5. Trend chart points (Daily / Weekly / 6M)
+  const trendPoints = useMemo(
+    () =>
+      buildSpendingTrend(
+        expenses,
+        monthlyExpenses,
+        selectedDate,
+        filterType,
+        activeCurrency,
+        trendTimeframe,
+        fallbackCurrency
+      ),
+    [expenses, monthlyExpenses, selectedDate, filterType, activeCurrency, trendTimeframe, fallbackCurrency]
+  );
+
+  // 6. Donut chart data
+  const donutData: DonutDataItem[] = useMemo(() => {
+    return categoryBreakdown.map((cat) => {
+      const config = CATEGORIES_CONFIG[cat.category] || CATEGORIES_CONFIG.General;
+      return {
+        category: cat.category,
+        amount: cat.totalAmount,
+        percentage: cat.percentage,
+        color: config.color,
+        count: cat.count,
+      };
+    });
+  }, [categoryBreakdown]);
+
+  // 7. Financial Insights
+  const insights = useMemo(
+    () =>
+      generateFinancialInsights({
+        allExpenses: expenses,
+        monthlyExpenses,
+        selectedDate,
+        isCurrentMonth,
+        scope: filterType,
+        currency: activeCurrency,
+        categoryBreakdown,
+        groupBreakdown,
+        formatAmount: formatCurrency,
+        fallbackCurrency,
+      }),
+    [
+      expenses,
+      monthlyExpenses,
+      selectedDate,
+      isCurrentMonth,
+      filterType,
+      activeCurrency,
+      categoryBreakdown,
+      groupBreakdown,
+      fallbackCurrency,
+    ]
+  );
+
+  // Context-aware summary labels
+  const summaryLabels = useMemo(() => {
+    if (filterType === 'personal') {
+      return {
+        headline: 'Personal Spending',
+        showYourShare: false,
+      };
+    }
+    if (filterType === 'shared') {
+      return {
+        headline: 'Group Spending',
+        showYourShare: true,
+      };
+    }
+    return {
+      headline: 'Total Spending',
+      showYourShare: true,
+    };
+  }, [filterType]);
 
   const handleExportStats = async () => {
     if (Platform.OS !== 'web') {
@@ -161,18 +302,22 @@ export const StatisticsScreen = ({ navigation }: any) => {
     const scopeLabel =
       filterType === 'all' ? 'All Expenses' : filterType === 'shared' ? 'Shared Groups' : 'Personal';
     const lines: string[] = [
-      `📊 *Tapit Spending Summary — ${monthLabel}* (${scopeLabel})`,
+      `📊 *Splitwiser Spending Summary — ${monthLabel}* (${scopeLabel} · ${curr})`,
       '',
-      `• Total Spending: ${formatCurrency(totalGroupSpending, curr)}`,
+      `• ${summaryLabels.headline}: ${formatCurrency(totalSpending, curr)}`,
       `• You Paid: ${formatCurrency(totalYouPaid, curr)}`,
-      `• Your Share: ${formatCurrency(totalYourShare, curr)}`,
-      `• Transactions: ${monthlyExpenses.length}`,
     ];
+    if (summaryLabels.showYourShare) {
+      lines.push(`• Your Share: ${formatCurrency(totalYourShare, curr)}`);
+    }
+    lines.push(`• Transactions: ${monthlyExpenses.length}`);
+
     if (categoryBreakdown.length > 0) {
       lines.push('', '*Top Categories:*');
       categoryBreakdown.slice(0, 5).forEach((cat) => {
+        const label = CATEGORIES_CONFIG[cat.category]?.label || cat.category;
         lines.push(
-          `  - ${cat.category}: ${formatCurrency(cat.yourShare, curr)} (${cat.percentage.toFixed(0)}%)`
+          `  - ${label}: ${formatCurrency(cat.totalAmount, curr)} (${cat.percentage.toFixed(0)}%)`
         );
       });
     }
@@ -184,159 +329,48 @@ export const StatisticsScreen = ({ navigation }: any) => {
     }
     await shareService.shareWithOptions({
       message: lines.join('\n'),
-      title: `Spending Summary — ${monthLabel}`,
+      title: `Splitwiser Summary — ${monthLabel}`,
       dialogTitle: 'Export Spending Summary',
     });
   };
 
-  // Filter expenses for selected month, year, and scope (before currency isolation)
-  const monthlyScopedExpenses = useMemo(() => {
-    const targetMonth = selectedDate.getMonth();
-    const targetYear = selectedDate.getFullYear();
-
-    return expenses.filter((e) => {
-      const d = new Date(e.createdAt);
-      const matchesDate = d.getMonth() === targetMonth && d.getFullYear() === targetYear;
-      if (!matchesDate) return false;
-
-      if (filterType === 'personal') return Boolean(e.isPersonal);
-      if (filterType === 'shared') return !e.isPersonal;
-      return true;
+  const openCategoryDrilldown = (category: ExpenseCategory) => {
+    const items = monthlyExpenses
+      .filter((e) => e.category === category)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const label = CATEGORIES_CONFIG[category]?.label || category;
+    setDrilldownModal({
+      title: label,
+      subtitle: `${items.length} ${items.length === 1 ? 'transaction' : 'transactions'} · ${monthLabel}`,
+      items,
     });
-  }, [expenses, selectedDate, filterType]);
+  };
 
-  // Distinct currencies present in this month's scoped expenses
-  const availableCurrencies = useMemo(() => {
-    const set = new Set<string>();
-    monthlyScopedExpenses.forEach((e) => {
-      set.add((e.currency || user?.currency || 'INR').toUpperCase());
-    });
-    return Array.from(set);
-  }, [monthlyScopedExpenses, user?.currency]);
-
-  const activeCurrency = useMemo(() => {
-    if (selectedCurrency && availableCurrencies.includes(selectedCurrency)) {
-      return selectedCurrency;
-    }
-    const preferred = (user?.currency || 'INR').toUpperCase();
-    if (availableCurrencies.includes(preferred)) {
-      return preferred;
-    }
-    return availableCurrencies[0] || preferred;
-  }, [selectedCurrency, availableCurrencies, user?.currency]);
-
-  // Isolate monthlyExpenses to a single currency so totals are never mixed
-  const monthlyExpenses = useMemo(() => {
-    return monthlyScopedExpenses.filter(
-      (e) => (e.currency || user?.currency || 'INR').toUpperCase() === activeCurrency
+  const openTrendPointDrilldown = (point: TrendPoint) => {
+    const items = [...point.expenses].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [monthlyScopedExpenses, activeCurrency, user?.currency]);
+    setDrilldownModal({
+      title: point.fullLabel,
+      subtitle: `${formatCurrency(point.amount, activeCurrency)} across ${point.count} ${point.count === 1 ? 'bill' : 'bills'}`,
+      items,
+    });
+  };
 
-  // Aggregate monthly spending metrics
-  const {
-    totalGroupSpending,
-    totalYouPaid,
-    totalYourShare,
-    categoryBreakdown,
-    groupBreakdown,
-    topExpenses,
-  } = useMemo(() => {
-    if (!user) {
-      return {
-        totalGroupSpending: 0,
-        totalYouPaid: 0,
-        totalYourShare: 0,
-        categoryBreakdown: [],
-        groupBreakdown: [],
-        topExpenses: [],
-      };
-    }
-
-    let groupTotal = 0;
-    let youPaid = 0;
-    let yourShare = 0;
-
-    const catMap = new Map<ExpenseCategory, { total: number; yourShare: number; count: number }>();
-    const grpMap = new Map<string, { groupName: string; total: number; yourShare: number }>();
-
-    for (const exp of monthlyExpenses) {
-      groupTotal += exp.amount;
-
-      // Check how much user paid
-      if (exp.paidBy === user.uid) {
-        youPaid += exp.amount;
-      }
-
-      // Check user's share from splits
-      let mySplit = 0;
-      if (exp.splits && exp.splits.length > 0) {
-        const found = exp.splits.find((s) => s.userId === user.uid);
-        if (found) {
-          mySplit = found.amount;
-        }
-      } else {
-        // Equal split fallback if splits not populated
-        mySplit = exp.amount;
-      }
-      yourShare += mySplit;
-
-      // Category aggregation
-      const cat = exp.category;
-      const prevCat = catMap.get(cat) || { total: 0, yourShare: 0, count: 0 };
-      catMap.set(cat, {
-        total: prevCat.total + exp.amount,
-        yourShare: prevCat.yourShare + mySplit,
-        count: prevCat.count + 1,
-      });
-
-      // Group aggregation
-      const gId = exp.groupId;
-      const gName = exp.groupName || 'Group';
-      const prevGrp = grpMap.get(gId) || { groupName: gName, total: 0, yourShare: 0 };
-      grpMap.set(gId, {
-        groupName: gName,
-        total: prevGrp.total + exp.amount,
-        yourShare: prevGrp.yourShare + mySplit,
+  const navigateToExpense = (exp: ScopedExpense) => {
+    setDrilldownModal(null);
+    if (exp.groupId) {
+      navigation.navigate('GroupDetails', {
+        groupId: exp.groupId,
+        groupName: exp.groupName || (exp.isPersonal ? 'Personal' : 'Group'),
+        initialExpenseId: exp.id,
       });
     }
-
-    // Convert category map to sorted list
-    const catList: CategoryTotal[] = Array.from(catMap.entries())
-      .map(([cat, data]) => ({
-        category: cat,
-        totalAmount: data.total,
-        yourShare: data.yourShare,
-        count: data.count,
-        percentage: groupTotal > 0 ? (data.total / groupTotal) * 100 : 0,
-      }))
-      .sort((a, b) => b.totalAmount - a.totalAmount);
-
-    // Convert group map to sorted list
-    const grpList: GroupSpending[] = Array.from(grpMap.entries())
-      .map(([id, data]) => ({
-        groupId: id,
-        groupName: data.groupName,
-        totalAmount: data.total,
-        yourShare: data.yourShare,
-        percentage: groupTotal > 0 ? (data.total / groupTotal) * 100 : 0,
-      }))
-      .sort((a, b) => b.totalAmount - a.totalAmount);
-
-    // Top 5 largest expenses
-    const top = [...monthlyExpenses].sort((a, b) => b.amount - a.amount).slice(0, 5);
-
-    return {
-      totalGroupSpending: groupTotal,
-      totalYouPaid: youPaid,
-      totalYourShare: yourShare,
-      categoryBreakdown: catList,
-      groupBreakdown: grpList,
-      topExpenses: top,
-    };
-  }, [monthlyExpenses, user]);
+  };
 
   return (
     <View style={styles.container}>
+      {/* 1. Page Header & Share Action */}
       <AppHeader
         title="Statistics"
         rightAction={
@@ -354,7 +388,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
         }
       />
 
-      {/* Month Navigator Header */}
+      {/* 2. Month Selector */}
       <View style={styles.monthNavigator}>
         <TouchableOpacity
           style={styles.monthNavBtn}
@@ -369,14 +403,17 @@ export const StatisticsScreen = ({ navigation }: any) => {
           style={styles.monthTitleWrapper}
           onPress={handleResetCurrentMonth}
           activeOpacity={0.8}
+          accessibilityLabel={isCurrentMonth ? monthLabel : `${monthLabel}. Tap to jump to current month`}
         >
-          <Calendar size={16} color="#059669" style={{ marginRight: 6 }} />
+          <Calendar size={16} color={colors.primary} style={{ marginRight: 6 }} />
           <Text style={styles.monthTitleText}>{monthLabel}</Text>
           {isCurrentMonth ? (
             <View style={styles.currentMonthBadge}>
               <Text style={styles.currentMonthBadgeText}>Now</Text>
             </View>
-          ) : null}
+          ) : (
+            <Text style={styles.jumpTodayHint}>Today</Text>
+          )}
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -390,9 +427,9 @@ export const StatisticsScreen = ({ navigation }: any) => {
         </TouchableOpacity>
       </View>
 
-      {/* Scope Filter Pills: All | Shared | Personal */}
+      {/* 3. Scope Selector: All | Shared Groups | Personal */}
       <View style={[styles.scopeFilterRow, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-        {(['all', 'shared', 'personal'] as const).map((type) => {
+        {(['all', 'shared', 'personal'] as StatsScopeFilter[]).map((type) => {
           const isSelected = filterType === type;
           const label = type === 'all' ? 'All' : type === 'shared' ? 'Shared Groups' : 'Personal';
           return (
@@ -425,7 +462,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
         })}
       </View>
 
-      {/* Currency Filter Pills (shown when month has expenses in >1 currency) */}
+      {/* 4. Currency Selector (when >1 currency exists in this month & scope) */}
       {availableCurrencies.length > 1 && (
         <View style={[styles.scopeFilterRow, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
           {availableCurrencies.map((curr) => {
@@ -467,7 +504,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: 24 },
+            { paddingBottom: Math.max(insets.bottom + 24, 32) },
           ]}
           refreshControl={
             <RefreshControl
@@ -478,43 +515,50 @@ export const StatisticsScreen = ({ navigation }: any) => {
             />
           }
         >
-          {/* Main Monthly Summary Card */}
+          {/* 5. Main Financial Summary Card */}
           <View style={styles.summaryCard}>
             <View style={styles.summaryHeaderRow}>
               <View>
-                <Text style={styles.summarySubTitle}>Total Group Spending</Text>
+                <Text style={styles.summarySubTitle}>{summaryLabels.headline}</Text>
                 <Text style={styles.summaryMainAmount}>
-                  {formatCurrency(totalGroupSpending, activeCurrency)}
+                  {formatCurrency(totalSpending, activeCurrency)}
+                </Text>
+                <Text style={styles.summaryTxCount}>
+                  {monthlyExpenses.length}{' '}
+                  {monthlyExpenses.length === 1 ? 'transaction' : 'transactions'} · {activeCurrency}
                 </Text>
               </View>
               <View style={styles.trendingIconBox}>
-                <TrendingUp size={22} color="#059669" />
+                <TrendingUp size={22} color={colors.primary} />
               </View>
             </View>
 
             <View style={styles.summaryDivider} />
 
-            {/* Your Share vs You Paid */}
             <View style={styles.metricsRow}>
+              {summaryLabels.showYourShare && (
+                <>
+                  <View style={styles.metricItem}>
+                    <View style={styles.metricLabelRow}>
+                      <Wallet size={14} color={colors.primary} style={{ marginRight: 4 }} />
+                      <Text style={styles.metricLabel}>Your Share</Text>
+                    </View>
+                    <Text style={styles.metricValue}>
+                      {formatCurrency(totalYourShare, activeCurrency)}
+                    </Text>
+                    <Text style={styles.metricSub}>Your consumption</Text>
+                  </View>
+
+                  <View style={styles.metricSeparator} />
+                </>
+              )}
+
               <View style={styles.metricItem}>
                 <View style={styles.metricLabelRow}>
-                  <Wallet size={14} color="#059669" style={{ marginRight: 4 }} />
-                  <Text style={styles.metricLabel}>Your Share</Text>
-                </View>
-                <Text style={styles.metricValue}>
-                  {formatCurrency(totalYourShare, activeCurrency)}
-                </Text>
-                <Text style={styles.metricSub}>Your consumption</Text>
-              </View>
-
-              <View style={styles.metricSeparator} />
-
-              <View style={styles.metricItem}>
-                <View style={styles.metricLabelRow}>
-                  <CreditCard size={14} color="#2563EB" style={{ marginRight: 4 }} />
+                  <CreditCard size={14} color={isDark ? '#60A5FA' : '#2563EB'} style={{ marginRight: 4 }} />
                   <Text style={styles.metricLabel}>You Paid</Text>
                 </View>
-                <Text style={[styles.metricValue, { color: '#1E40AF' }]}>
+                <Text style={[styles.metricValue, { color: isDark ? '#93C5FD' : '#1E40AF' }]}>
                   {formatCurrency(totalYouPaid, activeCurrency)}
                 </Text>
                 <Text style={styles.metricSub}>Out of pocket</Text>
@@ -522,52 +566,118 @@ export const StatisticsScreen = ({ navigation }: any) => {
             </View>
           </View>
 
+          {/* 6. Interactive Spending Trend Chart */}
+          {(monthlyExpenses.length > 0 || trendTimeframe === 'monthly') && (
+            <SpendingTrendChart
+              points={trendPoints}
+              timeframe={trendTimeframe}
+              onTimeframeChange={setTrendTimeframe}
+              currency={activeCurrency}
+              onInspectPoint={openTrendPointDrilldown}
+            />
+          )}
+
           {monthlyExpenses.length === 0 ? (
-            /* Empty State for Month */
             <View style={styles.emptyCard}>
               <View style={styles.emptyCircle}>
-                <Receipt size={36} color="#059669" strokeWidth={1.7} />
+                <Receipt size={34} color={colors.primary} strokeWidth={1.7} />
               </View>
               <Text style={styles.emptyTitle}>No expenses in {monthLabel}</Text>
               <Text style={styles.emptyText}>
-                Shared expenses recorded in this month will automatically appear here with full category and group breakdowns.
+                Expenses recorded in this period will appear here with spending trends, category insights, and group breakdowns.
               </Text>
             </View>
           ) : (
             <>
-              {/* Category Breakdowns Section */}
+              {/* 7. Category Breakdown (Donut + Interactive Ranked List) */}
               <View style={styles.sectionHeaderRow}>
                 <View style={styles.sectionTitleRow}>
-                  <PieChartIcon size={18} color="#059669" style={{ marginRight: 8 }} />
+                  <PieChartIcon size={18} color={colors.primary} style={{ marginRight: 8 }} />
                   <Text style={styles.sectionTitle}>Category Breakdown</Text>
                 </View>
-                <Text style={styles.sectionBadge}>
-                  {categoryBreakdown.length} {categoryBreakdown.length === 1 ? 'category' : 'categories'}
-                </Text>
+                {selectedCategory ? (
+                  <TouchableOpacity
+                    onPress={() => setSelectedCategory(null)}
+                    style={styles.clearFilterBadge}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.clearFilterText}>Clear</Text>
+                    <X size={12} color={colors.primary} />
+                  </TouchableOpacity>
+                ) : (
+                  <Text style={styles.sectionBadge}>
+                    {categoryBreakdown.length}{' '}
+                    {categoryBreakdown.length === 1 ? 'category' : 'categories'}
+                  </Text>
+                )}
               </View>
 
               <View style={styles.categoriesCard}>
+                <View style={styles.donutWrapper}>
+                  <SpendingDonutChart
+                    data={donutData}
+                    totalAmount={totalSpending}
+                    size={196}
+                    currencySymbol={getCurrencySymbol(activeCurrency)}
+                    currencyCode={activeCurrency}
+                    selectedCategory={selectedCategory}
+                    onSelectCategory={setSelectedCategory}
+                  />
+                </View>
+
+                {selectedCategory && (
+                  <TouchableOpacity
+                    style={styles.drilldownActionPill}
+                    onPress={() => openCategoryDrilldown(selectedCategory as ExpenseCategory)}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={styles.drilldownActionText}>
+                      View {CATEGORIES_CONFIG[selectedCategory]?.label || selectedCategory} transactions
+                    </Text>
+                    <ChevronRight size={15} color={colors.primary} />
+                  </TouchableOpacity>
+                )}
+
+                <View style={styles.categoryListDivider} />
+
                 {categoryBreakdown.map((cat, index) => {
                   const config = CATEGORIES_CONFIG[cat.category] || CATEGORIES_CONFIG.General;
-                  const Icon = config.icon;
                   const pct = Math.round(cat.percentage);
+                  const isSelected = selectedCategory === cat.category;
+                  const isDimmed = Boolean(selectedCategory && !isSelected);
 
                   return (
-                    <View key={cat.category} style={styles.categoryItemWrapper}>
+                    <TouchableOpacity
+                      key={cat.category}
+                      style={[
+                        styles.categoryItemWrapper,
+                        isSelected && styles.categoryItemSelected,
+                        isDimmed && { opacity: 0.48 },
+                      ]}
+                      activeOpacity={0.75}
+                      onPress={() => {
+                        if (Platform.OS !== 'web') {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                        }
+                        if (isSelected) {
+                          openCategoryDrilldown(cat.category);
+                        } else {
+                          setSelectedCategory(cat.category);
+                        }
+                      }}
+                    >
                       <View style={styles.categoryTopRow}>
                         <View style={styles.categoryLeftCol}>
-                          <View
-                            style={[
-                              styles.categoryIconCircle,
-                              { backgroundColor: config.bgColor },
-                            ]}
-                          >
-                            <Icon size={18} color={config.color} strokeWidth={2} />
-                          </View>
-                          <View>
-                            <Text style={styles.categoryName}>{config.label}</Text>
+                          <CategoryIcon
+                            category={cat.category}
+                            size={36}
+                          />
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.categoryName} numberOfLines={1}>
+                              {config.label}
+                            </Text>
                             <Text style={styles.categoryCount}>
-                              {cat.count} {cat.count === 1 ? 'expense' : 'expenses'}
+                              {cat.count} {cat.count === 1 ? 'transaction' : 'transactions'}
                             </Text>
                           </View>
                         </View>
@@ -580,7 +690,6 @@ export const StatisticsScreen = ({ navigation }: any) => {
                         </View>
                       </View>
 
-                      {/* Visual Progress Bar */}
                       <View style={styles.progressBarBg}>
                         <View
                           style={[
@@ -596,33 +705,93 @@ export const StatisticsScreen = ({ navigation }: any) => {
                       {index < categoryBreakdown.length - 1 && (
                         <View style={styles.categoryDivider} />
                       )}
-                    </View>
+                    </TouchableOpacity>
                   );
                 })}
               </View>
 
-              {/* Group Distribution Section */}
-              {groupBreakdown.length > 1 && (
+              {/* 8. Financial Insights */}
+              {insights.length > 0 && (
                 <>
                   <View style={styles.sectionHeaderRow}>
                     <View style={styles.sectionTitleRow}>
-                      <Layers size={18} color="#059669" style={{ marginRight: 8 }} />
+                      <Sparkles size={18} color={colors.primary} style={{ marginRight: 8 }} />
+                      <Text style={styles.sectionTitle}>Financial Insights</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.insightsGrid}>
+                    {insights.map((ins) => (
+                      <View key={ins.id} style={styles.insightCard}>
+                        <Text style={styles.insightTitle}>{ins.title}</Text>
+                        <Text
+                          style={[
+                            styles.insightValue,
+                            ins.tone === 'positive' && { color: colors.income },
+                            ins.tone === 'warning' && { color: colors.expense },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {ins.value}
+                        </Text>
+                        <Text style={styles.insightDetail} numberOfLines={2}>
+                          {ins.detail}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </>
+              )}
+
+              {/* 9. Spending by Group (Shared groups only, >1 group) */}
+              {filterType !== 'personal' && groupBreakdown.length > 1 && (
+                <>
+                  <View style={styles.sectionHeaderRow}>
+                    <View style={styles.sectionTitleRow}>
+                      <Layers size={18} color={colors.primary} style={{ marginRight: 8 }} />
                       <Text style={styles.sectionTitle}>Spending by Group</Text>
                     </View>
+                    <Text style={styles.sectionBadge}>{groupBreakdown.length} groups</Text>
                   </View>
 
                   <View style={styles.groupCard}>
                     {groupBreakdown.map((grp, index) => {
                       const pct = Math.round(grp.percentage);
+                      const groupMeta = groupMap.get(grp.groupId);
+                      const thumbUrl =
+                        groupMeta?.imageUrl?.trim() || groupMeta?.coverPhoto?.imageUrl?.trim();
+
                       return (
-                        <View key={grp.groupId} style={styles.groupItemWrapper}>
+                        <TouchableOpacity
+                          key={grp.groupId}
+                          style={styles.groupItemWrapper}
+                          activeOpacity={0.75}
+                          onPress={() =>
+                            navigation.navigate('GroupDetails', {
+                              groupId: grp.groupId,
+                              groupName: grp.groupName,
+                            })
+                          }
+                        >
                           <View style={styles.groupTopRow}>
-                            <Text style={styles.groupItemName} numberOfLines={1}>
-                              {grp.groupName}
-                            </Text>
-                            <Text style={styles.groupItemAmount}>
-                              {formatCurrency(grp.totalAmount, activeCurrency)}
-                            </Text>
+                            <View style={styles.groupLeftCol}>
+                              {thumbUrl ? (
+                                <Image source={{ uri: thumbUrl }} style={styles.groupThumb} />
+                              ) : (
+                                <View style={styles.groupIconFallback}>
+                                  <Users size={15} color={colors.primary} />
+                                </View>
+                              )}
+                              <Text style={styles.groupItemName} numberOfLines={1}>
+                                {grp.groupName}
+                              </Text>
+                            </View>
+                            <View style={styles.groupRightCol}>
+                              <Text style={styles.groupItemAmount}>
+                                {formatCurrency(grp.totalAmount, activeCurrency)}
+                              </Text>
+                              <Text style={styles.groupItemPct}>{pct}%</Text>
+                            </View>
                           </View>
 
                           <View style={styles.progressBarBg}>
@@ -631,7 +800,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
                                 styles.progressBarFill,
                                 {
                                   width: `${Math.max(pct, 4)}%`,
-                                  backgroundColor: '#10B981',
+                                  backgroundColor: colors.primary,
                                 },
                               ]}
                             />
@@ -639,62 +808,61 @@ export const StatisticsScreen = ({ navigation }: any) => {
                           {index < groupBreakdown.length - 1 && (
                             <View style={styles.categoryDivider} />
                           )}
-                        </View>
+                        </TouchableOpacity>
                       );
                     })}
                   </View>
                 </>
               )}
 
-              {/* Top Monthly Expenses */}
+              {/* 10. Top Expenses */}
               {topExpenses.length > 0 && (
                 <>
                   <View style={styles.sectionHeaderRow}>
                     <View style={styles.sectionTitleRow}>
-                      <ArrowUpRight size={18} color="#059669" style={{ marginRight: 8 }} />
-                      <Text style={styles.sectionTitle}>Top Expenses this Month</Text>
+                      <ArrowUpRight size={18} color={colors.primary} style={{ marginRight: 8 }} />
+                      <Text style={styles.sectionTitle}>Top Expenses</Text>
                     </View>
+                    <Text style={styles.sectionBadge}>Full bill amount</Text>
                   </View>
 
                   <View style={styles.topExpensesCard}>
                     {topExpenses.map((exp, index) => {
-                      const config = CATEGORIES_CONFIG[exp.category] || CATEGORIES_CONFIG.General;
-                      const Icon = config.icon;
                       const d = new Date(exp.createdAt);
                       const formattedDate = d.toLocaleDateString('en-US', {
                         month: 'short',
                         day: 'numeric',
                       });
+                      const scopeTag = exp.isPersonal ? 'Personal' : exp.groupName || 'Group';
+                      const payerLabel =
+                        exp.paidBy === '__MULTIPLE__'
+                          ? 'Multiple payers'
+                          : exp.paidBy === user?.uid
+                          ? 'You paid'
+                          : 'Member paid';
 
                       return (
                         <TouchableOpacity
                           key={exp.id}
-                          style={styles.topExpenseItem}
+                          style={[
+                            styles.topExpenseItem,
+                            index === topExpenses.length - 1 && { borderBottomWidth: 0 },
+                          ]}
                           activeOpacity={0.7}
-                          onPress={() => {
-                            if (exp.groupId) {
-                              navigation.navigate('GroupDetails', {
-                                groupId: exp.groupId,
-                                groupName: exp.groupName || 'Group',
-                              });
-                            }
-                          }}
+                          onPress={() => navigateToExpense(exp)}
                         >
-                          <View
-                            style={[
-                              styles.categoryIconCircle,
-                              { backgroundColor: config.bgColor, width: 38, height: 38 },
-                            ]}
-                          >
-                            <Icon size={17} color={config.color} strokeWidth={2} />
-                          </View>
+                          <CategoryIcon
+                            description={exp.description}
+                            tags={exp.tags}
+                            size={38}
+                          />
 
                           <View style={styles.topExpenseInfo}>
                             <Text style={styles.topExpenseDesc} numberOfLines={1}>
                               {exp.description}
                             </Text>
-                            <Text style={styles.topExpenseMeta}>
-                              {formattedDate} · {exp.groupName || 'Group'}
+                            <Text style={styles.topExpenseMeta} numberOfLines={1}>
+                              {formattedDate} · {scopeTag} · {payerLabel}
                             </Text>
                           </View>
 
@@ -711,361 +879,583 @@ export const StatisticsScreen = ({ navigation }: any) => {
           )}
         </ScrollView>
       )}
+
+      {/* Drill-down Transactions Modal (for Trend Point or Category Selection) */}
+      <Modal
+        visible={Boolean(drilldownModal)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setDrilldownModal(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, 20) }]}>
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle} numberOfLines={1}>
+                  {drilldownModal?.title}
+                </Text>
+                <Text style={styles.modalSubtitle}>{drilldownModal?.subtitle}</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setDrilldownModal(null)}
+                style={styles.modalCloseBtn}
+                accessibilityLabel="Close transactions"
+              >
+                <X size={20} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalList} showsVerticalScrollIndicator={false}>
+              {drilldownModal?.items.map((exp, idx) => {
+                const d = new Date(exp.createdAt);
+                const dateStr = d.toLocaleDateString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                });
+                return (
+                  <TouchableOpacity
+                    key={exp.id}
+                    style={[
+                      styles.topExpenseItem,
+                      idx === (drilldownModal?.items.length || 0) - 1 && { borderBottomWidth: 0 },
+                    ]}
+                    onPress={() => navigateToExpense(exp)}
+                    activeOpacity={0.7}
+                  >
+                    <CategoryIcon
+                      description={exp.description}
+                      tags={exp.tags}
+                      size={36}
+                    />
+                    <View style={styles.topExpenseInfo}>
+                      <Text style={styles.topExpenseDesc} numberOfLines={1}>
+                        {exp.description}
+                      </Text>
+                      <Text style={styles.topExpenseMeta}>
+                        {dateStr} · {exp.isPersonal ? 'Personal' : exp.groupName || 'Group'}
+                      </Text>
+                    </View>
+                    <Text style={styles.topExpenseAmount}>
+                      {formatCurrency(exp.amount, exp.currency || activeCurrency)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
 
-const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  monthNavigator: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: colors.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  scopeFilterRow: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    gap: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  scopeFilterPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  scopeFilterPillActive: {
-    backgroundColor: '#059669',
-  },
-  scopeFilterPillText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  scopeFilterPillTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  monthNavBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: isDark ? colors.surfaceSecondary : '#F3F4F6',
-  },
-  monthNavBtnDisabled: {
-    opacity: 0.4,
-  },
-  monthTitleWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  monthTitleText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.textPrimary,
-  },
-  currentMonthBadge: {
-    backgroundColor: isDark ? colors.surfaceSecondary : '#ECFDF5',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 8,
-    marginLeft: 6,
-    borderWidth: 1,
-    borderColor: isDark ? colors.border : '#A7F3D0',
-  },
-  currentMonthBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.primary,
-  },
-  loaderContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  scrollContent: {
-    padding: 16,
-  },
-  // Summary Card
-  summaryCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  summaryHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  summarySubTitle: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: '500',
-    color: colors.textMuted,
-    marginBottom: 4,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  summaryMainAmount: {
-    fontSize: 28,
-    lineHeight: 36,
-    fontWeight: '700',
-    color: colors.textPrimary,
-    fontVariant: ['tabular-nums'],
-  },
-  trendingIconBox: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: isDark ? colors.surfaceSecondary : colors.brandAccentLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  summaryDivider: {
-    height: 1,
-    backgroundColor: colors.border,
-    marginVertical: 16,
-  },
-  metricsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  metricItem: {
-    flex: 1,
-  },
-  metricSeparator: {
-    width: 1,
-    height: 40,
-    backgroundColor: colors.border,
-    marginHorizontal: 16,
-  },
-  metricLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 2,
-  },
-  metricLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.textMuted,
-  },
-  metricValue: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.income,
-  },
-  metricSub: {
-    fontSize: 11,
-    color: colors.textMuted,
-    marginTop: 2,
-  },
-  // Section Header
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-    marginTop: 6,
-  },
-  sectionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.textPrimary,
-  },
-  sectionBadge: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.textMuted,
-  },
-  // Category Card
-  categoriesCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  categoryItemWrapper: {
-    paddingVertical: 10,
-  },
-  categoryTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  categoryLeftCol: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  categoryIconCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  categoryName: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: colors.textPrimary,
-  },
-  categoryCount: {
-    fontSize: 12,
-    color: colors.textMuted,
-    marginTop: 1,
-  },
-  categoryRightCol: {
-    alignItems: 'flex-end',
-  },
-  categoryAmount: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.textPrimary,
-  },
-  categoryPercentText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.textMuted,
-    marginTop: 1,
-  },
-  progressBarBg: {
-    height: 6,
-    backgroundColor: isDark ? colors.surfaceSecondary : '#F3F4F6',
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  progressBarFill: {
-    height: '100%',
-    borderRadius: 3,
-  },
-  categoryDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.border,
-    marginTop: 14,
-  },
-  // Group Card
-  groupCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  groupItemWrapper: {
-    paddingVertical: 8,
-  },
-  groupTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  groupItemName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.textPrimary,
-    flex: 1,
-  },
-  groupItemAmount: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.textPrimary,
-  },
-  // Top Expenses
-  topExpensesCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  topExpenseItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  topExpenseInfo: {
-    flex: 1,
-  },
-  topExpenseDesc: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.textPrimary,
-  },
-  topExpenseMeta: {
-    fontSize: 12,
-    color: colors.textMuted,
-    marginTop: 2,
-  },
-  topExpenseAmount: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.textPrimary,
-  },
-  // Empty State
-  emptyCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    padding: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginTop: 8,
-  },
-  emptyCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: isDark ? colors.surfaceSecondary : '#ECFDF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: colors.textPrimary,
-    marginBottom: 8,
-  },
-  emptyText: {
-    fontSize: 14,
-    color: colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 20,
-    paddingHorizontal: 16,
-  },
-});
+const createStyles = (colors: ThemeColors, isDark: boolean) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    monthNavigator: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      backgroundColor: colors.surface,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    monthNavBtn: {
+      padding: 8,
+      borderRadius: 10,
+      backgroundColor: colors.surfaceSecondary,
+    },
+    monthNavBtnDisabled: {
+      opacity: 0.4,
+    },
+    monthTitleWrapper: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+      borderRadius: 12,
+      backgroundColor: isDark ? 'rgba(5, 150, 105, 0.14)' : '#F0FDF4',
+    },
+    monthTitleText: {
+      fontSize: 15,
+      lineHeight: 20,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    currentMonthBadge: {
+      marginLeft: 8,
+      backgroundColor: colors.primary,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
+    },
+    currentMonthBadgeText: {
+      color: '#FFFFFF',
+      fontSize: 10,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+    },
+    jumpTodayHint: {
+      marginLeft: 8,
+      color: colors.primary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    scopeFilterRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      gap: 8,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+    },
+    scopeFilterPill: {
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+      borderRadius: 18,
+    },
+    scopeFilterPillActive: {
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.1,
+      shadowRadius: 2,
+      elevation: 1,
+    },
+    scopeFilterPillText: {
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    scopeFilterPillTextActive: {
+      color: '#FFFFFF',
+    },
+    scrollContent: {
+      padding: 16,
+    },
+    summaryCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 20,
+      marginBottom: 20,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    summaryHeaderRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+    },
+    summarySubTitle: {
+      fontSize: 13,
+      lineHeight: 18,
+      fontWeight: '600',
+      color: colors.textMuted,
+      textTransform: 'uppercase',
+      letterSpacing: 0.5,
+      marginBottom: 4,
+    },
+    summaryMainAmount: {
+      fontSize: 32,
+      lineHeight: 38,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      letterSpacing: -0.5,
+      fontVariant: ['tabular-nums'],
+    },
+    summaryTxCount: {
+      fontSize: 12,
+      color: colors.textMuted,
+      marginTop: 4,
+      fontWeight: '500',
+    },
+    trendingIconBox: {
+      width: 44,
+      height: 44,
+      borderRadius: 14,
+      backgroundColor: isDark ? 'rgba(5, 150, 105, 0.16)' : '#ECFDF5',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    summaryDivider: {
+      height: 1,
+      backgroundColor: colors.border,
+      marginVertical: 16,
+    },
+    metricsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    metricItem: {
+      flex: 1,
+    },
+    metricLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 4,
+    },
+    metricLabel: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    metricValue: {
+      fontSize: 20,
+      lineHeight: 26,
+      fontWeight: '700',
+      color: colors.primary,
+      fontVariant: ['tabular-nums'],
+    },
+    metricSub: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 2,
+    },
+    metricSeparator: {
+      width: 1,
+      height: 44,
+      backgroundColor: colors.border,
+      marginHorizontal: 16,
+    },
+    emptyCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 32,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    emptyCircle: {
+      width: 68,
+      height: 68,
+      borderRadius: 34,
+      backgroundColor: isDark ? 'rgba(5, 150, 105, 0.15)' : '#ECFDF5',
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 14,
+    },
+    emptyTitle: {
+      fontSize: 17,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      marginBottom: 6,
+    },
+    emptyText: {
+      fontSize: 14,
+      color: colors.textMuted,
+      textAlign: 'center',
+      lineHeight: 20,
+    },
+    sectionHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 10,
+      paddingHorizontal: 2,
+    },
+    sectionTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    sectionTitle: {
+      fontSize: 16,
+      lineHeight: 22,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    sectionBadge: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    clearFilterBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 12,
+      backgroundColor: isDark ? 'rgba(5, 150, 105, 0.16)' : '#ECFDF5',
+    },
+    clearFilterText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    categoriesCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 16,
+      marginBottom: 22,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    donutWrapper: {
+      paddingVertical: 8,
+      alignItems: 'center',
+    },
+    drilldownActionPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      alignSelf: 'center',
+      backgroundColor: isDark ? 'rgba(5, 150, 105, 0.16)' : '#ECFDF5',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(5, 150, 105, 0.3)' : '#A7F3D0',
+      borderRadius: 16,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
+      marginTop: 8,
+      gap: 4,
+    },
+    drilldownActionText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+    categoryListDivider: {
+      height: 1,
+      backgroundColor: colors.border,
+      marginTop: 14,
+      marginBottom: 6,
+    },
+    categoryItemWrapper: {
+      paddingVertical: 8,
+      paddingHorizontal: 6,
+      borderRadius: 12,
+    },
+    categoryItemSelected: {
+      backgroundColor: isDark ? 'rgba(5, 150, 105, 0.12)' : '#F0FDF4',
+    },
+    categoryTopRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 8,
+    },
+    categoryLeftCol: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flex: 1,
+      gap: 12,
+    },
+    categoryName: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.textPrimary,
+    },
+    categoryCount: {
+      fontSize: 12,
+      color: colors.textMuted,
+      marginTop: 1,
+    },
+    categoryRightCol: {
+      alignItems: 'flex-end',
+      marginLeft: 8,
+    },
+    categoryAmount: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    categoryPercentText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+      marginTop: 1,
+      fontVariant: ['tabular-nums'],
+    },
+    progressBarBg: {
+      height: 6,
+      backgroundColor: colors.surfaceSecondary,
+      borderRadius: 3,
+      overflow: 'hidden',
+    },
+    progressBarFill: {
+      height: '100%',
+      borderRadius: 3,
+    },
+    categoryDivider: {
+      height: 1,
+      backgroundColor: colors.border,
+      marginTop: 12,
+      opacity: 0.6,
+    },
+    insightsGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+      marginBottom: 22,
+    },
+    insightCard: {
+      width: '48.4%',
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    insightTitle: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textMuted,
+      textTransform: 'uppercase',
+      letterSpacing: 0.4,
+      marginBottom: 4,
+    },
+    insightValue: {
+      fontSize: 18,
+      lineHeight: 24,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+      marginBottom: 2,
+    },
+    insightDetail: {
+      fontSize: 12,
+      lineHeight: 16,
+      color: colors.textSecondary,
+    },
+    groupCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 16,
+      marginBottom: 22,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    groupItemWrapper: {
+      paddingVertical: 6,
+    },
+    groupTopRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 8,
+    },
+    groupLeftCol: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flex: 1,
+      gap: 10,
+    },
+    groupThumb: {
+      width: 28,
+      height: 28,
+      borderRadius: 8,
+    },
+    groupIconFallback: {
+      width: 28,
+      height: 28,
+      borderRadius: 8,
+      backgroundColor: isDark ? 'rgba(5, 150, 105, 0.16)' : '#ECFDF5',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    groupItemName: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.textPrimary,
+      flex: 1,
+    },
+    groupRightCol: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      gap: 8,
+      marginLeft: 8,
+    },
+    groupItemAmount: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    groupItemPct: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textMuted,
+      fontVariant: ['tabular-nums'],
+    },
+    topExpensesCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      paddingHorizontal: 16,
+      paddingVertical: 6,
+      marginBottom: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    topExpenseItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+      gap: 12,
+    },
+    topExpenseInfo: {
+      flex: 1,
+    },
+    topExpenseDesc: {
+      fontSize: 15,
+      fontWeight: '600',
+      color: colors.textPrimary,
+    },
+    topExpenseMeta: {
+      fontSize: 12,
+      color: colors.textMuted,
+      marginTop: 2,
+    },
+    topExpenseAmount: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.45)',
+      justifyContent: 'flex-end',
+    },
+    modalSheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 22,
+      borderTopRightRadius: 22,
+      paddingTop: 18,
+      paddingHorizontal: 18,
+      maxHeight: '72%',
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingBottom: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+      gap: 12,
+    },
+    modalTitle: {
+      fontSize: 17,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    modalSubtitle: {
+      fontSize: 12,
+      color: colors.textMuted,
+      marginTop: 2,
+    },
+    modalCloseBtn: {
+      padding: 6,
+      borderRadius: 16,
+      backgroundColor: colors.surfaceSecondary,
+    },
+    modalList: {
+      marginTop: 4,
+    },
+  });
 
 export default StatisticsScreen;
-

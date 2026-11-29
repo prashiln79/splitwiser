@@ -110,7 +110,8 @@ import {
 import { useIsFocused } from '@react-navigation/native';
 
 export const GroupDetailsScreen = ({ route, navigation }: any) => {
-  const { groupId, groupName: initialGroupName } = route?.params || {};
+  const { groupId, groupName: initialGroupName, initialExpenseId } = route?.params || {};
+  const consumedInitialExpenseRef = useRef(false);
   const { user } = useAuth();
   const { colors, isDark } = useAppTheme();
   const insets = useSafeAreaInsets();
@@ -301,7 +302,16 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           : localM;
         setMembers(normalized);
       }
-      if (localExp) setExpenses(localExp);
+      if (localExp) {
+        setExpenses(localExp);
+        if (initialExpenseId && !consumedInitialExpenseRef.current) {
+          const targetExp = localExp.find((e) => e.id === initialExpenseId);
+          if (targetExp) {
+            consumedInitialExpenseRef.current = true;
+            setSelectedExpense(targetExp);
+          }
+        }
+      }
       if (localSet) setRecordedSettlements(localSet);
       if (localConv) setRecordedConversions(localConv);
       setIsLoading(false);
