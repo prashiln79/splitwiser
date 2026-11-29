@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Platform, StatusBar } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Bell } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
@@ -59,7 +59,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         },
       ]}
     >
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <View style={styles.contentRow}>
         <View style={styles.leftContainer}>
           {showBack && (

@@ -43,9 +43,11 @@ const StatisticsTabIcon = ({ color, focused }: { color: string; focused: boolean
 const AccountTabIcon = ({
   focused,
   photoURL,
+  activeColor,
 }: {
   focused: boolean;
   photoURL?: string | null;
+  activeColor: string;
 }) => {
   const [imageError, setImageError] = React.useState(false);
 
@@ -58,7 +60,7 @@ const AccountTabIcon = ({
       <View
         style={[
           styles.accountAvatarBox,
-          focused && styles.accountAvatarBoxFocused,
+          focused && { borderWidth: 1.5, borderColor: activeColor },
         ]}
       >
         <Image
@@ -74,7 +76,7 @@ const AccountTabIcon = ({
     <View
       style={[
         styles.accountAvatarBox,
-        focused && styles.accountAvatarBoxFocused,
+        focused && { borderWidth: 1.5, borderColor: activeColor },
       ]}
     >
       <Svg width={24} height={24} viewBox="0 0 24 24">
@@ -97,15 +99,16 @@ const MainNavigator = () => {
   const { t } = useTranslation(['groups', 'friends', 'charts', 'settings']);
 
   const bottomPadding = Math.max(insets.bottom, Platform.OS === 'android' ? 12 : 10);
-  const tabHeight = 64 + bottomPadding;
+  const tabHeight = 62 + bottomPadding;
 
   return (
     // @ts-ignore react-navigation v7 id prop
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.textMuted,
+        tabBarHideOnKeyboard: true,
+        tabBarActiveTintColor: colors.navActiveIcon,
+        tabBarInactiveTintColor: colors.navInactiveIcon,
         tabBarButton: (props) => (
           <PlatformPressable
             {...props}
@@ -115,8 +118,8 @@ const MainNavigator = () => {
           />
         ),
         tabBarStyle: {
-          backgroundColor: colors.tabBackground || colors.surface,
-          borderTopColor: colors.border,
+          backgroundColor: colors.bottomNavigation,
+          borderTopColor: colors.divider,
           borderTopWidth: StyleSheet.hairlineWidth,
           height: tabHeight,
           paddingBottom: bottomPadding,
@@ -193,6 +196,7 @@ const MainNavigator = () => {
               <AccountTabIcon
                 focused={focused}
                 photoURL={displayUrl || user?.imageUrl || user?.photoURL}
+                activeColor={colors.navActiveIcon}
               />
             );
           },
@@ -210,10 +214,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  accountAvatarBoxFocused: {
-    borderWidth: 1.5,
-    borderColor: '#059669',
   },
   accountAvatarImg: {
     width: '100%',

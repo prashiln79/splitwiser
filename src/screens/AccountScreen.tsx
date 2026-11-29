@@ -255,7 +255,7 @@ export const AccountScreen = ({ navigation }: any) => {
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom + 80, 100) },
+          { paddingBottom: 24 },
         ]}
         showsVerticalScrollIndicator={false}
       >

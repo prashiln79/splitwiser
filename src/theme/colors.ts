@@ -14,11 +14,13 @@ export interface ThemeColors {
   surface: string;
   surfaceVariant: string;
   surfaceSecondary: string;
+  surfaceElevated: string;
   card: string;
 
   textPrimary: string;
   textSecondary: string;
   textMuted: string;
+  textDisabled: string;
   textInverse: string;
 
   border: string;
@@ -45,7 +47,16 @@ export interface ThemeColors {
 
   inputBackground: string;
   tabBackground: string;
+  bottomNavigation: string;
   modalBackground: string;
+
+  // Navigation & System Bar semantic tokens
+  navActiveIcon: string;
+  navActiveLabel: string;
+  navInactiveIcon: string;
+  navInactiveLabel: string;
+  statusBarBackground: string;
+  systemBarStyle: 'dark' | 'light';
 }
 
 export const lightColors: ThemeColors = {
@@ -62,11 +73,13 @@ export const lightColors: ThemeColors = {
   surface: '#FFFFFF',
   surfaceVariant: '#F1F5F9', // Slate 100
   surfaceSecondary: '#F1F5F9',
+  surfaceElevated: '#FFFFFF',
   card: '#FFFFFF',
 
   textPrimary: '#0F172A', // Slate 900
   textSecondary: '#475569', // Slate 600
   textMuted: '#94A3B8', // Slate 400
+  textDisabled: '#CBD5E1', // Slate 300
   textInverse: '#FFFFFF',
 
   border: '#E2E8F0', // Slate 200
@@ -93,7 +106,15 @@ export const lightColors: ThemeColors = {
 
   inputBackground: '#F8FAFC',
   tabBackground: '#FFFFFF',
+  bottomNavigation: '#FFFFFF',
   modalBackground: '#FFFFFF',
+
+  navActiveIcon: '#059669',
+  navActiveLabel: '#059669',
+  navInactiveIcon: '#64748B',
+  navInactiveLabel: '#64748B',
+  statusBarBackground: '#FFFFFF',
+  systemBarStyle: 'dark',
 };
 
 export const darkColors: ThemeColors = {
@@ -110,11 +131,13 @@ export const darkColors: ThemeColors = {
   surface: '#151F32', // Dark slate surface
   surfaceVariant: '#1E293B', // Slate 800
   surfaceSecondary: '#1E293B',
+  surfaceElevated: '#1E293B',
   card: '#151F32',
 
   textPrimary: '#F8FAFC', // Slate 50
   textSecondary: '#CBD5E1', // Slate 300
   textMuted: '#64748B', // Slate 500
+  textDisabled: '#475569', // Slate 600
   textInverse: '#0F172A',
 
   border: '#243248',
@@ -141,7 +164,15 @@ export const darkColors: ThemeColors = {
 
   inputBackground: '#1E293B',
   tabBackground: '#151F32',
+  bottomNavigation: '#151F32',
   modalBackground: '#151F32',
+
+  navActiveIcon: '#10B981',
+  navActiveLabel: '#10B981',
+  navInactiveIcon: '#94A3B8',
+  navInactiveLabel: '#94A3B8',
+  statusBarBackground: '#151F32',
+  systemBarStyle: 'light',
 };
 
 export const typography = {

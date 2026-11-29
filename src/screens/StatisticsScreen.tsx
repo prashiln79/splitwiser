@@ -404,7 +404,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom + 24, 40) },
+            { paddingBottom: 24 },
           ]}
           refreshControl={
             <RefreshControl

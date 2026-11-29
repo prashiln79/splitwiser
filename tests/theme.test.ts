@@ -105,10 +105,12 @@ async function runThemeTests() {
       'surface',
       'surfaceVariant',
       'surfaceSecondary',
+      'surfaceElevated',
       'card',
       'textPrimary',
       'textSecondary',
       'textMuted',
+      'textDisabled',
       'textInverse',
       'border',
       'borderLight',
@@ -125,7 +127,14 @@ async function runThemeTests() {
       'info',
       'inputBackground',
       'tabBackground',
+      'bottomNavigation',
       'modalBackground',
+      'navActiveIcon',
+      'navActiveLabel',
+      'navInactiveIcon',
+      'navInactiveLabel',
+      'statusBarBackground',
+      'systemBarStyle',
     ];
 
     for (const token of requiredSemanticTokens) {
@@ -171,6 +180,10 @@ async function runThemeTests() {
     // Text contrast
     assert.notStrictEqual(darkColors.textPrimary, darkColors.background, 'Dark textPrimary contrast');
     assert.notStrictEqual(lightColors.textPrimary, lightColors.background, 'Light textPrimary contrast');
+    assert.strictEqual(lightColors.systemBarStyle, 'dark', 'Light theme uses dark system bar icons');
+    assert.strictEqual(darkColors.systemBarStyle, 'light', 'Dark theme uses light system bar icons');
+    assert.strictEqual(lightColors.bottomNavigation, lightColors.tabBackground, 'Light bottomNavigation matches tabBackground');
+    assert.strictEqual(darkColors.bottomNavigation, darkColors.tabBackground, 'Dark bottomNavigation matches tabBackground');
     console.log('✅ [PASS] 5. Background, surface elevation, and text contrast validated');
   }
 

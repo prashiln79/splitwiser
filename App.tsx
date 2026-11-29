@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { StatusBar as RNStatusBar, Platform, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Platform, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { PaperProvider } from 'react-native-paper';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
@@ -117,15 +117,9 @@ function MainApp() {
     });
   }, []);
 
-  useEffect(() => {
-    if (Platform.OS === 'android') {
-      (RNStatusBar as any).setBackgroundColor?.(colors.background, true);
-    }
-  }, [colors.background]);
-
   return (
     <PaperProvider theme={paperTheme}>
-      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <StatusBar style={colors.systemBarStyle} />
       <AppNavigator />
       <AppLockOverlay />
     </PaperProvider>

@@ -122,6 +122,19 @@ export const ThemeProvider = ({ children }: { children: ReactNode }) => {
   // Calculate resolved theme
   const resolvedTheme: ResolvedTheme = resolveTheme(themeMode, systemScheme);
   const isDark = resolvedTheme === 'dark';
+
+  // Sync native OS override (Android DayNight / iOS UIUserInterfaceStyle) so native
+  // system bar contrast, edge-to-edge scrims, and native dialogs match the active theme.
+  useEffect(() => {
+    if (typeof Appearance.setColorScheme === 'function') {
+      try {
+        Appearance.setColorScheme(themeMode === 'system' ? 'unspecified' : themeMode);
+      } catch {
+        // Ignore on platforms where setColorScheme is unsupported (e.g. web/tests)
+      }
+    }
+  }, [themeMode]);
+
   const colors = isDark ? darkColors : lightColors;
   const paperTheme = useMemo(() => getPaperTheme(isDark), [isDark]);
   const navTheme = useMemo(() => getNavTheme(isDark), [isDark]);
