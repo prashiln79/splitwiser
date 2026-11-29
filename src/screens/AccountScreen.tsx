@@ -34,6 +34,7 @@ import {
   VibrateOff,
   Globe,
   Coins,
+  FileSpreadsheet,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -57,6 +58,8 @@ import { getCurrencySymbol, getCurrencyName } from '../utils/currency';
 import { submitSupportTicket } from '../services/support';
 import { hapticsService } from '../services/hapticsService';
 import { shareService } from '../services/shareService';
+import { generateAllUserDataCsv } from '../services/exportService';
+import { getAllUserExpensesLocal } from '../repositories/expenseRepository';
 
 export const AccountScreen = ({ navigation }: any) => {
   const { user, signOut, updateProfile } = useAuth();
@@ -90,6 +93,24 @@ export const AccountScreen = ({ navigation }: any) => {
   const [appearanceVisible, setAppearanceVisible] = useState(false);
   const [helpCenterVisible, setHelpCenterVisible] = useState(false);
   const [supportModalVisible, setSupportModalVisible] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+
+  const handleExportData = async () => {
+    if (!user?.uid) return;
+    setIsExporting(true);
+    try {
+      if (Platform.OS !== 'web') {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
+      const expenses = await getAllUserExpensesLocal(user.uid);
+      const csv = generateAllUserDataCsv(expenses, user.uid);
+      await shareService.shareNative(csv, 'Splitwiser Complete Financial Export');
+    } catch (e: any) {
+      Alert.alert('Export Failed', e?.message || 'Could not export financial data.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   // Search in Account
   const [isSearchActive, setIsSearchActive] = useState(false);
@@ -215,8 +236,16 @@ export const AccountScreen = ({ navigation }: any) => {
     'language',
     'locale'
   );
+  const showExportData = matchesSetting('Export All Data', 'export', 'data', 'backup', 'csv');
   const showPreferencesSection =
-    showHaptics || showEmail || showNotifications || showSecurity || showAppearance || showCurrency || showLanguage;
+    showHaptics ||
+    showEmail ||
+    showNotifications ||
+    showSecurity ||
+    showAppearance ||
+    showCurrency ||
+    showLanguage ||
+    showExportData;
 
   const showShareApp = matchesSetting('Share Tapit', 'invite');
   const showHelpCenter = matchesSetting('Help Center', 'faq', 'offline');
@@ -492,7 +521,7 @@ export const AccountScreen = ({ navigation }: any) => {
             {/* Language */}
             {showLanguage && (
             <TouchableOpacity
-              style={[styles.settingItemRow, { borderBottomWidth: 0 }]}
+              style={[styles.settingItemRow, !showExportData && { borderBottomWidth: 0 }]}
               onPress={() => setLanguageModalVisible(true)}
               activeOpacity={0.7}
             >
@@ -507,6 +536,28 @@ export const AccountScreen = ({ navigation }: any) => {
                     : LOCALE_NATIVE_NAMES[currentLocale] || currentLocale}
                 </Text>
                 <ChevronRight size={18} color={colors.textMuted} />
+              </View>
+            </TouchableOpacity>
+            )}
+
+            {/* Export All Data */}
+            {showExportData && (
+            <TouchableOpacity
+              style={[styles.settingItemRow, { borderBottomWidth: 0 }]}
+              onPress={handleExportData}
+              activeOpacity={0.7}
+              disabled={isExporting}
+            >
+              <View style={styles.settingItemLeft}>
+                <FileSpreadsheet size={19} color={colors.textPrimary} strokeWidth={2} style={styles.rowIcon} />
+                <Text style={styles.settingItemTitle}>Export All Data (CSV)</Text>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                {isExporting ? (
+                  <ActivityIndicator size="small" color={colors.brandAccent || colors.primary} />
+                ) : (
+                  <ChevronRight size={18} color={colors.textMuted} />
+                )}
               </View>
             </TouchableOpacity>
             )}

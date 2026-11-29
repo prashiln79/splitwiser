@@ -127,6 +127,18 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
           is_deleted INTEGER NOT NULL DEFAULT 0
         );
 
+        -- Expense Comments Table
+        CREATE TABLE IF NOT EXISTS local_expense_comments (
+          id TEXT PRIMARY KEY,
+          expense_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          user_name TEXT NOT NULL,
+          text TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          sync_status TEXT NOT NULL DEFAULT 'synced',
+          is_deleted INTEGER NOT NULL DEFAULT 0
+        );
+
         -- Durable Synchronization Queue
         CREATE TABLE IF NOT EXISTS sync_queue (
           id TEXT PRIMARY KEY,
@@ -213,6 +225,23 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         await db.execAsync(`ALTER TABLE local_groups ADD COLUMN group_type TEXT DEFAULT 'home';`);
       } catch (_) {}
 
+      // Expense comments table & index migration
+      try {
+        await db.execAsync(`
+          CREATE TABLE IF NOT EXISTS local_expense_comments (
+            id TEXT PRIMARY KEY,
+            expense_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            user_name TEXT NOT NULL,
+            text TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            sync_status TEXT NOT NULL DEFAULT 'synced',
+            is_deleted INTEGER NOT NULL DEFAULT 0
+          );
+          CREATE INDEX IF NOT EXISTS idx_comments_expense ON local_expense_comments (expense_id, created_at ASC);
+        `);
+      } catch (_) {}
+
       dbInstance = db;
       return db;
     })();
@@ -233,6 +262,7 @@ export async function clearLocalData(): Promise<void> {
     DELETE FROM local_settlements;
     DELETE FROM local_currency_conversions;
     DELETE FROM local_friendships;
+    DELETE FROM local_expense_comments;
     DELETE FROM sync_queue;
     DELETE FROM sync_metadata;
     VACUUM;

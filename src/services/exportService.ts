@@ -194,3 +194,49 @@ export async function shareGroupExport(
     await customShare({ title, message: content });
   }
 }
+
+/**
+ * Generates a full CSV export of all personal and group expenses for a user.
+ */
+export function generateAllUserDataCsv(
+  expenses: (Expense & { groupName?: string; isPersonal?: boolean })[],
+  userId: string
+): string {
+  const lines: string[] = [];
+
+  lines.push(`"SPLITWISER COMPLETE FINANCIAL EXPORT"`);
+  lines.push(`"Export Generated",${escapeCsvField(new Date().toLocaleString())}`);
+  lines.push(`"Total Expenses",${expenses.length}`);
+  lines.push('');
+  lines.push(
+    `"Date","Description","Type","Group / Ledger","Amount","Currency","Paid By Me","My Share","Category"`
+  );
+
+  expenses.forEach((e) => {
+    const dateStr = new Date(e.createdAt).toLocaleDateString();
+    const typeStr = e.isPersonal ? 'Personal' : 'Group';
+    const isPayer = e.paidBy === userId;
+    const mySplit = e.splits?.find((s) => s.userId === userId);
+    const myShareAmount = mySplit
+      ? mySplit.amount.toFixed(2)
+      : isPayer
+      ? e.amount.toFixed(2)
+      : '0.00';
+
+    lines.push(
+      [
+        escapeCsvField(dateStr),
+        escapeCsvField(e.description),
+        escapeCsvField(typeStr),
+        escapeCsvField(e.groupName || 'Personal'),
+        escapeCsvField(e.amount.toFixed(2)),
+        escapeCsvField(e.currency || 'INR'),
+        escapeCsvField(isPayer ? 'Yes' : 'No'),
+        escapeCsvField(myShareAmount),
+        escapeCsvField(e.tags?.[0] || 'General'),
+      ].join(',')
+    );
+  });
+
+  return lines.join('\n');
+}

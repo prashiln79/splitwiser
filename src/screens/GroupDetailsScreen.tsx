@@ -56,6 +56,7 @@ import { getGroupById, getGroupMembers } from '../services/groups';
 import { getLocalGroupById, getLocalGroupMembers, upsertRemoteGroups, upsertRemoteMembers } from '../repositories/groupRepository';
 import { getGroupExpensesLocal, deleteExpenseLocal } from '../repositories/expenseRepository';
 import { getGroupSettlementsLocal } from '../repositories/settlementRepository';
+import { getExpenseCommentsLocal, addExpenseCommentLocal } from '../repositories/commentRepository';
 import { syncService } from '../sync/syncService';
 import { syncQueue } from '../sync/syncQueue';
 import {
@@ -171,27 +172,57 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     [groupCurrency]
   );
 
-  // Comments per expense
+  // Comments per expense (persisted to SQLite)
   const [commentText, setCommentText] = useState('');
   const [expenseComments, setExpenseComments] = useState<
     Record<string, Array<{ id: string; author: string; text: string; time: string }>>
   >({});
 
-  const handleAddComment = () => {
+  useEffect(() => {
+    if (selectedExpense?.id) {
+      getExpenseCommentsLocal(selectedExpense.id)
+        .then((comments) => {
+          setExpenseComments((prev) => ({
+            ...prev,
+            [selectedExpense.id]: comments.map((c) => ({
+              id: c.id,
+              author: c.userName,
+              text: c.text,
+              time: c.createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            })),
+          }));
+        })
+        .catch((err) => console.warn('[GroupDetails] load comments failed:', err));
+    }
+  }, [selectedExpense?.id]);
+
+  const handleAddComment = async () => {
     if (!commentText.trim() || !selectedExpense) return;
-    const newComment = {
-      id: Date.now().toString(),
-      author: user?.name || 'You',
-      text: commentText.trim(),
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-    setExpenseComments((prev) => ({
-      ...prev,
-      [selectedExpense.id]: [...(prev[selectedExpense.id] || []), newComment],
-    }));
-    setCommentText('');
-    if (Platform.OS !== 'web') {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const author = user?.name || 'You';
+    const trimmed = commentText.trim();
+    try {
+      const saved = await addExpenseCommentLocal(
+        selectedExpense.id,
+        user?.uid || 'guest',
+        author,
+        trimmed
+      );
+      const newComment = {
+        id: saved.id,
+        author: saved.userName,
+        text: saved.text,
+        time: saved.createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      setExpenseComments((prev) => ({
+        ...prev,
+        [selectedExpense.id]: [...(prev[selectedExpense.id] || []), newComment],
+      }));
+      setCommentText('');
+      if (Platform.OS !== 'web') {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
+    } catch (err) {
+      console.warn('[GroupDetails] save comment failed:', err);
     }
   };
 
@@ -983,7 +1014,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
               activeOpacity={0.7}
             >
               <Text style={styles.toggleSettledBtnText}>
-                {showSettledExpenses ? 'Hide settled expenses' : 'Tap to show settled expenses'}
+                {showSettledExpenses
+                  ? 'Hide settlement history'
+                  : recordedSettlements.length > 0
+                  ? `Show settlement history (${recordedSettlements.length})`
+                  : 'Tap to show settlement history'}
               </Text>
               {showSettledExpenses ? (
                 <ChevronUp size={16} color="#4B5563" />
@@ -1075,7 +1110,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
               activeOpacity={0.7}
             >
               <Text style={styles.toggleSettledBtnText}>
-                {showSettledExpenses ? 'Hide past settled history' : 'Tap to show past settled history'}
+                {showSettledExpenses
+                  ? 'Hide settlement history'
+                  : recordedSettlements.length > 0
+                  ? `View settlement history (${recordedSettlements.length})`
+                  : 'View past settled history'}
               </Text>
               {showSettledExpenses ? (
                 <ChevronUp size={16} color="#4B5563" />
@@ -2480,6 +2519,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     fontSize: 14,
     fontWeight: '700',
     color: colors.income,
+    fontVariant: ['tabular-nums'],
   },
   emptySettledBox: {
     alignItems: 'center',
