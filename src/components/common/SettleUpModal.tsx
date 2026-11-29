@@ -24,6 +24,7 @@ import {
 } from '../../utils/currency';
 import { useAppTheme, ThemeColors } from '../../theme';
 import { shareService } from '../../services/shareService';
+import { SettlementSuccessModal } from '../settlement/SettlementSuccessModal';
 
 interface SettleUpModalProps {
   visible: boolean;
@@ -53,6 +54,13 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
   const [isEditingAmount, setIsEditingAmount] = useState(false);
   const [note, setNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [successData, setSuccessData] = useState<{
+    amount: number;
+    currency: string;
+    fromName: string;
+    toName: string;
+    note?: string;
+  } | null>(null);
 
   // Filter settlements to those involving the current user first
   const mySettlements = useMemo(
@@ -131,37 +139,13 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
       const toPerson = selectedSettlement.toUserName;
       const paymentNote = note.trim() || undefined;
 
-      // Dismiss the modal BEFORE showing the alert and triggering onSuccess,
-      // so that the settlements prop update from onSuccess refresh does not
-      // race with the still-open modal state and cause a loop.
-      onDismiss();
-      if (onSuccess) onSuccess();
-
-      Alert.alert(
-        'Payment Recorded',
-        `Recorded payment of ${formatted} from ${fromPerson} to ${toPerson} in ${settlementCurrency}.`,
-        [
-          {
-            text: 'Share Receipt',
-            onPress: () => {
-              const msg = shareService.buildSettlementShareMessage({
-                fromName: fromPerson,
-                toName: toPerson,
-                amount: amountNum,
-                currency: settlementCurrency,
-                date: new Date(),
-                note: paymentNote,
-              });
-              shareService.shareWithOptions({
-                message: msg,
-                title: `Payment Receipt: ${fromPerson} to ${toPerson}`,
-                dialogTitle: 'Share Payment Receipt',
-              });
-            },
-          },
-          { text: 'Done', style: 'cancel' },
-        ]
-      );
+      setSuccessData({
+        amount: amountNum,
+        currency: settlementCurrency,
+        fromName: fromPerson,
+        toName: toPerson,
+        note: paymentNote,
+      });
     } catch (error: any) {
       Alert.alert('Error', error.message || 'Failed to record settlement.');
     } finally {
@@ -175,7 +159,8 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
     selectedSettlement?.toUserId === currentUserId ? 'you' : selectedSettlement?.toUserName;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onDismiss}>
+    <>
+      <Modal visible={visible && !successData} transparent animationType="fade" onRequestClose={onDismiss}>
       <View style={styles.backdrop}>
         <View style={styles.modalContent}>
           {/* Header */}
@@ -349,6 +334,37 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
         </View>
       </View>
     </Modal>
+
+    <SettlementSuccessModal
+      visible={Boolean(successData)}
+      amount={successData?.amount || 0}
+      currency={successData?.currency || 'INR'}
+      fromName={successData?.fromName || ''}
+      toName={successData?.toName || ''}
+      note={successData?.note}
+      onDismiss={() => {
+        setSuccessData(null);
+        onDismiss();
+        if (onSuccess) onSuccess();
+      }}
+      onShare={() => {
+        if (!successData) return;
+        const msg = shareService.buildSettlementShareMessage({
+          fromName: successData.fromName,
+          toName: successData.toName,
+          amount: successData.amount,
+          currency: successData.currency,
+          date: new Date(),
+          note: successData.note,
+        });
+        shareService.shareWithOptions({
+          message: msg,
+          title: `Payment Receipt: ${successData.fromName} to ${successData.toName}`,
+          dialogTitle: 'Share Payment Receipt',
+        });
+      }}
+    />
+  </>
   );
 };
 

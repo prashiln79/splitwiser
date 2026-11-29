@@ -32,6 +32,7 @@ import { getLocalGroups } from '../repositories/groupRepository';
 import { syncQueue } from '../sync/syncQueue';
 import { syncService } from '../sync/syncService';
 import { detectCategory, CATEGORIES_CONFIG, ExpenseCategory } from '../components/common/CategoryIcon';
+import { StatisticsSkeleton } from '../components/common/Skeleton';
 import { formatCurrency } from '../utils/currency';
 import { Expense } from '../types';
 import { shareService } from '../services/shareService';
@@ -461,9 +462,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
       )}
 
       {isLoading ? (
-        <View style={styles.loaderContainer}>
-          <ActivityIndicator size="large" color="#059669" />
-        </View>
+        <StatisticsSkeleton />
       ) : (
         <ScrollView
           contentContainerStyle={[

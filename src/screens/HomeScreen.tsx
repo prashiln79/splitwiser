@@ -59,6 +59,7 @@ import { AppHeader } from '../components/common/AppHeader';
 import { BalanceCard, CurrencyBalanceSummary } from '../components/common/BalanceCard';
 import { OfflineSyncBanner } from '../components/common/OfflineSyncBanner';
 import { GroupCard, GroupSubBalance } from '../components/common/GroupCard';
+import { HomeScreenSkeleton } from '../components/common/Skeleton';
 import { QuickActions } from '../components/home/QuickActions';
 import { ActivityFeed, FeedExpense } from '../components/home/ActivityFeed';
 import { Group } from '../types';
@@ -692,45 +693,49 @@ const HomeScreen = ({ navigation }: any) => {
       )}
 
       {/* Main Content */}
-      <FlatList
-        data={visibleGroups}
-        keyExtractor={(item) => item.id}
-        initialNumToRender={10}
-        maxToRenderPerBatch={10}
-        windowSize={7}
-        ListHeaderComponent={renderHeader}
-        ListFooterComponent={visibleGroups.length > 0 ? renderFooter : undefined}
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingBottom: 90 },
-        ]}
-        renderItem={({ item }) => {
-          const status = groupSettlements[item.id];
-          return (
-            <GroupCard
-              group={item}
-              netBalance={status?.netBalance ?? 0}
-              isSettled={status?.isSettled ?? true}
-              subBalances={status?.subBalances ?? []}
-              onPress={() =>
-                navigation.navigate('GroupDetails', {
-                  groupId: item.id,
-                  groupName: item.name,
-                })
-              }
+      {isLoading && groups.length === 0 ? (
+        <HomeScreenSkeleton />
+      ) : (
+        <FlatList
+          data={visibleGroups}
+          keyExtractor={(item) => item.id}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          ListHeaderComponent={renderHeader}
+          ListFooterComponent={visibleGroups.length > 0 ? renderFooter : undefined}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: 90 },
+          ]}
+          renderItem={({ item }) => {
+            const status = groupSettlements[item.id];
+            return (
+              <GroupCard
+                group={item}
+                netBalance={status?.netBalance ?? 0}
+                isSettled={status?.isSettled ?? true}
+                subBalances={status?.subBalances ?? []}
+                onPress={() =>
+                  navigation.navigate('GroupDetails', {
+                    groupId: item.id,
+                    groupName: item.name,
+                  })
+                }
+              />
+            );
+          }}
+          ListEmptyComponent={isLoading ? undefined : renderEmptyState}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={onRefresh}
+              colors={[colors.primary]}
+              tintColor={colors.primary}
             />
-          );
-        }}
-        ListEmptyComponent={isLoading ? undefined : renderEmptyState}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={onRefresh}
-            colors={['#059669']}
-            tintColor="#059669"
-          />
-        }
-      />
+          }
+        />
+      )}
 
       {/* Floating Add Expense Pill (Splitwise Style) */}
       {groups.length > 0 && (

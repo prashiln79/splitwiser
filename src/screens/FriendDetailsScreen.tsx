@@ -43,6 +43,9 @@ import { syncQueue } from '../sync/syncQueue';
 import { syncService } from '../sync/syncService';
 import { formatCurrency } from '../utils/currency';
 import { Expense, Settlement } from '../types';
+import { shareService } from '../services/shareService';
+import { GroupDetailsSkeleton } from '../components/common/Skeleton';
+import { SettlementSuccessModal } from '../components/settlement/SettlementSuccessModal';
 
 export const FriendDetailsScreen = ({ route, navigation }: any) => {
   const { friendId, friendName: initialFriendName, friendshipId, friendPhotoUrl } = route.params || {};
@@ -90,6 +93,13 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'bank' | 'other'>('upi');
   const [settleNote, setSettleNote] = useState('');
   const [isSubmittingSettle, setIsSubmittingSettle] = useState(false);
+  const [successData, setSuccessData] = useState<{
+    amount: number;
+    currency: string;
+    fromName: string;
+    toName: string;
+    note?: string;
+  } | null>(null);
 
   // More Options Menu State
   const [moreMenuVisible, setMoreMenuVisible] = useState(false);
@@ -227,10 +237,13 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
       setSettleModalVisible(false);
       await loadFriendData();
 
-      Alert.alert(
-        'Payment Recorded',
-        `Recorded ${formatCurrency(numAmount)} paid from ${fromUserName} to ${toUserName}.`
-      );
+      setSuccessData({
+        amount: numAmount,
+        currency: user?.currency || 'INR',
+        fromName: fromUserName,
+        toName: toUserName,
+        note: noteText,
+      });
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to record settlement.');
     } finally {
@@ -289,9 +302,7 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
       </View>
 
       {isLoading ? (
-        <View style={styles.loaderContainer}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
+        <GroupDetailsSkeleton />
       ) : (
         <ScrollView
           contentContainerStyle={[
@@ -696,6 +707,33 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
           </View>
         </TouchableOpacity>
       </Modal>
+
+      {/* Settlement Celebration Overlay */}
+      <SettlementSuccessModal
+        visible={Boolean(successData)}
+        amount={successData?.amount || 0}
+        currency={successData?.currency || 'INR'}
+        fromName={successData?.fromName || ''}
+        toName={successData?.toName || ''}
+        note={successData?.note}
+        onDismiss={() => setSuccessData(null)}
+        onShare={() => {
+          if (!successData) return;
+          const msg = shareService.buildSettlementShareMessage({
+            fromName: successData.fromName,
+            toName: successData.toName,
+            amount: successData.amount,
+            currency: successData.currency,
+            date: new Date(),
+            note: successData.note,
+          });
+          shareService.shareWithOptions({
+            message: msg,
+            title: `Payment Receipt: ${successData.fromName} to ${successData.toName}`,
+            dialogTitle: 'Share Payment Receipt',
+          });
+        }}
+      />
     </View>
   );
 };

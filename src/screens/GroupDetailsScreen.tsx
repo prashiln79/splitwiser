@@ -71,6 +71,7 @@ import { useAppTheme, ThemeColors } from '../theme';
 import { resolveProfilePicture } from '../utils/profilePhotoHelper';
 import { MemberAvatar } from '../components/common/MemberAvatar';
 import { ExpenseListItem } from '../components/common/ExpenseListItem';
+import { GroupDetailsSkeleton } from '../components/common/Skeleton';
 import { CategoryIcon, detectCategory, CATEGORIES_CONFIG } from '../components/common/CategoryIcon';
 import { SpendingDonutChart } from '../components/common/SpendingDonutChart';
 import { MonthlyTrendsChart, MonthTrendItem } from '../components/common/MonthlyTrendsChart';
@@ -1652,9 +1653,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Active Tab Scroll Content */}
       {isLoading ? (
-        <View style={styles.loaderContainer}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
+        <GroupDetailsSkeleton />
       ) : (
         <View style={{ flex: 1 }}>
           {isPersonal ? (
