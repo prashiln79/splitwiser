@@ -19,6 +19,7 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Animated,
+  BackHandler,
 } from 'react-native';
 import {
   Plus,
@@ -155,6 +156,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [settlePrefill, setSettlePrefill] = useState<{ toUserId?: string; amount?: number }>({});
   const [onlyMemberPromptVisible, setOnlyMemberPromptVisible] = useState(false);
   const [coverModalVisible, setCoverModalVisible] = useState(false);
+  const [isSearchActive, setIsSearchActive] = useState(false);
   const [expenseSearchQuery, setExpenseSearchQuery] = useState('');
 
   // Expense details modal state
@@ -902,6 +904,31 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     </GroupCoverHeader>
   );
 
+  const handleOpenSearch = useCallback(() => {
+    if (Platform.OS !== 'web') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
+    if (activeTabIndex !== 0) {
+      setActiveTabIndex(0);
+      scrollY.setValue(0);
+    }
+    setIsSearchActive(true);
+  }, [activeTabIndex, scrollY]);
+
+  const handleCloseSearch = useCallback(() => {
+    setIsSearchActive(false);
+    setExpenseSearchQuery('');
+  }, []);
+
+  useEffect(() => {
+    if (!isSearchActive) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleCloseSearch();
+      return true;
+    });
+    return () => sub.remove();
+  }, [isSearchActive, handleCloseSearch]);
+
   // Page navigation handling
   const handleTabPress = (index: number) => {
     if (Platform.OS !== 'web') {
@@ -920,50 +947,13 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   // Section 0: Expenses (Default)
   const renderExpensesSection = () => {
     const isSearching = expenseSearchQuery.trim().length > 0;
-    const listHeader = (
-      <View>
-        {renderSharedHeader()}
-        {expenses.length > 0 && (
-          <View style={styles.searchBarContainer}>
-            <View style={styles.searchInputBox}>
-              <Search size={16} color={colors.textMuted} strokeWidth={2} />
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Search description, amount, category, or member..."
-                placeholderTextColor={colors.textMuted}
-                value={expenseSearchQuery}
-                onChangeText={setExpenseSearchQuery}
-                returnKeyType="search"
-                clearButtonMode="never"
-                accessibilityLabel="Search group expenses"
-              />
-              {isSearching && (
-                <TouchableOpacity
-                  onPress={() => setExpenseSearchQuery('')}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityLabel="Clear search"
-                  accessibilityRole="button"
-                >
-                  <X size={16} color={colors.textMuted} strokeWidth={2.2} />
-                </TouchableOpacity>
-              )}
-            </View>
-            {isSearching && (
-              <Text style={styles.searchResultCount}>
-                {filteredExpenses.length} of {expenses.length}
-              </Text>
-            )}
-          </View>
-        )}
-      </View>
-    );
 
     return (
       <FlatList
         style={{ flex: 1 }}
         data={filteredExpenses}
         keyExtractor={(item) => item.id}
-        ListHeaderComponent={listHeader}
+        ListHeaderComponent={renderSharedHeader}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.pageScrollContent,
@@ -1780,7 +1770,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         </View>
       )}
 
-      {/* Pinned Top Navigation Bar (Back, Mini Title, Settings) */}
+      {/* Pinned Top Navigation Bar (Back, Mini Title, Search, Settings) */}
       <GroupTopBar
         group={group}
         initialGroupName={initialGroupName}
@@ -1788,6 +1778,13 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         onBack={() => navigation.goBack()}
         onSettings={() => navigation.navigate('GroupSettings', { groupId })}
         scrollY={scrollY}
+        isSearchActive={isSearchActive}
+        searchQuery={expenseSearchQuery}
+        onSearchToggle={handleOpenSearch}
+        onSearchChange={setExpenseSearchQuery}
+        onSearchClose={handleCloseSearch}
+        searchResultCount={filteredExpenses.length}
+        totalExpenseCount={expenses.length}
       />
 
       {/* Sticky Pill Navigation Tabs (Docked directly below Top Bar when scrolled) */}

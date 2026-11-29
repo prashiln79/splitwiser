@@ -9,8 +9,9 @@ import {
   Animated,
   ScrollView,
   Share,
+  TextInput,
 } from 'react-native';
-import { ArrowLeft, Settings, Camera, Gem, Share2, Users, Wallet } from 'lucide-react-native';
+import { ArrowLeft, Settings, Camera, Gem, Share2, Users, Wallet, Search, X } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../theme';
@@ -430,6 +431,13 @@ export interface GroupTopBarProps {
   onSettings: () => void;
   onEditCover?: () => void;
   scrollY: Animated.Value;
+  isSearchActive?: boolean;
+  searchQuery?: string;
+  onSearchToggle?: () => void;
+  onSearchChange?: (text: string) => void;
+  onSearchClose?: () => void;
+  searchResultCount?: number;
+  totalExpenseCount?: number;
 }
 
 export const GroupTopBar: React.FC<GroupTopBarProps> = ({
@@ -440,6 +448,13 @@ export const GroupTopBar: React.FC<GroupTopBarProps> = ({
   onSettings,
   onEditCover,
   scrollY,
+  isSearchActive = false,
+  searchQuery = '',
+  onSearchToggle,
+  onSearchChange,
+  onSearchClose,
+  searchResultCount,
+  totalExpenseCount,
 }) => {
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
@@ -484,92 +499,83 @@ export const GroupTopBar: React.FC<GroupTopBarProps> = ({
       ]}
       pointerEvents="box-none"
     >
-      {/* Solid background layer that fades in smoothly */}
+      {/* Solid background layer that fades in smoothly (always solid when searching) */}
       <Animated.View
         style={[
           StyleSheet.absoluteFill,
           {
             backgroundColor: colors.surface,
-            opacity: bgOpacity,
+            opacity: isSearchActive ? 1 : bgOpacity,
             borderBottomWidth: StyleSheet.hairlineWidth,
             borderBottomColor: colors.border,
           },
         ]}
       />
 
-      <View style={styles.topBarContent}>
-        {/* Back Button */}
-        <TouchableOpacity
-          style={styles.topBarBtn}
-          onPress={onBack}
-          activeOpacity={0.7}
-          accessibilityLabel="Back"
-          accessibilityRole="button"
-        >
-          {hasCover && (
-            <Animated.View
-              style={[
-                styles.navBtnBackdrop,
-                { opacity: iconBgOpacity },
-              ]}
-            />
-          )}
-          <ArrowLeft
-            size={22}
-            color={hasCover ? '#FFFFFF' : colors.textPrimary}
-            strokeWidth={2.4}
-          />
-        </TouchableOpacity>
-
-        {/* Compact Title (Smoothly appears when cover scrolls off-screen) */}
-        <Animated.View
-          style={[styles.miniTitleWrapper, { opacity: miniTitleOpacity }]}
-          pointerEvents="none"
-        >
-          <Text style={[styles.miniTitleText, { color: colors.textPrimary }]} numberOfLines={1}>
-            {groupDisplayName}
-          </Text>
-        </Animated.View>
-
-        {/* Right Action Buttons */}
-        <View style={styles.topBarRightActions}>
-          {onEditCover && (
-            <TouchableOpacity
-              style={hasCover ? styles.topBarBtn : [styles.addCoverPillBtnLight, isDark && { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }]}
-              onPress={() => {
-                if (Platform.OS !== 'web') {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                }
-                onEditCover();
-              }}
-              activeOpacity={0.75}
-              accessibilityLabel={hasCover ? 'Change cover photo' : 'Add cover photo'}
-              accessibilityRole="button"
-            >
-              {hasCover && (
-                <Animated.View
-                  style={[
-                    styles.navBtnBackdrop,
-                    { opacity: iconBgOpacity },
-                  ]}
-                />
-              )}
-              <Camera
-                size={hasCover ? 18 : 14}
-                color={hasCover ? '#FFFFFF' : colors.primary}
-                strokeWidth={2.2}
-              />
-              {!hasCover && (
-                <Text style={[styles.addCoverPillTextLight, isDark && { color: colors.primary }]}>Add cover</Text>
-              )}
-            </TouchableOpacity>
-          )}
-
+      {isSearchActive ? (
+        <View style={styles.topBarContent}>
           <TouchableOpacity
             style={styles.topBarBtn}
-            onPress={onSettings}
+            onPress={onSearchClose}
             activeOpacity={0.7}
-            accessibilityLabel="Group settings"
+            accessibilityLabel="Close search"
+            accessibilityRole="button"
+          >
+            <ArrowLeft size={22} color={colors.textPrimary} strokeWidth={2.4} />
+          </TouchableOpacity>
+
+          <View
+            style={[
+              styles.headerSearchBox,
+              {
+                backgroundColor: isDark ? colors.surfaceSecondary : '#F3F4F6',
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Search size={15} color={colors.textMuted} strokeWidth={2} />
+            <TextInput
+              style={[styles.headerSearchInput, { color: colors.textPrimary }]}
+              placeholder={`Search ${groupDisplayName}...`}
+              placeholderTextColor={colors.textMuted}
+              value={searchQuery}
+              onChangeText={onSearchChange}
+              autoFocus
+              returnKeyType="search"
+              clearButtonMode="never"
+              accessibilityLabel="Search group expenses"
+            />
+            {searchQuery.trim().length > 0 &&
+              typeof searchResultCount === 'number' &&
+              typeof totalExpenseCount === 'number' && (
+                <Text style={[styles.headerSearchCount, { color: colors.textMuted }]}>
+                  {searchResultCount}/{totalExpenseCount}
+                </Text>
+              )}
+            <TouchableOpacity
+              onPress={() => {
+                if (searchQuery.length > 0) {
+                  onSearchChange?.('');
+                } else {
+                  onSearchClose?.();
+                }
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel={searchQuery.length > 0 ? 'Clear search' : 'Close search'}
+              accessibilityRole="button"
+            >
+              <X size={16} color={colors.textMuted} strokeWidth={2.2} />
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : (
+        <View style={styles.topBarContent}>
+          {/* Back Button */}
+          <TouchableOpacity
+            style={styles.topBarBtn}
+            onPress={onBack}
+            activeOpacity={0.7}
+            accessibilityLabel="Back"
             accessibilityRole="button"
           >
             {hasCover && (
@@ -580,14 +586,105 @@ export const GroupTopBar: React.FC<GroupTopBarProps> = ({
                 ]}
               />
             )}
-            <Settings
-              size={20}
+            <ArrowLeft
+              size={22}
               color={hasCover ? '#FFFFFF' : colors.textPrimary}
-              strokeWidth={2.2}
+              strokeWidth={2.4}
             />
           </TouchableOpacity>
+
+          {/* Compact Title (Smoothly appears when cover scrolls off-screen) */}
+          <Animated.View
+            style={[styles.miniTitleWrapper, { opacity: miniTitleOpacity }]}
+            pointerEvents="none"
+          >
+            <Text style={[styles.miniTitleText, { color: colors.textPrimary }]} numberOfLines={1}>
+              {groupDisplayName}
+            </Text>
+          </Animated.View>
+
+          {/* Right Action Buttons */}
+          <View style={styles.topBarRightActions}>
+            {onEditCover && (
+              <TouchableOpacity
+                style={hasCover ? styles.topBarBtn : [styles.addCoverPillBtnLight, isDark && { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }]}
+                onPress={() => {
+                  if (Platform.OS !== 'web') {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  }
+                  onEditCover();
+                }}
+                activeOpacity={0.75}
+                accessibilityLabel={hasCover ? 'Change cover photo' : 'Add cover photo'}
+                accessibilityRole="button"
+              >
+                {hasCover && (
+                  <Animated.View
+                    style={[
+                      styles.navBtnBackdrop,
+                      { opacity: iconBgOpacity },
+                    ]}
+                  />
+                )}
+                <Camera
+                  size={hasCover ? 18 : 14}
+                  color={hasCover ? '#FFFFFF' : colors.primary}
+                  strokeWidth={2.2}
+                />
+                {!hasCover && (
+                  <Text style={[styles.addCoverPillTextLight, isDark && { color: colors.primary }]}>Add cover</Text>
+                )}
+              </TouchableOpacity>
+            )}
+
+            {onSearchToggle && (
+              <TouchableOpacity
+                style={styles.topBarBtn}
+                onPress={onSearchToggle}
+                activeOpacity={0.7}
+                accessibilityLabel="Search expenses"
+                accessibilityRole="button"
+              >
+                {hasCover && (
+                  <Animated.View
+                    style={[
+                      styles.navBtnBackdrop,
+                      { opacity: iconBgOpacity },
+                    ]}
+                  />
+                )}
+                <Search
+                  size={20}
+                  color={hasCover ? '#FFFFFF' : colors.textPrimary}
+                  strokeWidth={2.2}
+                />
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={styles.topBarBtn}
+              onPress={onSettings}
+              activeOpacity={0.7}
+              accessibilityLabel="Group settings"
+              accessibilityRole="button"
+            >
+              {hasCover && (
+                <Animated.View
+                  style={[
+                    styles.navBtnBackdrop,
+                    { opacity: iconBgOpacity },
+                  ]}
+                />
+              )}
+              <Settings
+                size={20}
+                color={hasCover ? '#FFFFFF' : colors.textPrimary}
+                strokeWidth={2.2}
+              />
+            </TouchableOpacity>
+          </View>
         </View>
-      </View>
+      )}
     </View>
   );
 };
@@ -882,6 +979,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  headerSearchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    marginLeft: 8,
+    gap: 8,
+  },
+  headerSearchInput: {
+    flex: 1,
+    fontSize: 14,
+    padding: 0,
+  },
+  headerSearchCount: {
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   addCoverPillBtnLight: {
     flexDirection: 'row',
