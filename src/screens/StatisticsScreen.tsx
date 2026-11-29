@@ -39,9 +39,8 @@ import {
   detectCategory,
   CATEGORIES_CONFIG,
   CategoryIcon,
-  ExpenseCategory,
 } from '../components/common/CategoryIcon';
-import { SpendingDonutChart, DonutDataItem } from '../components/common/SpendingDonutChart';
+import { HierarchicalCategoryBreakdown } from '../components/common/HierarchicalCategoryBreakdown';
 import { SpendingTrendChart } from '../components/statistics/SpendingTrendChart';
 import { StatisticsSkeleton } from '../components/common/Skeleton';
 import { formatCurrency, getCurrencySymbol, normalizeCurrencyCode } from '../utils/currency';
@@ -52,6 +51,7 @@ import {
   StatsScopeFilter,
   TrendTimeframe,
   TrendPoint,
+  MainCategoryId,
   filterExpensesByScopeAndMonth,
   isolateByCurrency,
   aggregateMonthlyStats,
@@ -75,7 +75,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
   const [filterType, setFilterType] = useState<StatsScopeFilter>('all');
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
   const [trendTimeframe, setTrendTimeframe] = useState<TrendTimeframe>('daily');
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<MainCategoryId | null>(null);
 
   // Drill-down modal state (for inspecting a trend date or category transactions)
   const [drilldownModal, setDrilldownModal] = useState<{
@@ -210,6 +210,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
     totalYouPaid,
     totalYourShare,
     categoryBreakdown,
+    hierarchicalCategories,
     groupBreakdown,
     topExpenses,
   } = useMemo(
@@ -232,21 +233,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
     [expenses, monthlyExpenses, selectedDate, filterType, activeCurrency, trendTimeframe, fallbackCurrency]
   );
 
-  // 6. Donut chart data
-  const donutData: DonutDataItem[] = useMemo(() => {
-    return categoryBreakdown.map((cat) => {
-      const config = CATEGORIES_CONFIG[cat.category] || CATEGORIES_CONFIG.General;
-      return {
-        category: cat.category,
-        amount: cat.totalAmount,
-        percentage: cat.percentage,
-        color: config.color,
-        count: cat.count,
-      };
-    });
-  }, [categoryBreakdown]);
-
-  // 7. Financial Insights
+  // 6. Financial Insights
   const insights = useMemo(
     () =>
       generateFinancialInsights({
@@ -312,13 +299,17 @@ export const StatisticsScreen = ({ navigation }: any) => {
     }
     lines.push(`• Transactions: ${monthlyExpenses.length}`);
 
-    if (categoryBreakdown.length > 0) {
+    if (hierarchicalCategories.length > 0) {
       lines.push('', '*Top Categories:*');
-      categoryBreakdown.slice(0, 5).forEach((cat) => {
-        const label = CATEGORIES_CONFIG[cat.category]?.label || cat.category;
+      hierarchicalCategories.slice(0, 5).forEach((cat) => {
         lines.push(
-          `  - ${label}: ${formatCurrency(cat.totalAmount, curr)} (${cat.percentage.toFixed(0)}%)`
+          `  - ${cat.label}: ${formatCurrency(cat.totalAmount, curr)} (${cat.percentage.toFixed(0)}%)`
         );
+        cat.subcategories.slice(0, 3).forEach((sub) => {
+          lines.push(
+            `      • ${sub.label}: ${formatCurrency(sub.totalAmount, curr)} (${sub.percentageOfParent.toFixed(0)}%)`
+          );
+        });
       });
     }
     if (topExpenses.length > 0) {
@@ -331,18 +322,6 @@ export const StatisticsScreen = ({ navigation }: any) => {
       message: lines.join('\n'),
       title: `Splitwiser Summary — ${monthLabel}`,
       dialogTitle: 'Export Spending Summary',
-    });
-  };
-
-  const openCategoryDrilldown = (category: ExpenseCategory) => {
-    const items = monthlyExpenses
-      .filter((e) => e.category === category)
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    const label = CATEGORIES_CONFIG[category]?.label || category;
-    setDrilldownModal({
-      title: label,
-      subtitle: `${items.length} ${items.length === 1 ? 'transaction' : 'transactions'} · ${monthLabel}`,
-      items,
     });
   };
 
@@ -589,126 +568,18 @@ export const StatisticsScreen = ({ navigation }: any) => {
             </View>
           ) : (
             <>
-              {/* 7. Category Breakdown (Donut + Interactive Ranked List) */}
-              <View style={styles.sectionHeaderRow}>
-                <View style={styles.sectionTitleRow}>
-                  <PieChartIcon size={18} color={colors.primary} style={{ marginRight: 8 }} />
-                  <Text style={styles.sectionTitle}>Category Breakdown</Text>
-                </View>
-                {selectedCategory ? (
-                  <TouchableOpacity
-                    onPress={() => setSelectedCategory(null)}
-                    style={styles.clearFilterBadge}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.clearFilterText}>Clear</Text>
-                    <X size={12} color={colors.primary} />
-                  </TouchableOpacity>
-                ) : (
-                  <Text style={styles.sectionBadge}>
-                    {categoryBreakdown.length}{' '}
-                    {categoryBreakdown.length === 1 ? 'category' : 'categories'}
-                  </Text>
-                )}
-              </View>
-
-              <View style={styles.categoriesCard}>
-                <View style={styles.donutWrapper}>
-                  <SpendingDonutChart
-                    data={donutData}
-                    totalAmount={totalSpending}
-                    size={196}
-                    currencySymbol={getCurrencySymbol(activeCurrency)}
-                    currencyCode={activeCurrency}
-                    selectedCategory={selectedCategory}
-                    onSelectCategory={setSelectedCategory}
-                  />
-                </View>
-
-                {selectedCategory && (
-                  <TouchableOpacity
-                    style={styles.drilldownActionPill}
-                    onPress={() => openCategoryDrilldown(selectedCategory as ExpenseCategory)}
-                    activeOpacity={0.75}
-                  >
-                    <Text style={styles.drilldownActionText}>
-                      View {CATEGORIES_CONFIG[selectedCategory]?.label || selectedCategory} transactions
-                    </Text>
-                    <ChevronRight size={15} color={colors.primary} />
-                  </TouchableOpacity>
-                )}
-
-                <View style={styles.categoryListDivider} />
-
-                {categoryBreakdown.map((cat, index) => {
-                  const config = CATEGORIES_CONFIG[cat.category] || CATEGORIES_CONFIG.General;
-                  const pct = Math.round(cat.percentage);
-                  const isSelected = selectedCategory === cat.category;
-                  const isDimmed = Boolean(selectedCategory && !isSelected);
-
-                  return (
-                    <TouchableOpacity
-                      key={cat.category}
-                      style={[
-                        styles.categoryItemWrapper,
-                        isSelected && styles.categoryItemSelected,
-                        isDimmed && { opacity: 0.48 },
-                      ]}
-                      activeOpacity={0.75}
-                      onPress={() => {
-                        if (Platform.OS !== 'web') {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                        }
-                        if (isSelected) {
-                          openCategoryDrilldown(cat.category);
-                        } else {
-                          setSelectedCategory(cat.category);
-                        }
-                      }}
-                    >
-                      <View style={styles.categoryTopRow}>
-                        <View style={styles.categoryLeftCol}>
-                          <CategoryIcon
-                            category={cat.category}
-                            size={36}
-                          />
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.categoryName} numberOfLines={1}>
-                              {config.label}
-                            </Text>
-                            <Text style={styles.categoryCount}>
-                              {cat.count} {cat.count === 1 ? 'transaction' : 'transactions'}
-                            </Text>
-                          </View>
-                        </View>
-
-                        <View style={styles.categoryRightCol}>
-                          <Text style={styles.categoryAmount}>
-                            {formatCurrency(cat.totalAmount, activeCurrency)}
-                          </Text>
-                          <Text style={styles.categoryPercentText}>{pct}%</Text>
-                        </View>
-                      </View>
-
-                      <View style={styles.progressBarBg}>
-                        <View
-                          style={[
-                            styles.progressBarFill,
-                            {
-                              width: `${Math.max(pct, 4)}%`,
-                              backgroundColor: config.color,
-                            },
-                          ]}
-                        />
-                      </View>
-
-                      {index < categoryBreakdown.length - 1 && (
-                        <View style={styles.categoryDivider} />
-                      )}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              {/* 7. Hierarchical Category Breakdown (Main Donut + Expandable Subcategories + Drilldown) */}
+              <HierarchicalCategoryBreakdown
+                categories={hierarchicalCategories}
+                totalSpending={totalSpending}
+                currency={activeCurrency}
+                periodLabel={monthLabel}
+                expandedCategory={selectedCategory}
+                onExpandedCategoryChange={setSelectedCategory}
+                renderSectionHeaderOutside
+                getTransactionMeta={(exp) => (exp.isPersonal ? 'Personal' : exp.groupName || 'Group')}
+                onExpensePress={navigateToExpense}
+              />
 
               {/* 8. Financial Insights */}
               {insights.length > 0 && (

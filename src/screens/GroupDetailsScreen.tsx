@@ -38,7 +38,6 @@ import {
   ChevronDown,
   ChevronUp,
   TrendingUp,
-  PieChart,
   Scale,
   Users,
   ArrowRight,
@@ -77,8 +76,12 @@ import { resolveProfilePicture } from '../utils/profilePhotoHelper';
 import { MemberAvatar } from '../components/common/MemberAvatar';
 import { ExpenseListItem } from '../components/common/ExpenseListItem';
 import { GroupDetailsSkeleton } from '../components/common/Skeleton';
-import { CategoryIcon, detectCategory, CATEGORIES_CONFIG } from '../components/common/CategoryIcon';
-import { SpendingDonutChart } from '../components/common/SpendingDonutChart';
+import { CategoryIcon, detectCategory } from '../components/common/CategoryIcon';
+import { HierarchicalCategoryBreakdown } from '../components/common/HierarchicalCategoryBreakdown';
+import {
+  buildHierarchicalCategoryBreakdown,
+  MainCategoryId,
+} from '../services/categoryDetector/hierarchy';
 import { MonthlyTrendsChart, MonthTrendItem } from '../components/common/MonthlyTrendsChart';
 import {
   GroupCoverHeader,
@@ -125,6 +128,8 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [activeTabIndex, setActiveTabIndex] = useState<number>(0);
   const [showSettledExpenses, setShowSettledExpenses] = useState<boolean>(false);
   const [chartTimeframe, setChartTimeframe] = useState<'1M' | '3M' | 'ALL'>('ALL');
+  const [selectedChartCurrency, setSelectedChartCurrency] = useState<string | null>(null);
+  const [selectedChartCategory, setSelectedChartCategory] = useState<MainCategoryId | null>(null);
   const [isStickyActive, setIsStickyActive] = useState<boolean>(false);
 
   useEffect(() => {
@@ -642,9 +647,10 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     }, 0);
   }, [expenses, user]);
 
-  // Chart Timeframe Filtered Expenses
+  // Chart Timeframe Filtered Expenses (active, non-deleted)
   const chartFilteredExpenses = useMemo(() => {
-    if (chartTimeframe === 'ALL') return expenses;
+    const active = expenses.filter((e) => !e.isDeleted);
+    if (chartTimeframe === 'ALL') return active;
     const now = new Date();
     const cutoff = new Date();
     if (chartTimeframe === '1M') {
@@ -653,52 +659,59 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       cutoff.setMonth(now.getMonth() - 3);
     }
     const cutoffTime = cutoff.getTime();
-    return expenses.filter((e) => new Date(e.createdAt).getTime() >= cutoffTime);
+    return active.filter((e) => new Date(e.createdAt).getTime() >= cutoffTime);
   }, [expenses, chartTimeframe]);
 
+  const availableChartCurrencies = useMemo(() => {
+    const set = new Set<string>();
+    chartFilteredExpenses.forEach((e) => {
+      set.add(normalizeCurrencyCode(e.currency || groupCurrency));
+    });
+    return Array.from(set);
+  }, [chartFilteredExpenses, groupCurrency]);
+
+  const activeChartCurrency = useMemo(() => {
+    if (selectedChartCurrency && availableChartCurrencies.includes(selectedChartCurrency)) {
+      return selectedChartCurrency;
+    }
+    const normGroup = normalizeCurrencyCode(groupCurrency);
+    if (availableChartCurrencies.includes(normGroup)) return normGroup;
+    return availableChartCurrencies[0] || normGroup;
+  }, [selectedChartCurrency, availableChartCurrencies, groupCurrency]);
+
+  // Strict currency isolation for Charts tab calculations
+  const chartCurrencyExpenses = useMemo(
+    () =>
+      chartFilteredExpenses.filter(
+        (e) => normalizeCurrencyCode(e.currency || groupCurrency) === activeChartCurrency
+      ),
+    [chartFilteredExpenses, groupCurrency, activeChartCurrency]
+  );
+
   const filteredTotalExpensesAmount = useMemo(() => {
-    return chartFilteredExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
-  }, [chartFilteredExpenses]);
+    return chartCurrencyExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
+  }, [chartCurrencyExpenses]);
 
   const filteredMyShareAmount = useMemo(() => {
     if (!user) return 0;
-    return chartFilteredExpenses.reduce((sum, e) => {
+    return chartCurrencyExpenses.reduce((sum, e) => {
       const mySplit = e.splits?.find((s) => s.userId === user.uid);
       return sum + (mySplit ? mySplit.amount : 0);
     }, 0);
-  }, [chartFilteredExpenses, user]);
+  }, [chartCurrencyExpenses, user]);
 
-  // Category breakdown for Charts with dynamic colors
-  const filteredCategoryBreakdown = useMemo(() => {
-    const map = new Map<string, { total: number; count: number }>();
-    chartFilteredExpenses.forEach((e) => {
-      const cat = detectCategory(e.description, e.tags);
-      const existing = map.get(cat) || { total: 0, count: 0 };
-      existing.total += e.amount || 0;
-      existing.count += 1;
-      map.set(cat, existing);
-    });
+  // Hierarchical Category Breakdown (Main categories for Donut + Expandable Subcategories)
+  const hierarchicalChartCategories = useMemo(
+    () =>
+      buildHierarchicalCategoryBreakdown(chartCurrencyExpenses, {
+        userId: user?.uid || '',
+        currency: activeChartCurrency,
+        fallbackCurrency: groupCurrency,
+      }).categories,
+    [chartCurrencyExpenses, user?.uid, activeChartCurrency, groupCurrency]
+  );
 
-    const list = Array.from(map.entries()).map(([category, data]) => {
-      const color = CATEGORIES_CONFIG[category]?.color || '#059669';
-      return {
-        category,
-        amount: data.total,
-        total: data.total,
-        count: data.count,
-        percentage:
-          filteredTotalExpensesAmount > 0 ? (data.total / filteredTotalExpensesAmount) * 100 : 0,
-        color,
-      };
-    });
-
-    return list.sort((a, b) => b.total - a.total);
-  }, [chartFilteredExpenses, filteredTotalExpensesAmount]);
-
-  // Legacy Category breakdown (for backwards compatibility if referenced)
-  const categoryBreakdown = filteredCategoryBreakdown;
-
-  // 6-month historical spending trends
+  // 6-month historical spending trends (currency-isolated)
   const monthlyTrendsData = useMemo<MonthTrendItem[]>(() => {
     const now = new Date();
     const months: MonthTrendItem[] = [];
@@ -714,19 +727,23 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       });
     }
 
-    expenses.forEach((e) => {
-      const d = new Date(e.createdAt);
-      const match = months.find(
-        (m) => m.monthIdx === d.getMonth() && m.year === d.getFullYear()
-      );
-      if (match) {
-        match.total += e.amount || 0;
-        match.count += 1;
-      }
-    });
+    expenses
+      .filter(
+        (e) => !e.isDeleted && normalizeCurrencyCode(e.currency || groupCurrency) === activeChartCurrency
+      )
+      .forEach((e) => {
+        const d = new Date(e.createdAt);
+        const match = months.find(
+          (m) => m.monthIdx === d.getMonth() && m.year === d.getFullYear()
+        );
+        if (match) {
+          match.total += e.amount || 0;
+          match.count += 1;
+        }
+      });
 
     return months;
-  }, [expenses]);
+  }, [expenses, groupCurrency, activeChartCurrency]);
 
   // Per-member breakdown & net balance calculation
   const memberBalances = useMemo(() => {
@@ -806,7 +823,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       shareMap.set(m.userId, 0);
     });
 
-    chartFilteredExpenses.forEach((e) => {
+    chartCurrencyExpenses.forEach((e) => {
       if (e.isDeleted) return;
       parseExpensePayers(e).forEach((p) => {
         paidMap.set(p.userId, (paidMap.get(p.userId) || 0) + p.amount);
@@ -841,7 +858,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         isMe,
       };
     });
-  }, [members, chartFilteredExpenses, filteredTotalExpensesAmount, user]);
+  }, [members, chartCurrencyExpenses, filteredTotalExpensesAmount, user]);
 
   // Member balances grouped by currency
   const memberBalancesByCurrency = useMemo(() => {
@@ -1318,6 +1335,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                   }
                   setChartTimeframe(tf);
+                  setSelectedChartCategory(null);
                 }}
                 activeOpacity={0.7}
               >
@@ -1334,13 +1352,45 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           })}
         </View>
 
+        {/* Currency Selector (only shown when multiple currencies exist in the group charts) */}
+        {availableChartCurrencies.length > 1 && (
+          <View style={styles.chartFilterPillsRow}>
+            {availableChartCurrencies.map((curr) => {
+              const isSelected = activeChartCurrency === curr;
+              return (
+                <TouchableOpacity
+                  key={`chart-curr-${curr}`}
+                  style={[styles.chartFilterPill, isSelected && styles.chartFilterPillActive]}
+                  onPress={() => {
+                    if (Platform.OS !== 'web') {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    }
+                    setSelectedChartCurrency(curr);
+                    setSelectedChartCategory(null);
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <Text
+                    style={[
+                      styles.chartFilterPillText,
+                      isSelected && styles.chartFilterPillTextActive,
+                    ]}
+                  >
+                    {getCurrencySymbol(curr)} {curr}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
         {/* Spending Hero Card */}
         <View style={styles.chartsHeroCard}>
           <View style={styles.chartsHeroHeader}>
             <View>
               <Text style={styles.chartsHeroLabel}>Total Group Spending</Text>
               <Text style={styles.chartsHeroAmount}>
-                {formatAmount(filteredTotalExpensesAmount)}
+                {formatAmount(filteredTotalExpensesAmount, activeChartCurrency)}
               </Text>
             </View>
             <View style={styles.sparkleIconBadge}>
@@ -1353,75 +1403,49 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           <View style={styles.chartsHeroStatsRow}>
             <View style={styles.chartsHeroStat}>
               <Text style={styles.chartsHeroStatLabel}>Total Expenses</Text>
-              <Text style={styles.chartsHeroStatVal}>{chartFilteredExpenses.length}</Text>
+              <Text style={styles.chartsHeroStatVal}>{chartCurrencyExpenses.length}</Text>
             </View>
             <View style={styles.chartsHeroStat}>
               <Text style={styles.chartsHeroStatLabel}>Average / Person</Text>
               <Text style={styles.chartsHeroStatVal}>
                 {formatAmount(
-                  members.length > 0 ? filteredTotalExpensesAmount / members.length : 0
+                  members.length > 0 ? filteredTotalExpensesAmount / members.length : 0,
+                  activeChartCurrency
                 )}
               </Text>
             </View>
             <View style={styles.chartsHeroStat}>
               <Text style={styles.chartsHeroStatLabel}>Your Fair Share</Text>
-              <Text style={styles.chartsHeroStatVal}>{formatAmount(filteredMyShareAmount)}</Text>
+              <Text style={styles.chartsHeroStatVal}>
+                {formatAmount(filteredMyShareAmount, activeChartCurrency)}
+              </Text>
             </View>
           </View>
         </View>
 
-        {/* Category-Wise Spending Donut Chart Card */}
-        <View style={styles.chartBlockCard}>
-          <View style={styles.chartBlockHeader}>
-            <PieChart size={18} color="#059669" />
-            <Text style={styles.chartBlockTitle}>Category Breakdown</Text>
-          </View>
-
-          {filteredCategoryBreakdown.length === 0 ? (
-            <Text style={styles.emptyChartNotice}>No expense categories recorded for this period.</Text>
-          ) : (
-            <>
-              {/* Native SVG Donut Chart with touch slice selection & center callout */}
-              <View style={{ alignItems: 'center', marginVertical: 12 }}>
-                <SpendingDonutChart
-                  data={filteredCategoryBreakdown}
-                  totalAmount={filteredTotalExpensesAmount}
-                  size={210}
-                />
-              </View>
-
-              {/* Category Breakdown Rows */}
-              {filteredCategoryBreakdown.map((item) => (
-                <View key={item.category} style={styles.breakdownRow}>
-                  <CategoryIcon category={item.category} size={36} />
-                  <View style={styles.breakdownMiddle}>
-                    <View style={styles.breakdownLabelRow}>
-                      <Text style={styles.breakdownCategoryName}>{item.category}</Text>
-                      <Text style={styles.breakdownAmountText}>{formatAmount(item.total)}</Text>
-                    </View>
-                    <View style={styles.progressBarTrack}>
-                      <View
-                        style={[
-                          styles.progressBarFill,
-                          {
-                            width: `${Math.min(100, Math.max(3, item.percentage))}%`,
-                            backgroundColor: item.color,
-                          },
-                        ]}
-                      />
-                    </View>
-                    <View style={styles.breakdownSubRow}>
-                      <Text style={styles.breakdownCountText}>
-                        {item.count} {item.count === 1 ? 'expense' : 'expenses'}
-                      </Text>
-                      <Text style={styles.breakdownPercentText}>{item.percentage.toFixed(0)}%</Text>
-                    </View>
-                  </View>
-                </View>
-              ))}
-            </>
-          )}
-        </View>
+        {/* Hierarchical Category-Wise Spending Breakdown (Main Donut + Expandable Subcategories + Drilldown) */}
+        <HierarchicalCategoryBreakdown
+          categories={hierarchicalChartCategories}
+          totalSpending={filteredTotalExpensesAmount}
+          currency={activeChartCurrency}
+          periodLabel={
+            chartTimeframe === '1M'
+              ? 'This month'
+              : chartTimeframe === '3M'
+              ? 'Past 3 months'
+              : 'All-time'
+          }
+          expandedCategory={selectedChartCategory}
+          onExpandedCategoryChange={setSelectedChartCategory}
+          donutSize={210}
+          getTransactionMeta={(exp) => {
+            const payers = parseExpensePayers(exp);
+            if (payers.length > 1) return `${payers.length} people paid`;
+            const pid = payers[0]?.userId || exp.createdBy;
+            return `${pid === user?.uid ? 'You' : getMemberName(pid)} paid`;
+          }}
+          onExpensePress={setSelectedExpense}
+        />
 
         {/* 6-Month Spending Trends Bar Chart */}
         <View style={styles.chartBlockCard}>
@@ -1453,7 +1477,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                     <Text style={styles.memberSpendingName}>
                       {m.userName} {m.isMe ? '(You)' : ''}
                     </Text>
-                    <Text style={styles.memberPaidAmount}>{formatAmount(m.totalPaid)}</Text>
+                    <Text style={styles.memberPaidAmount}>{formatAmount(m.totalPaid, activeChartCurrency)}</Text>
                   </View>
 
                   <View style={styles.progressBarTrack}>
@@ -1470,18 +1494,18 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
 
                   <View style={styles.memberSpendingSubRow}>
                     <Text style={styles.memberShareText}>
-                      Fair share: {formatAmount(m.totalShare)}
+                      Fair share: {formatAmount(m.totalShare, activeChartCurrency)}
                     </Text>
                     {isOverpaid ? (
                       <View style={styles.memberNetBadgeGreen}>
                         <Text style={styles.memberNetBadgeGreenText}>
-                          +{formatAmount(m.net)} overpaid
+                          +{formatAmount(m.net, activeChartCurrency)} overpaid
                         </Text>
                       </View>
                     ) : isUnderpaid ? (
                       <View style={styles.memberNetBadgeRed}>
                         <Text style={styles.memberNetBadgeRedText}>
-                          -{formatAmount(Math.abs(m.net))} underpaid
+                          -{formatAmount(Math.abs(m.net), activeChartCurrency)} underpaid
                         </Text>
                       </View>
                     ) : (
@@ -2790,6 +2814,51 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     gap: 8,
     marginBottom: 14,
   },
+  categoryBlockHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  clearCategoryBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.16)' : '#ECFDF5',
+  },
+  clearCategoryText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#059669',
+  },
+  categoryCountBadge: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textMuted,
+  },
+  drilldownActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.16)' : '#ECFDF5',
+    borderWidth: 1,
+    borderColor: isDark ? 'rgba(5, 150, 105, 0.3)' : '#A7F3D0',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    marginTop: 4,
+    marginBottom: 10,
+    gap: 4,
+  },
+  drilldownActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#059669',
+  },
   chartBlockTitle: {
     fontSize: 15,
     fontWeight: '700',
@@ -2805,9 +2874,14 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 12,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
     gap: 12,
+  },
+  breakdownRowSelected: {
+    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.12)' : '#F0FDF4',
   },
   breakdownMiddle: {
     flex: 1,

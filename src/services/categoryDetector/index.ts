@@ -7,3 +7,4 @@ export * from './rules';
 export * from './multilingual';
 export * from './learnedPreferences';
 export * from './detector';
+export * from './hierarchy';

@@ -27,7 +27,18 @@ import {
   Laptop,
   PartyPopper,
   Wrench,
+  BedDouble,
+  Compass,
+  Luggage,
+  Wifi,
+  Smartphone,
+  Droplets,
+  Stethoscope,
+  Shirt,
+  BookOpen,
+  Tag,
 } from 'lucide-react-native';
+import { SUBCATEGORY_DEFINITIONS, MAIN_CATEGORIES_CONFIG } from '../../services/categoryDetector/hierarchy';
 
 export type ExpenseCategory =
   | 'Food'
@@ -200,6 +211,60 @@ export const CATEGORIES_CONFIG: Record<string, CategoryConfig> = {
     bgColor: '#E2E8F0',
     label: 'General',
   },
+  Uncategorized: {
+    icon: Tag,
+    color: '#64748B',
+    bgColor: '#F1F5F9',
+    label: 'Uncategorized',
+  },
+};
+
+const SUBCATEGORY_ICONS: Record<string, React.ComponentType<{ size: number; color: string; strokeWidth?: number }>> = {
+  Coffee,
+  Drinks: Beer,
+  Food_Dining: Utensils,
+  Food_Other: Utensils,
+  Groceries_Quick: ShoppingCart,
+  Groceries_Produce: ShoppingCart,
+  Groceries_Supermarket: ShoppingCart,
+  Groceries_Other: ShoppingCart,
+  Transport_Metro: TramFront,
+  Transport_Train: TrainFront,
+  Fuel,
+  Transport_Taxi: Car,
+  Transport_Bus: Bus,
+  Transport_Parking: Tag,
+  Transport_Other: Car,
+  Travel_Accommodation: BedDouble,
+  Travel_Flight: Plane,
+  Travel_Activities: Compass,
+  Travel_Other: Luggage,
+  Subscriptions: Tv,
+  Gaming: Gamepad2,
+  Entertainment_Movies: Film,
+  Entertainment_Other: Film,
+  Utilities_Electricity: Zap,
+  Utilities_Internet: Wifi,
+  Utilities_Mobile: Smartphone,
+  Utilities_WaterGas: Droplets,
+  Utilities_Other: Zap,
+  Rent_Rent: Home,
+  Rent_Maintenance: Home,
+  Rent_Other: Home,
+  Health_Medical: Stethoscope,
+  Fitness: Dumbbell,
+  PersonalCare: Sparkles,
+  Health_Other: Heart,
+  Shopping_Apparel: Shirt,
+  Shopping_Home: ShoppingBag,
+  Shopping_Online: ShoppingBag,
+  Shopping_Other: ShoppingBag,
+  Tech_Devices: Laptop,
+  Tech_Software: Laptop,
+  Tech_Other: Laptop,
+  Education_Tuition: GraduationCap,
+  Education_Books: BookOpen,
+  Education_Other: GraduationCap,
 };
 
 import {
@@ -242,9 +307,17 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
   tags,
   size = 40,
 }) => {
-  const cat = (category as ExpenseCategory) || detectCategory(description, tags);
-  const config = CATEGORIES_CONFIG[cat] || CATEGORIES_CONFIG.General;
-  const IconComp = cat === 'Transport' ? resolveTransportIcon(description, tags) : config.icon;
+  const cat = category || detectCategory(description, tags);
+  const subDef = SUBCATEGORY_DEFINITIONS.find((s) => s.id === cat);
+  const mainCfg = MAIN_CATEGORIES_CONFIG[cat as keyof typeof MAIN_CATEGORIES_CONFIG];
+  const config =
+    CATEGORIES_CONFIG[cat] ||
+    (subDef ? { color: subDef.color, bgColor: subDef.bgColor, icon: SUBCATEGORY_ICONS[cat] || Receipt, label: subDef.label } : undefined) ||
+    (mainCfg ? { color: mainCfg.color, bgColor: mainCfg.bgColor, icon: Receipt, label: mainCfg.label } : undefined) ||
+    CATEGORIES_CONFIG.General;
+  const IconComp =
+    SUBCATEGORY_ICONS[cat] ||
+    (cat === 'Transport' ? resolveTransportIcon(description, tags) : config.icon);
   const iconSize = Math.round(size * 0.52);
 
   return (

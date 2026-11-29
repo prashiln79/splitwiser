@@ -459,6 +459,9 @@ export const GroupTopBar: React.FC<GroupTopBarProps> = ({
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
   const groupDisplayName = group?.name || initialGroupName || 'Group';
+  const [leftActionWidth, setLeftActionWidth] = useState(36);
+  const [rightActionsWidth, setRightActionsWidth] = useState(onSearchToggle ? 78 : 36);
+  const sideReserve = Math.max(leftActionWidth, rightActionsWidth) + 20;
 
   // Smooth background fade-in as user scrolls down
   const bgOpacity = scrollY.interpolate({
@@ -574,6 +577,10 @@ export const GroupTopBar: React.FC<GroupTopBarProps> = ({
           <TouchableOpacity
             style={styles.topBarBtn}
             onPress={onBack}
+            onLayout={(e) => {
+              const w = Math.ceil(e.nativeEvent.layout.width);
+              if (w > 0 && w !== leftActionWidth) setLeftActionWidth(w);
+            }}
             activeOpacity={0.7}
             accessibilityLabel="Back"
             accessibilityRole="button"
@@ -593,9 +600,16 @@ export const GroupTopBar: React.FC<GroupTopBarProps> = ({
             />
           </TouchableOpacity>
 
-          {/* Compact Title (Smoothly appears when cover scrolls off-screen) */}
+          {/* Compact Title (Dead-centered between screen edges when cover scrolls off-screen) */}
           <Animated.View
-            style={[styles.miniTitleWrapper, { opacity: miniTitleOpacity }]}
+            style={[
+              styles.miniTitleWrapper,
+              {
+                opacity: miniTitleOpacity,
+                left: sideReserve,
+                right: sideReserve,
+              },
+            ]}
             pointerEvents="none"
           >
             <Text style={[styles.miniTitleText, { color: colors.textPrimary }]} numberOfLines={1}>
@@ -604,7 +618,13 @@ export const GroupTopBar: React.FC<GroupTopBarProps> = ({
           </Animated.View>
 
           {/* Right Action Buttons */}
-          <View style={styles.topBarRightActions}>
+          <View
+            style={styles.topBarRightActions}
+            onLayout={(e) => {
+              const w = Math.ceil(e.nativeEvent.layout.width);
+              if (w > 0 && w !== rightActionsWidth) setRightActionsWidth(w);
+            }}
+          >
             {onEditCover && (
               <TouchableOpacity
                 style={hasCover ? styles.topBarBtn : [styles.addCoverPillBtnLight, isDark && { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }]}
@@ -964,8 +984,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.38)',
   },
   miniTitleWrapper: {
-    flex: 1,
-    marginHorizontal: 10,
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },

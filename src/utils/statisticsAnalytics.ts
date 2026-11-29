@@ -1,6 +1,14 @@
 import { Expense } from '../types';
 import { ExpenseCategory } from '../services/categoryDetector/types';
+import {
+  buildHierarchicalCategoryBreakdown,
+  MainCategoryBreakdownItem,
+  MainCategoryId,
+  SubcategoryBreakdownItem,
+} from '../services/categoryDetector/hierarchy';
 import { normalizeCurrencyCode } from './currency';
+
+export type { MainCategoryBreakdownItem, MainCategoryId, SubcategoryBreakdownItem };
 
 export type StatsScopeFilter = 'all' | 'shared' | 'personal';
 export type TrendTimeframe = 'daily' | 'weekly' | 'monthly';
@@ -92,6 +100,7 @@ export function filterExpensesByScopeAndMonth(
   const targetYear = targetDate.getFullYear();
 
   return expenses.filter((e) => {
+    if (e.isDeleted) return false;
     const d = new Date(e.createdAt);
     if (d.getMonth() !== targetMonth || d.getFullYear() !== targetYear) return false;
     if (scope === 'personal') return Boolean(e.isPersonal);
@@ -107,7 +116,7 @@ export function isolateByCurrency(
 ): ScopedExpense[] {
   const target = normalizeCurrencyCode(currency);
   return expenses.filter(
-    (e) => normalizeCurrencyCode(e.currency || fallbackCurrency) === target
+    (e) => !e.isDeleted && normalizeCurrencyCode(e.currency || fallbackCurrency) === target
   );
 }
 
@@ -119,6 +128,7 @@ export function aggregateMonthlyStats(
   totalYouPaid: number;
   totalYourShare: number;
   categoryBreakdown: CategoryTotal[];
+  hierarchicalCategories: MainCategoryBreakdownItem<ScopedExpense>[];
   groupBreakdown: GroupSpending[];
   topExpenses: ScopedExpense[];
 } {
@@ -128,6 +138,7 @@ export function aggregateMonthlyStats(
       totalYouPaid: 0,
       totalYourShare: 0,
       categoryBreakdown: [],
+      hierarchicalCategories: [],
       groupBreakdown: [],
       topExpenses: [],
     };
@@ -193,11 +204,17 @@ export function aggregateMonthlyStats(
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 5);
 
+  const hierarchicalCategories = buildHierarchicalCategoryBreakdown(monthlyExpenses, {
+    userId,
+    currency: monthlyExpenses[0]?.currency,
+  }).categories;
+
   return {
     totalSpending,
     totalYouPaid,
     totalYourShare,
     categoryBreakdown,
+    hierarchicalCategories,
     groupBreakdown,
     topExpenses,
   };

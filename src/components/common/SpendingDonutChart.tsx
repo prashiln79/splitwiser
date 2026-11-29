@@ -8,6 +8,7 @@ import { useAppTheme } from '../../theme';
 
 export interface DonutDataItem {
   category: string;
+  label?: string;
   amount: number;
   percentage: number;
   color: string;
@@ -46,7 +47,7 @@ export const SpendingDonutChart: React.FC<SpendingDonutChartProps> = ({
   // Active item to display in the center
   const activeItem = data.find((d) => d.category === selectedCategory);
   const displayAmount = activeItem ? activeItem.amount : totalAmount;
-  const displayTitle = activeItem ? activeItem.category : 'Total Spent';
+  const displayTitle = activeItem ? (activeItem.label || activeItem.category) : 'Total Spent';
   const displaySubtitle = activeItem
     ? `${activeItem.percentage.toFixed(0)}% of total`
     : `${data.length} ${data.length === 1 ? 'category' : 'categories'}`;
