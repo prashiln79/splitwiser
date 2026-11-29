@@ -34,8 +34,17 @@ import {
   getGroupMembers,
 } from '../services/groups';
 import { resolveProfilePicture } from '../utils/profilePhotoHelper';
-import { getLocalGroups, getLocalGroupMembers, upsertRemoteMembers } from '../repositories/groupRepository';
-import { getGroupExpensesLocal, upsertRemoteExpenses } from '../repositories/expenseRepository';
+import {
+  getLocalGroups,
+  getLocalGroupMembers,
+  upsertRemoteMembers,
+  getOrCreatePersonalGroup,
+} from '../repositories/groupRepository';
+import {
+  getGroupExpensesLocal,
+  upsertRemoteExpenses,
+  getAllUserExpensesLocal,
+} from '../repositories/expenseRepository';
 import { getGroupSettlementsLocal } from '../repositories/settlementRepository';
 import { syncService } from '../sync/syncService';
 import { syncQueue } from '../sync/syncQueue';
@@ -50,6 +59,8 @@ import { AppHeader } from '../components/common/AppHeader';
 import { BalanceCard, CurrencyBalanceSummary } from '../components/common/BalanceCard';
 import { OfflineSyncBanner } from '../components/common/OfflineSyncBanner';
 import { GroupCard, GroupSubBalance } from '../components/common/GroupCard';
+import { QuickActions } from '../components/home/QuickActions';
+import { ActivityFeed, FeedExpense } from '../components/home/ActivityFeed';
 import { Group } from '../types';
 
 interface GroupSettlementData {
@@ -68,6 +79,7 @@ const HomeScreen = ({ navigation }: any) => {
   const isFocused = useIsFocused();
 
   const [groups, setGroups] = useState<Group[]>([]);
+  const [recentExpenses, setRecentExpenses] = useState<FeedExpense[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [groupSettlements, setGroupSettlements] = useState<Record<string, GroupSettlementData>>({});
@@ -191,12 +203,26 @@ const HomeScreen = ({ navigation }: any) => {
     [user]
   );
 
-  // ── Instant Local Load + Real-time sync to groups ────────────────────────
+  // ── Instant Local Load + Real-time sync to groups & recent activity ─────────
+  const loadRecentExpenses = useCallback(async () => {
+    if (!user?.uid) return;
+    try {
+      const exps = await getAllUserExpensesLocal(user.uid);
+      setRecentExpenses(exps || []);
+    } catch (e) {
+      console.warn('[HomeScreen] failed to load recent expenses:', e);
+    }
+  }, [user?.uid]);
+
   const loadGroups = useCallback(async () => {
     if (!user) return;
     try {
-      const local = await getLocalGroups(user.uid);
+      const [local, exps] = await Promise.all([
+        getLocalGroups(user.uid),
+        getAllUserExpensesLocal(user.uid),
+      ]);
       setGroups(local || []);
+      setRecentExpenses(exps || []);
       setIsLoading(false);
       refreshSettlements(local || []);
     } catch (e) {
@@ -241,8 +267,29 @@ const HomeScreen = ({ navigation }: any) => {
       await syncQueue.processQueue();
       await syncService.syncUserGroups(user.uid);
     }
-    await refreshSettlements(groups);
+    await Promise.all([
+      refreshSettlements(groups),
+      loadRecentExpenses(),
+    ]);
     setIsRefreshing(false);
+  };
+
+  const handleAddPersonalExpense = async () => {
+    if (!user) return;
+    try {
+      const personalGroup = await getOrCreatePersonalGroup(
+        user.uid,
+        user.name || 'User',
+        user.currency || 'INR'
+      );
+      loadGroups();
+      navigation.navigate('AddExpense', {
+        groupId: personalGroup.id,
+        isPersonal: true,
+      });
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Could not open personal expense tracker');
+    }
   };
 
   const handleJoinGroup = async () => {
@@ -358,15 +405,52 @@ const HomeScreen = ({ navigation }: any) => {
   };
 
   const renderHeader = () => {
-    if (groups.length === 0) return null;
     return (
-      <View>
-        <BalanceCard
-          totalOwed={totalOwed}
-          totalOwes={totalOwes}
-          currency={overallCurrencyBalances[0]?.currency || user?.currency}
-          currencyBalances={overallCurrencyBalances}
+      <View style={styles.headerComponentContainer}>
+        {/* Balance Card (shown when groups exist or when balances are non-zero) */}
+        {groups.length > 0 && (
+          <BalanceCard
+            totalOwed={totalOwed}
+            totalOwes={totalOwes}
+            currency={overallCurrencyBalances[0]?.currency || user?.currency}
+            currencyBalances={overallCurrencyBalances}
+          />
+        )}
+
+        {/* Quick Actions Bar */}
+        <QuickActions
+          onAddPersonalExpense={handleAddPersonalExpense}
+          onAddGroupExpense={handleAddExpenseClick}
+          onCreateGroup={() => navigation.navigate('CreateGroup')}
+          onJoinGroup={() => setIsJoinModalVisible(true)}
         />
+
+        {/* Recent Activity Feed (Personal + Group expenses) */}
+        <ActivityFeed
+          expenses={recentExpenses}
+          currentUserId={user?.uid}
+          onExpensePress={(item) => {
+            if (item.groupId) {
+              navigation.navigate('GroupDetails', {
+                groupId: item.groupId,
+                groupName: item.groupName || 'Group',
+              });
+            }
+          }}
+          onViewAllPress={() => navigation.navigate('Statistics')}
+        />
+
+        {/* Section title for Groups */}
+        {visibleGroups.length > 0 && (
+          <View style={styles.groupsSectionHeader}>
+            <Text style={[styles.groupsSectionTitle, { color: colors.textPrimary }]}>
+              Your Groups
+            </Text>
+            <Text style={[styles.groupsCountBadge, { color: colors.textMuted }]}>
+              {visibleGroups.length}
+            </Text>
+          </View>
+        )}
       </View>
     );
   };
@@ -395,17 +479,17 @@ const HomeScreen = ({ navigation }: any) => {
         >
           {showHiddenSettled ? (
             <>
-              <EyeOff size={16} color="#4B5563" style={{ marginRight: 6 }} />
+              <EyeOff size={16} color={colors.textSecondary} style={{ marginRight: 6 }} />
               <Text style={styles.viewHiddenGroupsText}>Hide settled groups</Text>
-              <ChevronUp size={16} color="#4B5563" style={{ marginLeft: 4 }} />
+              <ChevronUp size={16} color={colors.textSecondary} style={{ marginLeft: 4 }} />
             </>
           ) : (
             <>
-              <Eye size={16} color="#4B5563" style={{ marginRight: 6 }} />
+              <Eye size={16} color={colors.textSecondary} style={{ marginRight: 6 }} />
               <Text style={styles.viewHiddenGroupsText}>
                 View hidden groups ({settledGroups.length})
               </Text>
-              <ChevronDown size={16} color="#4B5563" style={{ marginLeft: 4 }} />
+              <ChevronDown size={16} color={colors.textSecondary} style={{ marginLeft: 4 }} />
             </>
           )}
         </TouchableOpacity>
@@ -431,7 +515,7 @@ const HomeScreen = ({ navigation }: any) => {
         onPress={() => navigation.navigate('CreateGroup')}
         activeOpacity={0.7}
       >
-        <UserPlus size={18} color="#059669" strokeWidth={2.2} style={{ marginRight: 8 }} />
+        <UserPlus size={18} color={colors.primary} strokeWidth={2.2} style={{ marginRight: 8 }} />
         <Text style={styles.createGroupFooterText}>Start a new group</Text>
       </TouchableOpacity>
     </View>
@@ -464,11 +548,11 @@ const HomeScreen = ({ navigation }: any) => {
             accessibilityRole="button"
             accessibilityLabel={`View hidden groups (${settledGroups.length})`}
           >
-            <Eye size={16} color="#065F46" style={{ marginRight: 6 }} />
+            <Eye size={16} color={colors.primary} style={{ marginRight: 6 }} />
             <Text style={styles.viewHiddenGroupsPrimaryText}>
               View hidden groups ({settledGroups.length})
             </Text>
-            <ChevronDown size={16} color="#065F46" style={{ marginLeft: 4 }} />
+            <ChevronDown size={16} color={colors.primary} style={{ marginLeft: 4 }} />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -476,7 +560,7 @@ const HomeScreen = ({ navigation }: any) => {
             onPress={() => navigation.navigate('CreateGroup')}
             activeOpacity={0.7}
           >
-            <UserPlus size={18} color="#059669" strokeWidth={2.2} style={{ marginRight: 8 }} />
+            <UserPlus size={18} color={colors.primary} strokeWidth={2.2} style={{ marginRight: 8 }} />
             <Text style={styles.createGroupFooterText}>Start a new group</Text>
           </TouchableOpacity>
         </View>
@@ -486,20 +570,34 @@ const HomeScreen = ({ navigation }: any) => {
     const firstName = user?.name ? user.name.trim().split(' ')[0] : '';
     return (
       <View style={styles.emptyContainer}>
-        <Text style={styles.emptyWelcomeTitle}>
-          Welcome to Tapit{firstName ? ` ${firstName}` : ''}!
-        </Text>
-
-        <View style={styles.emptyIllustrationCircle}>
-          <Users size={64} color="#059669" strokeWidth={1.7} />
+        <View
+          style={[
+            styles.emptyIllustrationCircle,
+            {
+              backgroundColor: isDark ? 'rgba(5, 150, 105, 0.15)' : colors.brandAccentLight,
+              borderColor: isDark ? 'rgba(5, 150, 105, 0.25)' : colors.surfaceVariant,
+            },
+          ]}
+        >
+          <Users size={56} color={colors.primary} strokeWidth={1.8} />
         </View>
 
-        <Text style={styles.emptyDescription}>
-          Tapit groups you create or are added to will show here.
+        <Text style={[styles.emptyWelcomeTitle, { color: colors.textPrimary }]}>
+          Welcome to Splitwiser{firstName ? `, ${firstName}` : ''}!
+        </Text>
+
+        <Text style={[styles.emptyDescription, { color: colors.textSecondary }]}>
+          Create a group to split expenses with friends, family, and roommates, or use + Personal above to track solo expenses.
         </Text>
 
         <TouchableOpacity
-          style={styles.startGroupPillBtn}
+          style={[
+            styles.startGroupPillBtn,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.primary,
+            },
+          ]}
           onPress={() => {
             if (Platform.OS !== 'web') {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -508,8 +606,8 @@ const HomeScreen = ({ navigation }: any) => {
           }}
           activeOpacity={0.75}
         >
-          <UserPlus size={18} color="#059669" strokeWidth={2.4} style={{ marginRight: 8 }} />
-          <Text style={styles.startGroupPillText}>Start a new group</Text>
+          <UserPlus size={18} color={colors.primary} strokeWidth={2.4} style={{ marginRight: 8 }} />
+          <Text style={[styles.startGroupPillText, { color: colors.primary }]}>Start a new group</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -517,8 +615,10 @@ const HomeScreen = ({ navigation }: any) => {
           onPress={() => setIsJoinModalVisible(true)}
           activeOpacity={0.7}
         >
-          <Hash size={14} color="#6B7280" style={{ marginRight: 4 }} />
-          <Text style={styles.joinGroupBtnText}>Have a code? Join group</Text>
+          <Hash size={14} color={colors.textSecondary} style={{ marginRight: 4 }} />
+          <Text style={[styles.joinGroupBtnText, { color: colors.textSecondary }]}>
+            Have a code? Join group
+          </Text>
         </TouchableOpacity>
       </View>
     );
@@ -819,6 +919,28 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       justifyContent: 'center',
       alignItems: 'center',
     },
+    headerComponentContainer: {
+      paddingBottom: 4,
+    },
+    groupsSectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      paddingBottom: 6,
+    },
+    groupsSectionTitle: {
+      fontSize: 16,
+      lineHeight: 22,
+      fontWeight: '700',
+      letterSpacing: -0.2,
+    },
+    groupsCountBadge: {
+      fontSize: 13,
+      lineHeight: 18,
+      fontWeight: '600',
+    },
     listContent: {
       paddingBottom: 32,
     },
@@ -936,6 +1058,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     addExpensePillText: {
       color: '#FFFFFF',
       fontSize: 14,
+      lineHeight: 18,
       fontWeight: '700',
     },
     // Group select modal
@@ -949,6 +1072,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     selectGroupTitle: {
       fontSize: 16,
+      lineHeight: 22,
       fontWeight: '700',
       color: colors.textPrimary,
       marginBottom: 12,
@@ -962,6 +1086,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     selectGroupName: {
       fontSize: 15,
+      lineHeight: 20,
       fontWeight: '500',
       color: colors.textPrimary,
     },
@@ -988,6 +1113,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     modalTitle: {
       fontSize: 18,
+      lineHeight: 24,
       fontWeight: '700',
       color: colors.textPrimary,
       flex: 1,
@@ -1007,29 +1133,30 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     emptyWelcomeTitle: {
       fontSize: 22,
+      lineHeight: 28,
       fontWeight: '700',
       color: colors.textPrimary,
-      alignSelf: 'flex-start',
-      marginBottom: 40,
+      textAlign: 'center',
+      marginBottom: 16,
     },
     emptyIllustrationCircle: {
-      width: 140,
-      height: 140,
-      borderRadius: 70,
-      backgroundColor: isDark ? 'rgba(5, 150, 105, 0.15)' : '#D1FAE5',
+      width: 120,
+      height: 120,
+      borderRadius: 60,
+      backgroundColor: isDark ? 'rgba(5, 150, 105, 0.15)' : colors.brandAccentLight,
       alignItems: 'center',
       justifyContent: 'center',
-      marginBottom: 24,
-      borderWidth: 6,
-      borderColor: isDark ? 'rgba(5, 150, 105, 0.25)' : '#ECFDF5',
+      marginBottom: 20,
+      borderWidth: 4,
+      borderColor: isDark ? 'rgba(5, 150, 105, 0.25)' : colors.surfaceVariant,
     },
     emptyDescription: {
-      fontSize: 15,
+      fontSize: 14,
       color: colors.textSecondary,
       textAlign: 'center',
-      lineHeight: 22,
-      paddingHorizontal: 20,
-      marginBottom: 28,
+      lineHeight: 20,
+      paddingHorizontal: 16,
+      marginBottom: 24,
     },
     startGroupPillBtn: {
       flexDirection: 'row',
@@ -1050,6 +1177,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     startGroupPillText: {
       fontSize: 15,
+      lineHeight: 20,
       fontWeight: '700',
       color: colors.primary,
     },

@@ -232,6 +232,35 @@ export async function createGroupLocal(
 }
 
 /**
+ * Returns an existing personal group for the user or creates one.
+ */
+export async function getOrCreatePersonalGroup(
+  uid: string,
+  userName: string,
+  currency = 'INR'
+): Promise<Group> {
+  const localGroups = await getLocalGroups(uid);
+  const existing = localGroups.find(
+    (g) => (g.type === 'personal' || g.isPersonal) && !g.isDeleted
+  );
+  if (existing) {
+    return existing;
+  }
+
+  return createGroupLocal(
+    'Personal Expenses',
+    uid,
+    userName,
+    currency,
+    undefined,
+    'personal',
+    undefined,
+    undefined,
+    true
+  );
+}
+
+/**
  * Updates a group locally in SQLite immediately.
  */
 export async function updateGroupLocal(
