@@ -71,6 +71,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
   // Month navigation: 0 = current month, -1 = last month, etc.
   const [monthOffset, setMonthOffset] = useState(0);
   const [filterType, setFilterType] = useState<'all' | 'shared' | 'personal'>('all');
+  const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
 
   const selectedDate = useMemo(() => {
     const d = new Date();
@@ -155,7 +156,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-    const curr = user?.currency || 'INR';
+    const curr = activeCurrency;
     const scopeLabel =
       filterType === 'all' ? 'All Expenses' : filterType === 'shared' ? 'Shared Groups' : 'Personal';
     const lines: string[] = [
@@ -187,8 +188,8 @@ export const StatisticsScreen = ({ navigation }: any) => {
     });
   };
 
-  // Filter expenses for selected month & year
-  const monthlyExpenses = useMemo(() => {
+  // Filter expenses for selected month, year, and scope (before currency isolation)
+  const monthlyScopedExpenses = useMemo(() => {
     const targetMonth = selectedDate.getMonth();
     const targetYear = selectedDate.getFullYear();
 
@@ -202,6 +203,33 @@ export const StatisticsScreen = ({ navigation }: any) => {
       return true;
     });
   }, [expenses, selectedDate, filterType]);
+
+  // Distinct currencies present in this month's scoped expenses
+  const availableCurrencies = useMemo(() => {
+    const set = new Set<string>();
+    monthlyScopedExpenses.forEach((e) => {
+      set.add((e.currency || user?.currency || 'INR').toUpperCase());
+    });
+    return Array.from(set);
+  }, [monthlyScopedExpenses, user?.currency]);
+
+  const activeCurrency = useMemo(() => {
+    if (selectedCurrency && availableCurrencies.includes(selectedCurrency)) {
+      return selectedCurrency;
+    }
+    const preferred = (user?.currency || 'INR').toUpperCase();
+    if (availableCurrencies.includes(preferred)) {
+      return preferred;
+    }
+    return availableCurrencies[0] || preferred;
+  }, [selectedCurrency, availableCurrencies, user?.currency]);
+
+  // Isolate monthlyExpenses to a single currency so totals are never mixed
+  const monthlyExpenses = useMemo(() => {
+    return monthlyScopedExpenses.filter(
+      (e) => (e.currency || user?.currency || 'INR').toUpperCase() === activeCurrency
+    );
+  }, [monthlyScopedExpenses, activeCurrency, user?.currency]);
 
   // Aggregate monthly spending metrics
   const {
@@ -396,6 +424,42 @@ export const StatisticsScreen = ({ navigation }: any) => {
         })}
       </View>
 
+      {/* Currency Filter Pills (shown when month has expenses in >1 currency) */}
+      {availableCurrencies.length > 1 && (
+        <View style={[styles.scopeFilterRow, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
+          {availableCurrencies.map((curr) => {
+            const isSelected = activeCurrency === curr;
+            return (
+              <TouchableOpacity
+                key={curr}
+                style={[
+                  styles.scopeFilterPill,
+                  { backgroundColor: isDark ? colors.surfaceSecondary : '#F3F4F6' },
+                  isSelected && [styles.scopeFilterPillActive, { backgroundColor: colors.primary }],
+                ]}
+                onPress={() => {
+                  if (Platform.OS !== 'web') {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  }
+                  setSelectedCurrency(curr);
+                }}
+                activeOpacity={0.7}
+              >
+                <Text
+                  style={[
+                    styles.scopeFilterPillText,
+                    { color: isDark ? colors.textMuted : '#4B5563' },
+                    isSelected && styles.scopeFilterPillTextActive,
+                  ]}
+                >
+                  {curr}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
+
       {isLoading ? (
         <View style={styles.loaderContainer}>
           <ActivityIndicator size="large" color="#059669" />
@@ -421,7 +485,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
               <View>
                 <Text style={styles.summarySubTitle}>Total Group Spending</Text>
                 <Text style={styles.summaryMainAmount}>
-                  {formatCurrency(totalGroupSpending)}
+                  {formatCurrency(totalGroupSpending, activeCurrency)}
                 </Text>
               </View>
               <View style={styles.trendingIconBox}>
@@ -439,7 +503,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
                   <Text style={styles.metricLabel}>Your Share</Text>
                 </View>
                 <Text style={styles.metricValue}>
-                  {formatCurrency(totalYourShare)}
+                  {formatCurrency(totalYourShare, activeCurrency)}
                 </Text>
                 <Text style={styles.metricSub}>Your consumption</Text>
               </View>
@@ -452,7 +516,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
                   <Text style={styles.metricLabel}>You Paid</Text>
                 </View>
                 <Text style={[styles.metricValue, { color: '#1E40AF' }]}>
-                  {formatCurrency(totalYouPaid)}
+                  {formatCurrency(totalYouPaid, activeCurrency)}
                 </Text>
                 <Text style={styles.metricSub}>Out of pocket</Text>
               </View>
@@ -511,7 +575,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
 
                         <View style={styles.categoryRightCol}>
                           <Text style={styles.categoryAmount}>
-                            {formatCurrency(cat.totalAmount)}
+                            {formatCurrency(cat.totalAmount, activeCurrency)}
                           </Text>
                           <Text style={styles.categoryPercentText}>{pct}%</Text>
                         </View>
@@ -558,7 +622,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
                               {grp.groupName}
                             </Text>
                             <Text style={styles.groupItemAmount}>
-                              {formatCurrency(grp.totalAmount)}
+                              {formatCurrency(grp.totalAmount, activeCurrency)}
                             </Text>
                           </View>
 
@@ -636,7 +700,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
                           </View>
 
                           <Text style={styles.topExpenseAmount}>
-                            {formatCurrency(exp.amount)}
+                            {formatCurrency(exp.amount, exp.currency || activeCurrency)}
                           </Text>
                         </TouchableOpacity>
                       );

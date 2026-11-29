@@ -193,6 +193,37 @@ export const AccountScreen = ({ navigation }: any) => {
     }
   };
 
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const isFilteringSettings = normalizedSearch.length > 0;
+  const matchesSetting = (...terms: string[]) =>
+    !isFilteringSettings || terms.some((term) => term.toLowerCase().includes(normalizedSearch));
+
+  const showScanCode = matchesSetting('Scan code', 'QR');
+  const showHaptics = matchesSetting('Haptic feedback', 'vibration');
+  const showEmail = matchesSetting('Email settings', 'weekly summary');
+  const showNotifications = matchesSetting('Notification settings', 'alerts', 'banners');
+  const showSecurity = matchesSetting('Security', 'passcode', 'biometrics', 'face id', 'fingerprint');
+  const showAppearance = matchesSetting(
+    t('settings:appearance', { defaultValue: 'Appearance' }),
+    'theme',
+    'dark',
+    'light'
+  );
+  const showCurrency = matchesSetting('Default Currency', 'currency');
+  const showLanguage = matchesSetting(
+    t('settings:language', { defaultValue: 'Language' }),
+    'language',
+    'locale'
+  );
+  const showPreferencesSection =
+    showHaptics || showEmail || showNotifications || showSecurity || showAppearance || showCurrency || showLanguage;
+
+  const showShareApp = matchesSetting('Share Tapit', 'invite');
+  const showHelpCenter = matchesSetting('Help Center', 'faq', 'offline');
+  const showSupport = matchesSetting('Contact Splitwise support', 'support', 'feedback', 'contact');
+  const showSupportSection = showHelpCenter || showSupport;
+  const hasAnySearchMatches = showScanCode || showPreferencesSection || showShareApp || showSupportSection;
+
   return (
     <View style={styles.container}>
       {/* Header */}
@@ -260,6 +291,7 @@ export const AccountScreen = ({ navigation }: any) => {
         showsVerticalScrollIndicator={false}
       >
         {/* Profile Card matching Screen 01 */}
+        {!isFilteringSettings && (
         <View style={styles.profileSection}>
           <TouchableOpacity
             style={styles.avatarContainer}
@@ -299,8 +331,10 @@ export const AccountScreen = ({ navigation }: any) => {
             <Text style={styles.editProfileBtnText}>Edit</Text>
           </TouchableOpacity>
         </View>
+        )}
 
         {/* Top Quick Actions */}
+        {showScanCode && (
         <View style={styles.quickActionsContainer}>
           <TouchableOpacity
             style={[styles.quickActionRow, { borderBottomWidth: 0 }]}
@@ -314,12 +348,15 @@ export const AccountScreen = ({ navigation }: any) => {
             <ChevronRight size={18} color={colors.textMuted} />
           </TouchableOpacity>
         </View>
+        )}
 
         {/* Section: Preferences */}
+        {showPreferencesSection && (
         <View style={styles.section}>
           <Text style={styles.sectionHeader}>Preferences</Text>
           <View style={styles.sectionBody}>
             {/* Haptic feedback */}
+            {showHaptics && (
             <TouchableOpacity
               style={styles.settingItemRow}
               onPress={() => handleToggleHaptics(!hapticsEnabled)}
@@ -343,8 +380,10 @@ export const AccountScreen = ({ navigation }: any) => {
                 thumbColor={getSwitchThumbColor(hapticsEnabled)}
               />
             </TouchableOpacity>
+            )}
 
             {/* Email settings */}
+            {showEmail && (
             <TouchableOpacity
               style={styles.settingItemRow}
               onPress={() => setEmailSettingsVisible(true)}
@@ -356,8 +395,10 @@ export const AccountScreen = ({ navigation }: any) => {
               </View>
               <ChevronRight size={18} color={colors.textMuted} />
             </TouchableOpacity>
+            )}
 
             {/* Notification settings */}
+            {showNotifications && (
             <TouchableOpacity
               style={styles.settingItemRow}
               onPress={() => setNotificationSettingsVisible(true)}
@@ -376,8 +417,10 @@ export const AccountScreen = ({ navigation }: any) => {
                 <ChevronRight size={18} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
+            )}
 
             {/* Security */}
+            {showSecurity && (
             <TouchableOpacity
               style={styles.settingItemRow}
               onPress={() => setSecuritySettingsVisible(true)}
@@ -400,8 +443,10 @@ export const AccountScreen = ({ navigation }: any) => {
                 <ChevronRight size={18} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
+            )}
 
             {/* Appearance */}
+            {showAppearance && (
             <TouchableOpacity
               style={styles.settingItemRow}
               onPress={() => setAppearanceVisible(true)}
@@ -422,8 +467,10 @@ export const AccountScreen = ({ navigation }: any) => {
                 <ChevronRight size={18} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
+            )}
 
             {/* Default Currency */}
+            {showCurrency && (
             <TouchableOpacity
               style={styles.settingItemRow}
               onPress={() => setCurrencyModalVisible(true)}
@@ -440,8 +487,10 @@ export const AccountScreen = ({ navigation }: any) => {
                 <ChevronRight size={18} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
+            )}
 
             {/* Language */}
+            {showLanguage && (
             <TouchableOpacity
               style={[styles.settingItemRow, { borderBottomWidth: 0 }]}
               onPress={() => setLanguageModalVisible(true)}
@@ -460,10 +509,13 @@ export const AccountScreen = ({ navigation }: any) => {
                 <ChevronRight size={18} color={colors.textMuted} />
               </View>
             </TouchableOpacity>
+            )}
           </View>
         </View>
+        )}
 
         {/* Section: Spread the Word */}
+        {showShareApp && (
         <View style={styles.section}>
           <Text style={styles.sectionHeader}>Spread the Word</Text>
           <View style={styles.sectionBody}>
@@ -482,11 +534,14 @@ export const AccountScreen = ({ navigation }: any) => {
             </TouchableOpacity>
           </View>
         </View>
+        )}
 
         {/* Section: Help & Support */}
+        {showSupportSection && (
         <View style={styles.section}>
           <Text style={styles.sectionHeader}>Help & Support</Text>
           <View style={styles.sectionBody}>
+            {showHelpCenter && (
             <TouchableOpacity
               style={styles.settingItemRow}
               onPress={() => setHelpCenterVisible(true)}
@@ -498,7 +553,9 @@ export const AccountScreen = ({ navigation }: any) => {
               </View>
               <ChevronRight size={18} color={colors.textMuted} />
             </TouchableOpacity>
+            )}
 
+            {showSupport && (
             <TouchableOpacity
               style={[styles.settingItemRow, { borderBottomWidth: 0 }]}
               onPress={() => setSupportModalVisible(true)}
@@ -510,8 +567,18 @@ export const AccountScreen = ({ navigation }: any) => {
               </View>
               <ChevronRight size={18} color={colors.textMuted} />
             </TouchableOpacity>
+            )}
           </View>
         </View>
+        )}
+
+        {isFilteringSettings && !hasAnySearchMatches && (
+          <View style={{ padding: 32, alignItems: 'center' }}>
+            <Text style={{ fontSize: 14, color: colors.textMuted, textAlign: 'center' }}>
+              No settings matching "{searchQuery.trim()}"
+            </Text>
+          </View>
+        )}
 
 
         {/* Log Out Button (Available for all signed-in users including guests) */}

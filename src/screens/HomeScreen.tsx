@@ -41,12 +41,14 @@ import { syncService } from '../sync/syncService';
 import { syncQueue } from '../sync/syncQueue';
 import { networkMonitor } from '../sync/networkMonitor';
 import { getGroupExpenses } from '../services/expenses';
-import { getOptimizedSettlements } from '../utils/balanceCalculator';
+import { calculateGroupSettlementsByCurrency } from '../utils/balanceCalculator';
+import { getGroupConversionsLocal } from '../repositories/conversionRepository';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import { useAppTheme, ThemeColors } from '../theme';
 import { AppHeader } from '../components/common/AppHeader';
-import { BalanceCard } from '../components/common/BalanceCard';
+import { BalanceCard, CurrencyBalanceSummary } from '../components/common/BalanceCard';
+import { OfflineSyncBanner } from '../components/common/OfflineSyncBanner';
 import { GroupCard, GroupSubBalance } from '../components/common/GroupCard';
 import { Group } from '../types';
 
@@ -54,6 +56,7 @@ interface GroupSettlementData {
   netBalance: number;
   isSettled: boolean;
   subBalances: GroupSubBalance[];
+  currencyTotals: Record<string, { owed: number; owes: number }>;
 }
 
 const HomeScreen = ({ navigation }: any) => {
@@ -96,6 +99,7 @@ const HomeScreen = ({ navigation }: any) => {
             let members = await getLocalGroupMembers(group.id);
             let expenses = await getGroupExpensesLocal(group.id);
             let recordedSets = await getGroupSettlementsLocal(group.id);
+            const conversions = await getGroupConversionsLocal(group.id);
 
             // If empty and online, fetch from remote and persist immediately to SQLite
             if (members.length === 0 && networkMonitor.isCurrentlyOnline()) {
@@ -119,13 +123,40 @@ const HomeScreen = ({ navigation }: any) => {
               );
             }
 
-            const settlements = getOptimizedSettlements(expenses, members, recordedSets);
-            const myOwesSettlements = settlements.filter((s) => s.fromUserId === user.uid && s.amount > 0.01);
-            const myOwedSettlements = settlements.filter((s) => s.toUserId === user.uid && s.amount > 0.01);
+            const settlementsByCurr = calculateGroupSettlementsByCurrency(
+              expenses,
+              members,
+              recordedSets,
+              group.settings?.simplifyDebts ?? true,
+              conversions
+            );
+            const allSettlements = Array.from(settlementsByCurr.values()).flat();
+            const myOwesSettlements = allSettlements.filter((s) => s.fromUserId === user.uid && s.amount > 0.01);
+            const myOwedSettlements = allSettlements.filter((s) => s.toUserId === user.uid && s.amount > 0.01);
 
-            const myOwes = myOwesSettlements.reduce((acc, s) => acc + s.amount, 0);
-            const myOwed = myOwedSettlements.reduce((acc, s) => acc + s.amount, 0);
-            const netBalance = myOwed - myOwes;
+            const currencyTotals: Record<string, { owed: number; owes: number }> = {};
+            myOwedSettlements.forEach((s) => {
+              const curr = s.currency || group.currency || user?.currency || 'INR';
+              if (!currencyTotals[curr]) currencyTotals[curr] = { owed: 0, owes: 0 };
+              currencyTotals[curr].owed += s.amount;
+            });
+            myOwesSettlements.forEach((s) => {
+              const curr = s.currency || group.currency || user?.currency || 'INR';
+              if (!currencyTotals[curr]) currencyTotals[curr] = { owed: 0, owes: 0 };
+              currencyTotals[curr].owes += s.amount;
+            });
+
+            const primaryCurr = group.currency || user?.currency || 'INR';
+            const primaryTotals = currencyTotals[primaryCurr];
+            const firstTotals = Object.values(currencyTotals)[0];
+            const netBalance = primaryTotals
+              ? primaryTotals.owed - primaryTotals.owes
+              : firstTotals
+              ? firstTotals.owed - firstTotals.owes
+              : 0;
+            const hasAnyOpenBalance = Object.values(currencyTotals).some(
+              (t) => Math.abs(t.owed - t.owes) >= 0.01
+            );
 
             const subBalances: GroupSubBalance[] = [];
             myOwedSettlements.forEach((s) => {
@@ -145,11 +176,12 @@ const HomeScreen = ({ navigation }: any) => {
 
             results[group.id] = {
               netBalance,
-              isSettled: Math.abs(netBalance) < 0.01,
+              isSettled: !hasAnyOpenBalance,
               subBalances,
+              currencyTotals,
             };
           } catch {
-            results[group.id] = { netBalance: 0, isSettled: true, subBalances: [] };
+            results[group.id] = { netBalance: 0, isSettled: true, subBalances: [], currencyTotals: {} };
           }
         })
       );
@@ -246,16 +278,34 @@ const HomeScreen = ({ navigation }: any) => {
     }
   };
 
-  // Aggregated totals across all groups
-  const { totalOwed, totalOwes } = useMemo(() => {
-    let owed = 0;
-    let owes = 0;
+  // Aggregated totals across all groups, strictly grouped by currency
+  const { totalOwed, totalOwes, overallCurrencyBalances } = useMemo(() => {
+    const byCurr = new Map<string, { owed: number; owes: number }>();
     Object.values(groupSettlements).forEach((s) => {
-      if (s.netBalance > 0) owed += s.netBalance;
-      else if (s.netBalance < 0) owes += Math.abs(s.netBalance);
+      Object.entries(s.currencyTotals || {}).forEach(([curr, vals]) => {
+        const prev = byCurr.get(curr) || { owed: 0, owes: 0 };
+        prev.owed += vals.owed;
+        prev.owes += vals.owes;
+        byCurr.set(curr, prev);
+      });
     });
-    return { totalOwed: owed, totalOwes: owes };
-  }, [groupSettlements]);
+
+    const summaries: CurrencyBalanceSummary[] = Array.from(byCurr.entries()).map(
+      ([currency, vals]) => ({
+        currency,
+        totalOwed: vals.owed,
+        totalOwes: vals.owes,
+      })
+    );
+
+    const primaryCurr = user?.currency || summaries[0]?.currency || 'INR';
+    const primary = summaries.find((c) => c.currency === primaryCurr) || summaries[0];
+    return {
+      totalOwed: primary?.totalOwed || 0,
+      totalOwes: primary?.totalOwes || 0,
+      overallCurrencyBalances: summaries,
+    };
+  }, [groupSettlements, user?.currency]);
 
   // Toggle for viewing settled (hidden) groups
   const [showHiddenSettled, setShowHiddenSettled] = useState(false);
@@ -314,7 +364,8 @@ const HomeScreen = ({ navigation }: any) => {
         <BalanceCard
           totalOwed={totalOwed}
           totalOwes={totalOwes}
-          currency={user?.currency}
+          currency={overallCurrencyBalances[0]?.currency || user?.currency}
+          currencyBalances={overallCurrencyBalances}
         />
       </View>
     );
@@ -513,6 +564,9 @@ const HomeScreen = ({ navigation }: any) => {
           </View>
         }
       />
+
+      {/* Offline / Pending Sync Status Banner */}
+      <OfflineSyncBanner />
 
       {/* Search Bar */}
       {isSearchActive && (
