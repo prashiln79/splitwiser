@@ -98,8 +98,11 @@ const MainNavigator = () => {
   const insets = useSafeAreaInsets();
   const { t } = useTranslation(['groups', 'friends', 'charts', 'settings']);
 
-  const bottomPadding = Math.max(insets.bottom, Platform.OS === 'android' ? 12 : 10);
-  const tabHeight = 62 + bottomPadding;
+  const bottomPadding = Math.max(
+    insets.bottom + (Platform.OS === 'android' ? 8 : 4),
+    Platform.OS === 'android' ? 18 : 14
+  );
+  const tabHeight = 66 + bottomPadding;
 
   return (
     // @ts-ignore react-navigation v7 id prop
@@ -130,13 +133,18 @@ const MainNavigator = () => {
           shadowOpacity: isDark ? 0.3 : 0.05,
           shadowRadius: 4,
         },
+        tabBarItemStyle: {
+          paddingVertical: 4,
+          justifyContent: 'center',
+        },
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: '600',
-          marginTop: 4,
+          marginTop: 3,
+          marginBottom: 2,
         },
         tabBarIconStyle: {
-          marginTop: 2,
+          marginTop: 0,
         },
       }}
       screenListeners={{
