@@ -4,6 +4,7 @@ import { Expense, ExpenseCreateInput, ExpenseSplit, SplitType, SyncStatus } from
 import { syncQueue } from '../sync/syncQueue';
 import { dispatchNotificationEvent } from '../services/notificationService';
 import { normalizeCurrencyCode, formatCurrency } from '../utils/currency';
+import { parseFirestoreDate } from '../utils/firestoreDate';
 
 export interface LocalExpenseRow {
   id: string;
@@ -422,8 +423,11 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
       continue;
     }
 
-    const createdAtMs = remote.createdAt.getTime();
-    const updatedAtMs = remote.updatedAt ? remote.updatedAt.getTime() : createdAtMs;
+    const resolvedCreatedAt = parseFirestoreDate(remote.createdAt);
+    const createdAtMs = resolvedCreatedAt.getTime();
+    const updatedAtMs = remote.updatedAt
+      ? parseFirestoreDate(remote.updatedAt, resolvedCreatedAt).getTime()
+      : createdAtMs;
 
     // Preserve local-only receipt tag if already present locally
     let mergedTags = remote.tags || [];
@@ -446,6 +450,7 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
       local &&
       local.sync_status === 'synced' &&
       local.is_deleted === 0 &&
+      local.created_at === createdAtMs &&
       local.updated_at === updatedAtMs &&
       local.amount === remote.amount &&
       local.description === remote.description &&
@@ -470,6 +475,7 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
         splits_json = excluded.splits_json,
         currency = excluded.currency,
         tags_json = excluded.tags_json,
+        created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         sync_status = 'synced',
         is_deleted = 0

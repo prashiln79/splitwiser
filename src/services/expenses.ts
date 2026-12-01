@@ -15,6 +15,7 @@ import { db } from '../config/firebase';
 import { Expense, ExpenseCreateInput } from '../types';
 import { dispatchNotificationEvent } from './notificationService';
 import { normalizeCurrencyCode, formatCurrency } from '../utils/currency';
+import { parseFirestoreDate, parseOptionalFirestoreDate } from '../utils/firestoreDate';
 
 // ─── Path helpers ─────────────────────────────────────────────────────────────
 // /splitwiser/data/groups/{groupId}/expenses/{expenseId}
@@ -24,6 +25,7 @@ const expenseDoc = (groupId: string, expenseId: string) =>
   doc(db, 'splitwiser', 'data', 'groups', groupId, 'expenses', expenseId);
 
 function mapExpense(id: string, data: Record<string, any>): Expense {
+  const createdAt = parseFirestoreDate(data.createdAt);
   return {
     id,
     groupId: data.groupId,
@@ -35,8 +37,8 @@ function mapExpense(id: string, data: Record<string, any>): Expense {
     splitType: data.splitType ?? 'equal',
     currency: data.currency ?? 'INR',
     tags: data.tags ?? [],
-    createdAt: data.createdAt?.toDate() ?? new Date(),
-    updatedAt: data.updatedAt?.toDate() ?? new Date(),
+    createdAt,
+    updatedAt: parseFirestoreDate(data.updatedAt, createdAt),
   };
 }
 
@@ -46,9 +48,7 @@ export async function createExpense(
   input: ExpenseCreateInput
 ): Promise<Expense> {
   const now = serverTimestamp();
-  const createdAtTimestamp = input.createdAt
-    ? (input.createdAt instanceof Date ? input.createdAt : new Date(Number(input.createdAt)))
-    : null;
+  const createdAtTimestamp = parseOptionalFirestoreDate(input.createdAt) ?? null;
   const cleanTags = (input.tags ?? []).filter((t: string) => !t.startsWith('receipt:'));
   const resolvedCurrency = normalizeCurrencyCode(input.currency || 'INR');
   const ref = await addDoc(expensesCol(groupId), {
@@ -128,9 +128,10 @@ export async function createExpense(
 }
 
 export async function getGroupExpenses(groupId: string): Promise<Expense[]> {
-  const q = query(expensesCol(groupId), orderBy('createdAt', 'desc'));
-  const snap = await getDocs(q);
-  return snap.docs.map((d) => mapExpense(d.id, d.data()));
+  const snap = await getDocs(expensesCol(groupId));
+  return snap.docs
+    .map((d) => mapExpense(d.id, d.data()))
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 }
 
 export async function deleteExpense(groupId: string, expenseId: string): Promise<void> {
@@ -141,11 +142,13 @@ export function subscribeToExpenses(
   groupId: string,
   callback: (expenses: Expense[]) => void
 ): Unsubscribe {
-  const q = query(expensesCol(groupId), orderBy('createdAt', 'desc'));
   return onSnapshot(
-    q,
+    expensesCol(groupId),
     (snap) => {
-      callback(snap.docs.map((d) => mapExpense(d.id, d.data())));
+      const sorted = snap.docs
+        .map((d) => mapExpense(d.id, d.data()))
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      callback(sorted);
     },
     (err) => {
       console.warn('[subscribeToExpenses] snapshot notice:', err?.message || err);

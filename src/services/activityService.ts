@@ -12,6 +12,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { db } from '../config/firebase';
 import { GroupActivity } from '../types';
 import { networkMonitor } from '../sync/networkMonitor';
+import { parseFirestoreDate } from '../utils/firestoreDate';
 
 const activitiesCol = (groupId: string) =>
   collection(db, 'splitwiser', 'data', 'groups', groupId, 'activities');
@@ -96,7 +97,7 @@ export async function getGroupActivities(groupId: string): Promise<GroupActivity
           action: data.action || '',
           description: data.description || '',
           metadata: data.metadata || undefined,
-          createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
+          createdAt: parseFirestoreDate(data.createdAt),
         };
       });
 

@@ -14,6 +14,7 @@ import {
 import { db } from '../config/firebase';
 import { Friendship, AppUser } from '../types';
 import { upsertRemoteFriendships } from '../repositories/friendRepository';
+import { parseFirestoreDate } from '../utils/firestoreDate';
 
 const friendshipsCol = () => collection(db, 'splitwiser', 'data', 'friendships');
 const friendshipDoc = (id: string) => doc(db, 'splitwiser', 'data', 'friendships', id);
@@ -33,8 +34,8 @@ function mapFriendship(id: string, data: Record<string, any>, currentUserId: str
     friendPhotoUrl: data.photos?.[otherUid] || data.friendPhotoUrl,
     status: data.status || 'accepted',
     initiatedBy: data.initiatedBy || currentUserId,
-    createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
-    updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate() : new Date(),
+    createdAt: parseFirestoreDate(data.createdAt),
+    updatedAt: parseFirestoreDate(data.updatedAt, parseFirestoreDate(data.createdAt)),
   };
 }
 
@@ -62,7 +63,7 @@ export async function searchUsers(searchTerm: string, currentUserId: string): Pr
           name: data.name || 'User',
           email: data.email,
           photoURL: data.photoURL,
-          createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
+          createdAt: parseFirestoreDate(data.createdAt),
           isAnonymous: Boolean(data.isAnonymous),
         });
       }

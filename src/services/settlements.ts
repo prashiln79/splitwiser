@@ -13,6 +13,7 @@ import { db } from '../config/firebase';
 import { Settlement } from '../types';
 import { dispatchNotificationEvent } from './notificationService';
 import { normalizeCurrencyCode } from '../utils/currency';
+import { parseFirestoreDate } from '../utils/firestoreDate';
 
 // ─── Path helpers ─────────────────────────────────────────────────────────────
 // /splitwiser/data/groups/{groupId}/settlements/{settlementId}
@@ -30,7 +31,7 @@ function mapSettlement(id: string, data: Record<string, any>): Settlement {
     amount: data.amount,
     currency: data.currency ? normalizeCurrencyCode(data.currency) : 'INR',
     status: data.status ?? 'pending',
-    createdAt: data.createdAt?.toDate() ?? new Date(),
+    createdAt: parseFirestoreDate(data.createdAt),
     note: data.note,
   };
 }
@@ -98,20 +99,23 @@ export async function recordSettlement(
 }
 
 export async function getGroupSettlements(groupId: string): Promise<Settlement[]> {
-  const q = query(settlementsCol(groupId), orderBy('createdAt', 'desc'));
-  const snap = await getDocs(q);
-  return snap.docs.map((d) => mapSettlement(d.id, d.data()));
+  const snap = await getDocs(settlementsCol(groupId));
+  return snap.docs
+    .map((d) => mapSettlement(d.id, d.data()))
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 }
 
 export function subscribeToSettlements(
   groupId: string,
   callback: (settlements: Settlement[]) => void
 ): Unsubscribe {
-  const q = query(settlementsCol(groupId), orderBy('createdAt', 'desc'));
   return onSnapshot(
-    q,
+    settlementsCol(groupId),
     (snap) => {
-      callback(snap.docs.map((d) => mapSettlement(d.id, d.data())));
+      const sorted = snap.docs
+        .map((d) => mapSettlement(d.id, d.data()))
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      callback(sorted);
     },
     (err) => {
       console.warn('[subscribeToSettlements] snapshot notice:', err?.message || err);

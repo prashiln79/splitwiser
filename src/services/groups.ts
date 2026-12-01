@@ -32,6 +32,7 @@ import {
 import { networkMonitor } from '../sync/networkMonitor';
 import { syncQueue } from '../sync/syncQueue';
 import { dispatchNotificationEvent } from './notificationService';
+import { parseFirestoreDate } from '../utils/firestoreDate';
 
 // ─── Path helpers ─────────────────────────────────────────────────────────────
 // All data lives under /splitwiser/data/groups/...
@@ -62,7 +63,7 @@ function mapGroup(id: string, data: Record<string, any>): Group {
     currency: data.currency ?? 'INR',
     joinCode: data.joinCode,
     createdBy: data.createdBy,
-    createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
+    createdAt: parseFirestoreDate(data.createdAt),
     imageUrl: data.imageUrl,
     bannerUrl: coverPhoto?.imageUrl || data.bannerUrl,
     coverPhoto,
@@ -80,7 +81,7 @@ function mapMember(id: string, data: Record<string, any>): GroupMember {
     userId: id,
     userName: data.userName ?? 'Unknown',
     role: data.role ?? 'member',
-    joinedAt: data.joinedAt?.toDate ? data.joinedAt.toDate() : new Date(),
+    joinedAt: parseFirestoreDate(data.joinedAt),
     imageUrl:
       data.imageUrl ||
       data.photoUrl ||

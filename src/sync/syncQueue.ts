@@ -5,6 +5,14 @@ import { getDatabase } from '../db/sqlite';
 import { networkMonitor } from './networkMonitor';
 import { dispatchNotificationEvent } from '../services/notificationService';
 import { formatCurrency } from '../utils/currency';
+import { parseOptionalFirestoreDate } from '../utils/firestoreDate';
+
+function toFirestoreTimestamp(value: unknown): Timestamp | null {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Timestamp) return value;
+  const parsed = parseOptionalFirestoreDate(value);
+  return parsed ? Timestamp.fromDate(parsed) : null;
+}
 
 export type QueueOperation = 
   | 'CREATE_EXPENSE'
@@ -190,8 +198,8 @@ class SyncQueue {
           splitType,
           currency: currency || 'INR',
           tags: cleanTags,
-          createdAt: createdAt ? Timestamp.fromMillis(createdAt) : serverTimestamp(),
-          updatedAt: updatedAt ? Timestamp.fromMillis(updatedAt) : serverTimestamp(),
+          createdAt: toFirestoreTimestamp(createdAt) ?? serverTimestamp(),
+          updatedAt: toFirestoreTimestamp(updatedAt) ?? serverTimestamp(),
         });
 
         // Dispatch in-app notification to group members involved
@@ -245,15 +253,20 @@ class SyncQueue {
       }
 
       case 'UPDATE_EXPENSE': {
-        const { id, groupId, tags, ...updates } = payload;
+        const { id, groupId, tags, createdAt, updatedAt, ...updates } = payload;
         const cleanUpdates: Record<string, any> = { ...updates };
         if (tags !== undefined) {
           cleanUpdates.tags = Array.isArray(tags) ? tags.filter((t: string) => !t.startsWith('receipt:')) : [];
         }
+        const parsedCreatedAt = toFirestoreTimestamp(createdAt);
+        if (parsedCreatedAt) {
+          cleanUpdates.createdAt = parsedCreatedAt;
+        }
+        const parsedUpdatedAt = toFirestoreTimestamp(updatedAt);
         const ref = doc(db, 'splitwiser', 'data', 'groups', groupId, 'expenses', id);
         await setDoc(ref, {
           ...cleanUpdates,
-          updatedAt: serverTimestamp(),
+          updatedAt: parsedUpdatedAt ?? serverTimestamp(),
         }, { merge: true });
         break;
       }
@@ -279,7 +292,7 @@ class SyncQueue {
           currency: settlementCurrency,
           status: status || 'completed',
           note: note || null,
-          createdAt: createdAt ? Timestamp.fromMillis(createdAt) : serverTimestamp(),
+          createdAt: toFirestoreTimestamp(createdAt) ?? serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
 
@@ -334,7 +347,7 @@ class SyncQueue {
           rateTimestamp: rTimestamp,
           rateSource,
           note: note || null,
-          createdAt: createdAt ? Timestamp.fromMillis(createdAt) : serverTimestamp(),
+          createdAt: toFirestoreTimestamp(createdAt) ?? serverTimestamp(),
         });
         break;
       }
@@ -363,14 +376,14 @@ class SyncQueue {
             amount,
             currency: currency || 'INR',
             periodType,
-            startDate: startDate ? Timestamp.fromMillis(startDate) : serverTimestamp(),
-            endDate: endDate ? Timestamp.fromMillis(endDate) : null,
+            startDate: toFirestoreTimestamp(startDate) ?? serverTimestamp(),
+            endDate: toFirestoreTimestamp(endDate),
             categoryBudgets: Array.isArray(categoryBudgets) ? categoryBudgets : [],
             warningThresholds: Array.isArray(warningThresholds) ? warningThresholds : [75, 90, 100],
             createdBy,
             updatedBy: updatedBy || createdBy,
-            createdAt: createdAt ? Timestamp.fromMillis(createdAt) : serverTimestamp(),
-            updatedAt: updatedAt ? Timestamp.fromMillis(updatedAt) : serverTimestamp(),
+            createdAt: toFirestoreTimestamp(createdAt) ?? serverTimestamp(),
+            updatedAt: toFirestoreTimestamp(updatedAt) ?? serverTimestamp(),
             isDeleted: false,
           },
           { merge: true }
@@ -387,7 +400,7 @@ class SyncQueue {
             groupId,
             isDeleted: true,
             updatedBy: updatedBy || null,
-            updatedAt: updatedAt ? Timestamp.fromMillis(updatedAt) : serverTimestamp(),
+            updatedAt: toFirestoreTimestamp(updatedAt) ?? serverTimestamp(),
           },
           { merge: true }
         );
@@ -408,7 +421,7 @@ class SyncQueue {
           currency: currency || 'INR',
           joinCode,
           createdBy,
-          createdAt: createdAt ? Timestamp.fromMillis(createdAt) : serverTimestamp(),
+          createdAt: toFirestoreTimestamp(createdAt) ?? serverTimestamp(),
           memberIds: memberIds || [createdBy],
           imageUrl: imageUrl || null,
           icon: icon || null,

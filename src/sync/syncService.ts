@@ -20,6 +20,7 @@ import { upsertRemoteGroups, upsertRemoteMembers } from '../repositories/groupRe
 import { upsertRemoteBudgets } from '../repositories/budgetRepository';
 import { Expense, Settlement, Group, GroupMember, GroupBudget } from '../types';
 import { normalizeCurrencyCode } from '../utils/currency';
+import { parseFirestoreDate, parseOptionalFirestoreDate } from '../utils/firestoreDate';
 
 // Overlap window in ms to avoid missing records at cursor boundary
 const SYNC_OVERLAP_MS = 5 * 60 * 1000; // 5 minutes
@@ -36,14 +37,14 @@ function mapFirestoreDocToGroup(id: string, data: Record<string, any>): Group {
     currency: data.currency ?? 'INR',
     joinCode: data.joinCode ?? '',
     createdBy: data.createdBy,
-    createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
+    createdAt: parseFirestoreDate(data.createdAt),
     imageUrl: data.imageUrl,
     bannerUrl: coverPhoto?.imageUrl || data.bannerUrl,
     coverPhoto,
     icon: data.icon,
     memberIds: data.memberIds ?? [],
     settings: data.settings || undefined,
-    updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate() : new Date(),
+    updatedAt: parseFirestoreDate(data.updatedAt, parseFirestoreDate(data.createdAt)),
     syncStatus: 'synced',
   };
 }
@@ -166,31 +167,33 @@ class SyncService {
 
     const unsubscribers: Unsubscribe[] = [];
 
-    // 1. Group expenses listener
+    // 1. Group expenses listener (query collection directly so numeric/missing createdAt never gets filtered out)
     const expensesCol = collection(db, 'splitwiser', 'data', 'groups', groupId, 'expenses');
-    const expensesQuery = query(expensesCol, orderBy('createdAt', 'desc'));
 
     const unsubExpenses = onSnapshot(
-      expensesQuery,
+      expensesCol,
       async (snap) => {
-        const remoteExpenses: Expense[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            groupId,
-            createdBy: data.createdBy,
-            paidBy: data.paidBy,
-            description: data.description,
-            amount: data.amount,
-            splits: data.splits ?? [],
-            splitType: data.splitType ?? 'equal',
-            currency: data.currency ?? 'INR',
-            tags: data.tags ?? [],
-            createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
-            updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate() : new Date(),
-            syncStatus: 'synced',
-          };
-        });
+        const remoteExpenses: Expense[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            const resolvedCreatedAt = parseFirestoreDate(data.createdAt);
+            return {
+              id: d.id,
+              groupId,
+              createdBy: data.createdBy,
+              paidBy: data.paidBy,
+              description: data.description,
+              amount: data.amount,
+              splits: data.splits ?? [],
+              splitType: data.splitType ?? 'equal',
+              currency: data.currency ?? 'INR',
+              tags: data.tags ?? [],
+              createdAt: resolvedCreatedAt,
+              updatedAt: parseFirestoreDate(data.updatedAt, resolvedCreatedAt),
+              syncStatus: 'synced' as const,
+            };
+          })
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
         await upsertRemoteExpenses(groupId, remoteExpenses);
         onDataUpdated();
@@ -203,28 +206,29 @@ class SyncService {
 
     // 2. Group settlements listener
     const settlementsCol = collection(db, 'splitwiser', 'data', 'groups', groupId, 'settlements');
-    const settlementsQuery = query(settlementsCol, orderBy('createdAt', 'desc'));
 
     const unsubSettlements = onSnapshot(
-      settlementsQuery,
+      settlementsCol,
       async (snap) => {
-        const remoteSettlements: Settlement[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            groupId,
-            fromUserId: data.fromUserId,
-            toUserId: data.toUserId,
-            fromUserName: data.fromUserName,
-            toUserName: data.toUserName,
-            amount: data.amount,
-            currency: data.currency ? normalizeCurrencyCode(data.currency) : 'INR',
-            status: data.status ?? 'completed',
-            note: data.note,
-            createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
-            syncStatus: 'synced',
-          };
-        });
+        const remoteSettlements: Settlement[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              groupId,
+              fromUserId: data.fromUserId,
+              toUserId: data.toUserId,
+              fromUserName: data.fromUserName,
+              toUserName: data.toUserName,
+              amount: data.amount,
+              currency: data.currency ? normalizeCurrencyCode(data.currency) : 'INR',
+              status: data.status ?? 'completed',
+              note: data.note,
+              createdAt: parseFirestoreDate(data.createdAt),
+              syncStatus: 'synced' as const,
+            };
+          })
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
         await upsertRemoteSettlements(groupId, remoteSettlements);
         onDataUpdated();
@@ -246,7 +250,7 @@ class SyncService {
             userId: d.id,
             userName: data.userName ?? 'Member',
             role: data.role ?? 'member',
-            joinedAt: data.joinedAt?.toDate ? data.joinedAt.toDate() : new Date(),
+            joinedAt: parseFirestoreDate(data.joinedAt),
             imageUrl: data.imageUrl,
           };
         });
@@ -267,22 +271,23 @@ class SyncService {
       async (snap) => {
         const remoteBudgets: GroupBudget[] = snap.docs.map((d) => {
           const data = d.data();
+          const resolvedCreatedAt = parseFirestoreDate(data.createdAt);
           return {
             id: d.id,
             groupId,
             amount: data.amount ?? 0,
             currency: data.currency ? normalizeCurrencyCode(data.currency) : 'INR',
             periodType: data.periodType || 'monthly',
-            startDate: data.startDate?.toDate ? data.startDate.toDate() : new Date(),
-            endDate: data.endDate?.toDate ? data.endDate.toDate() : undefined,
+            startDate: parseFirestoreDate(data.startDate, resolvedCreatedAt),
+            endDate: parseOptionalFirestoreDate(data.endDate),
             categoryBudgets: Array.isArray(data.categoryBudgets) ? data.categoryBudgets : [],
             warningThresholds: Array.isArray(data.warningThresholds)
               ? data.warningThresholds
               : [75, 90, 100],
             createdBy: data.createdBy ?? '',
             updatedBy: data.updatedBy ?? undefined,
-            createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
-            updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate() : new Date(),
+            createdAt: resolvedCreatedAt,
+            updatedAt: parseFirestoreDate(data.updatedAt, resolvedCreatedAt),
             syncStatus: 'synced',
             isDeleted: Boolean(data.isDeleted),
           };

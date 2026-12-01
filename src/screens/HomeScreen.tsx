@@ -45,11 +45,15 @@ import {
   upsertRemoteExpenses,
   getAllUserExpensesLocal,
 } from '../repositories/expenseRepository';
-import { getGroupSettlementsLocal } from '../repositories/settlementRepository';
+import {
+  getGroupSettlementsLocal,
+  upsertRemoteSettlements,
+} from '../repositories/settlementRepository';
 import { syncService } from '../sync/syncService';
 import { syncQueue } from '../sync/syncQueue';
 import { networkMonitor } from '../sync/networkMonitor';
 import { getGroupExpenses } from '../services/expenses';
+import { getGroupSettlements } from '../services/settlements';
 import { calculateGroupSettlementsByCurrency } from '../utils/balanceCalculator';
 import { getGroupConversionsLocal } from '../repositories/conversionRepository';
 import { useAuth } from '../context/AuthContext';
@@ -243,10 +247,10 @@ const HomeScreen = ({ navigation }: any) => {
         Promise.all(
           groupsNeedingRemote.map(async (group) => {
             try {
-              const [remM, remE, localSets, conversions] = await Promise.all([
+              const [remM, remE, remS, conversions] = await Promise.all([
                 getGroupMembers(group.id),
                 getGroupExpenses(group.id),
-                getGroupSettlementsLocal(group.id),
+                getGroupSettlements(group.id),
                 getGroupConversionsLocal(group.id),
               ]);
               if (remM?.length) {
@@ -255,13 +259,23 @@ const HomeScreen = ({ navigation }: any) => {
               if (remE?.length) {
                 await upsertRemoteExpenses(group.id, remE);
               }
-              const updated = computeGroupStatus(group, remM, remE, localSets, conversions);
+              if (remS?.length) {
+                await upsertRemoteSettlements(group.id, remS);
+              }
+              const updated = computeGroupStatus(group, remM, remE, remS, conversions);
               setGroupSettlements((prev) => ({ ...prev, [group.id]: updated }));
             } catch {
               // Ignore remote hydration failures in background
             }
           })
-        ).catch(() => {});
+        )
+          .then(async () => {
+            if (user?.uid) {
+              const refreshedExps = await getAllUserExpensesLocal(user.uid).catch(() => null);
+              if (refreshedExps) setRecentExpenses(refreshedExps);
+            }
+          })
+          .catch(() => {});
       }
     },
     [user, computeGroupStatus]

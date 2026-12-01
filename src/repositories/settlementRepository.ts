@@ -5,6 +5,7 @@ import { syncQueue } from '../sync/syncQueue';
 import { dispatchNotificationEvent } from '../services/notificationService';
 import { formatCurrency, normalizeCurrencyCode, isValidFinancialAmount } from '../utils/currency';
 import { roundToCurrency } from '../utils/balanceCalculator';
+import { parseFirestoreDate } from '../utils/firestoreDate';
 
 export interface LocalSettlementRow {
   id: string;
@@ -191,7 +192,7 @@ export async function upsertRemoteSettlements(
       continue;
     }
 
-    const createdAtMs = remote.createdAt.getTime();
+    const createdAtMs = parseFirestoreDate(remote.createdAt).getTime();
     const remoteCurrency = remote.currency ? normalizeCurrencyCode(remote.currency) : 'INR';
 
     // Content-change check: skip SQLite write if all values are already identical
@@ -199,6 +200,7 @@ export async function upsertRemoteSettlements(
       local &&
       local.sync_status === 'synced' &&
       local.is_deleted === 0 &&
+      local.created_at === createdAtMs &&
       local.amount === remote.amount &&
       local.currency === remoteCurrency &&
       local.status === remote.status &&
@@ -218,6 +220,7 @@ export async function upsertRemoteSettlements(
         currency = excluded.currency,
         status = excluded.status,
         note = excluded.note,
+        created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         sync_status = 'synced',
         is_deleted = 0
