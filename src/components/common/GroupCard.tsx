@@ -10,11 +10,13 @@ export interface GroupSubBalance {
   memberName: string;
   amount: number;
   type: 'owes_you' | 'you_owe';
+  currency?: string;
 }
 
 interface GroupCardProps {
   group: Group;
   netBalance?: number;
+  balanceCurrency?: string;
   isSettled?: boolean;
   subBalances?: GroupSubBalance[];
   onPress: () => void;
@@ -61,6 +63,7 @@ const getGroupSmartIcon = (name: string) => {
 export const GroupCard: React.FC<GroupCardProps> = React.memo(({
   group,
   netBalance = 0,
+  balanceCurrency,
   isSettled = true,
   subBalances = [],
   onPress,
@@ -102,19 +105,48 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
   const SmartIcon = smartConfig?.icon;
   const initial = (group.name || '?').trim().charAt(0).toUpperCase();
 
-  const cardCurrency = group.currency || 'INR';
+  const cardCurrency = balanceCurrency || group.currency || 'INR';
+
+  const activeSubCurrencies = new Set(subBalances.map((s) => s.currency || cardCurrency));
+  const isMultiCurrency = activeSubCurrencies.size > 1;
+
+  // Collapse duplicate summary + member line when only one counterparty owes/is owed the exact net amount
+  const singleSub = !isPersonal && !isSettled && subBalances.length === 1 ? subBalances[0] : null;
+  const singleSubCurrency = singleSub ? (singleSub.currency || cardCurrency) : cardCurrency;
+  const isSingleCounterparty = Boolean(
+    singleSub &&
+      Math.abs(Math.abs(netBalance) - singleSub.amount) < 0.02 &&
+      singleSubCurrency === cardCurrency
+  );
 
   // Determine balance text & color
   let balanceText = isPersonal ? 'Personal tracker' : 'settled up';
   let balanceColor = colors.textMuted;
 
-  if (!isPersonal && !isSettled && Math.abs(netBalance) >= 0.01) {
-    if (netBalance > 0) {
-      balanceText = `you are owed ${formatCurrency(netBalance, cardCurrency)}`;
-      balanceColor = colors.income;
-    } else {
-      balanceText = `you owe ${formatCurrency(Math.abs(netBalance), cardCurrency)}`;
-      balanceColor = colors.expense;
+  if (!isPersonal && !isSettled) {
+    if (isSingleCounterparty && singleSub) {
+      const formattedAmt = formatCurrency(singleSub.amount, singleSubCurrency);
+      if (singleSub.type === 'owes_you') {
+        balanceText = `${singleSub.memberName} owes you ${formattedAmt}`;
+        balanceColor = colors.income;
+      } else {
+        balanceText = `You owe ${singleSub.memberName} ${formattedAmt}`;
+        balanceColor = colors.expense;
+      }
+    } else if (isMultiCurrency) {
+      balanceText = 'multiple currencies';
+      balanceColor = colors.textSecondary;
+    } else if (Math.abs(netBalance) >= 0.01) {
+      if (netBalance > 0) {
+        balanceText = `you are owed ${formatCurrency(netBalance, cardCurrency)}`;
+        balanceColor = colors.income;
+      } else {
+        balanceText = `you owe ${formatCurrency(Math.abs(netBalance), cardCurrency)}`;
+        balanceColor = colors.expense;
+      }
+    } else if (subBalances.length > 0) {
+      balanceText = 'open balances';
+      balanceColor = colors.textSecondary;
     }
   }
 
@@ -162,8 +194,8 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
           {balanceText}
         </Text>
 
-        {/* Sub-balances (Who owes what) */}
-        {!isSettled && subBalances.length > 0 && (
+        {/* Sub-balances (Shown when multiple counterparties or multiple currencies need breakdown) */}
+        {!isSettled && !isSingleCounterparty && subBalances.length > 0 && (
           <View style={styles.subBalancesList}>
             {subBalances.slice(0, 3).map((sub, idx) => {
               const isOwesYou = sub.type === 'owes_you';
@@ -173,7 +205,7 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
                     {isOwesYou ? `${sub.memberName} owes you ` : `You owe ${sub.memberName} `}
                   </Text>
                   <Text style={[isOwesYou ? styles.subAmountOwed : styles.subAmountOwe, { color: isOwesYou ? colors.income : colors.expense }]}>
-                    {formatCurrency(sub.amount, cardCurrency)}
+                    {formatCurrency(sub.amount, sub.currency || cardCurrency)}
                   </Text>
                 </Text>
               );

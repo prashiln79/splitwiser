@@ -21,7 +21,7 @@ import { shareService } from '../../services/shareService';
 
 export const COVER_SCROLL_DISTANCE = 140; // Scroll distance after which the cover body completely collapses
 
-export type TabKey = 'expenses' | 'settle' | 'balances' | 'total' | 'charts';
+export type TabKey = 'expenses' | 'settle' | 'balances' | 'total' | 'charts' | 'budget';
 
 export interface TabItem {
   key: TabKey;
@@ -35,6 +35,7 @@ export const TABS: TabItem[] = [
   { key: 'balances', label: 'Balances' },
   { key: 'total', label: 'Totals' },
   { key: 'charts', label: 'Charts', hasSparkle: true },
+  { key: 'budget', label: 'Budget' },
 ];
 
 export const PERSONAL_TABS: TabItem[] = [

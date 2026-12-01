@@ -66,6 +66,7 @@ import { Group } from '../types';
 
 interface GroupSettlementData {
   netBalance: number;
+  balanceCurrency: string;
   isSettled: boolean;
   subBalances: GroupSubBalance[];
   currencyTotals: Record<string, { owed: number; owes: number }>;
@@ -161,15 +162,17 @@ const HomeScreen = ({ navigation }: any) => {
 
             const primaryCurr = group.currency || user?.currency || 'INR';
             const primaryTotals = currencyTotals[primaryCurr];
-            const firstTotals = Object.values(currencyTotals)[0];
+            const firstCurrEntry = Object.entries(currencyTotals)[0];
+            const balanceCurrency = primaryTotals
+              ? primaryCurr
+              : firstCurrEntry?.[0] || primaryCurr;
             const netBalance = primaryTotals
               ? primaryTotals.owed - primaryTotals.owes
-              : firstTotals
-              ? firstTotals.owed - firstTotals.owes
+              : firstCurrEntry
+              ? firstCurrEntry[1].owed - firstCurrEntry[1].owes
               : 0;
-            const hasAnyOpenBalance = Object.values(currencyTotals).some(
-              (t) => Math.abs(t.owed - t.owes) >= 0.01
-            );
+            const hasAnyOpenBalance =
+              myOwedSettlements.length > 0 || myOwesSettlements.length > 0;
 
             const subBalances: GroupSubBalance[] = [];
             myOwedSettlements.forEach((s) => {
@@ -177,6 +180,7 @@ const HomeScreen = ({ navigation }: any) => {
                 memberName: s.fromUserName,
                 amount: s.amount,
                 type: 'owes_you',
+                currency: s.currency || group.currency || user?.currency || 'INR',
               });
             });
             myOwesSettlements.forEach((s) => {
@@ -184,17 +188,25 @@ const HomeScreen = ({ navigation }: any) => {
                 memberName: s.toUserName,
                 amount: s.amount,
                 type: 'you_owe',
+                currency: s.currency || group.currency || user?.currency || 'INR',
               });
             });
 
             results[group.id] = {
               netBalance,
+              balanceCurrency,
               isSettled: !hasAnyOpenBalance,
               subBalances,
               currencyTotals,
             };
           } catch {
-            results[group.id] = { netBalance: 0, isSettled: true, subBalances: [], currencyTotals: {} };
+            results[group.id] = {
+              netBalance: 0,
+              balanceCurrency: group.currency || user?.currency || 'INR',
+              isSettled: true,
+              subBalances: [],
+              currencyTotals: {},
+            };
           }
         })
       );
@@ -714,6 +726,7 @@ const HomeScreen = ({ navigation }: any) => {
               <GroupCard
                 group={item}
                 netBalance={status?.netBalance ?? 0}
+                balanceCurrency={status?.balanceCurrency}
                 isSettled={status?.isSettled ?? true}
                 subBalances={status?.subBalances ?? []}
                 onPress={() =>

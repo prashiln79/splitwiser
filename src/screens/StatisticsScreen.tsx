@@ -881,10 +881,15 @@ export const StatisticsScreen = ({ navigation }: any) => {
       <Modal
         visible={Boolean(drilldownModal)}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => setDrilldownModal(null)}
       >
         <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={() => setDrilldownModal(null)}
+          />
           <View style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, 20) }]}>
             <View style={styles.modalHeader}>
               <View style={{ flex: 1 }}>

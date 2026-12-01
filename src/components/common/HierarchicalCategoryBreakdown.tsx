@@ -328,7 +328,7 @@ export function HierarchicalCategoryBreakdown<T extends Expense = Expense>({
       <Modal
         visible={Boolean(drilldownState)}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => setDrilldownState(null)}
       >
         <View style={styles.modalOverlay}>

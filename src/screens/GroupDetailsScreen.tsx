@@ -70,11 +70,7 @@ import {
 import { filterGroupExpenses } from '../utils/expenseSearch';
 import { getGroupConversionsLocal } from '../repositories/conversionRepository';
 import { getGroupBudgetLocal } from '../repositories/budgetRepository';
-import {
-  calculateGroupBudgetStatus,
-  canUserManageGroupBudget,
-} from '../utils/budgetCalculator';
-import { GroupBudgetCard } from '../components/budget/GroupBudgetCard';
+import { GroupBudgetPanel } from '../components/budget/GroupBudgetPanel';
 import { CurrencyConversionModal } from '../components/currency/CurrencyConversionModal';
 import { useAuth } from '../context/AuthContext';
 import { useAppTheme, ThemeColors } from '../theme';
@@ -162,6 +158,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [recordedSettlements, setRecordedSettlements] = useState<Settlement[]>([]);
   const [recordedConversions, setRecordedConversions] = useState<CurrencyConversionRecord[]>([]);
   const [groupBudget, setGroupBudget] = useState<GroupBudget | null>(null);
+  const [budgetSetupVisible, setBudgetSetupVisible] = useState(false);
   const [conversionModalVisible, setConversionModalVisible] = useState(false);
   const [settleCurrency, setSettleCurrency] = useState<string>('INR');
   const [settlements, setSettlements] = useState<OptimizedSettlement[]>([]);
@@ -944,18 +941,6 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
 
   const hasCover = Boolean(group?.coverPhoto?.imageUrl?.trim() || group?.bannerUrl?.trim());
 
-  const canManageBudget = useMemo(
-    () => canUserManageGroupBudget(group, members, user?.uid),
-    [group, members, user?.uid]
-  );
-
-  const budgetSummary = useMemo(() => {
-    if (!group || isPersonal || !groupBudget) return null;
-    return calculateGroupBudgetStatus(groupBudget, expenses, new Date(), recordedConversions, {
-      isPersonalGroup: false,
-    });
-  }, [group, isPersonal, groupBudget, expenses, recordedConversions]);
-
   // Shared scrollable cover header with inline navigation pill tabs
   const renderSharedHeader = () => (
     <GroupCoverHeader
@@ -1034,21 +1019,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         style={{ flex: 1 }}
         data={filteredExpenses}
         keyExtractor={(item) => item.id}
-        ListHeaderComponent={
-          <>
-            {renderSharedHeader()}
-            {Boolean(group && !isPersonal) && !isSearching && (budgetSummary || canManageBudget.allowed) && (
-              <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
-                <GroupBudgetCard
-                  summary={budgetSummary}
-                  canConfigure={canManageBudget.allowed}
-                  onPress={() => navigation.navigate('GroupBudget', { groupId })}
-                  onPressSetup={() => navigation.navigate('GroupBudget', { groupId, openSetup: true })}
-                />
-              </View>
-            )}
-          </>
-        }
+        ListHeaderComponent={renderSharedHeader}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.pageScrollContent,
@@ -1558,6 +1529,52 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     );
   };
 
+  // Section 5: Budget (Shared group budget dashboard & setup)
+  const renderBudgetSection = () => {
+    return (
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={[
+          styles.pageScrollContent,
+          {
+            paddingBottom: Math.max(insets.bottom + 90, 110),
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+          { useNativeDriver }
+        )}
+        scrollEventThrottle={16}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={onRefresh}
+            colors={['#059669']}
+            tintColor="#059669"
+          />
+        }
+      >
+        {renderSharedHeader()}
+        <View style={styles.tabBodyContent}>
+          <GroupBudgetPanel
+            groupId={groupId}
+            group={group}
+            members={members}
+            expenses={expenses}
+            conversions={recordedConversions}
+            budget={groupBudget}
+            setupVisible={budgetSetupVisible}
+            onOpenSetup={() => setBudgetSetupVisible(true)}
+            onCloseSetup={() => setBudgetSetupVisible(false)}
+            onBudgetChanged={loadLocalData}
+            onSelectExpense={(exp) => setSelectedExpense(exp)}
+          />
+        </View>
+      </ScrollView>
+    );
+  };
+
   // Section 3: Balances
   const renderBalancesSection = () => {
     return (
@@ -1871,6 +1888,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
               {activeTabIndex === 2 && renderBalancesSection()}
               {activeTabIndex === 3 && renderTotalSection()}
               {activeTabIndex === 4 && renderChartsSection()}
+              {activeTabIndex === 5 && renderBudgetSection()}
             </>
           )}
         </View>
