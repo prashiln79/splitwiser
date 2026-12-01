@@ -62,12 +62,15 @@ import { GroupCard, GroupSubBalance } from '../components/common/GroupCard';
 import { HomeScreenSkeleton } from '../components/common/Skeleton';
 import { QuickActions } from '../components/home/QuickActions';
 import { ActivityFeed, FeedExpense } from '../components/home/ActivityFeed';
+import { partitionHomeGroups } from '../utils/homeGroupVisibility';
 import { Group } from '../types';
 
 interface GroupSettlementData {
   netBalance: number;
   balanceCurrency: string;
   isSettled: boolean;
+  hasActivity: boolean;
+  isLoaded: boolean;
   subBalances: GroupSubBalance[];
   currencyTotals: Record<string, { owed: number; owes: number }>;
 }
@@ -93,117 +96,139 @@ const HomeScreen = ({ navigation }: any) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectGroupModalVisible, setSelectGroupModalVisible] = useState(false);
 
-  const displayedGroups = useMemo(() => {
-    if (!searchQuery.trim()) return groups;
-    return groups.filter((g) =>
-      g.name.toLowerCase().includes(searchQuery.trim().toLowerCase())
-    );
-  }, [groups, searchQuery]);
-
   // ── Settlement status per group ───────────────────────────────────────────
+  const computeGroupStatus = useCallback(
+    (
+      group: Group,
+      rawMembers: Awaited<ReturnType<typeof getLocalGroupMembers>>,
+      expenses: Awaited<ReturnType<typeof getGroupExpensesLocal>>,
+      recordedSets: Awaited<ReturnType<typeof getGroupSettlementsLocal>>,
+      conversions: Awaited<ReturnType<typeof getGroupConversionsLocal>>
+    ): GroupSettlementData => {
+      if (!user) {
+        return {
+          netBalance: 0,
+          balanceCurrency: group.currency || 'INR',
+          isSettled: true,
+          hasActivity: false,
+          isLoaded: true,
+          subBalances: [],
+          currencyTotals: {},
+        };
+      }
+
+      const members =
+        user.uid && user.name
+          ? rawMembers.map((m) => (m.userId === user.uid ? { ...m, userName: user.name } : m))
+          : rawMembers;
+
+      const hasActivity =
+        expenses.some((e) => !e.isDeleted) || recordedSets.some((s) => !s.isDeleted);
+
+      const settlementsByCurr = calculateGroupSettlementsByCurrency(
+        expenses,
+        members,
+        recordedSets,
+        group.settings?.simplifyDebts ?? true,
+        conversions
+      );
+      const allSettlements = Array.from(settlementsByCurr.values()).flat();
+      const myOwesSettlements = allSettlements.filter(
+        (s) => s.fromUserId === user.uid && s.amount > 0.01
+      );
+      const myOwedSettlements = allSettlements.filter(
+        (s) => s.toUserId === user.uid && s.amount > 0.01
+      );
+
+      const currencyTotals: Record<string, { owed: number; owes: number }> = {};
+      myOwedSettlements.forEach((s) => {
+        const curr = s.currency || group.currency || user.currency || 'INR';
+        if (!currencyTotals[curr]) currencyTotals[curr] = { owed: 0, owes: 0 };
+        currencyTotals[curr].owed += s.amount;
+      });
+      myOwesSettlements.forEach((s) => {
+        const curr = s.currency || group.currency || user.currency || 'INR';
+        if (!currencyTotals[curr]) currencyTotals[curr] = { owed: 0, owes: 0 };
+        currencyTotals[curr].owes += s.amount;
+      });
+
+      const primaryCurr = group.currency || user.currency || 'INR';
+      const primaryTotals = currencyTotals[primaryCurr];
+      const firstCurrEntry = Object.entries(currencyTotals)[0];
+      const balanceCurrency = primaryTotals ? primaryCurr : firstCurrEntry?.[0] || primaryCurr;
+      const netBalance = primaryTotals
+        ? primaryTotals.owed - primaryTotals.owes
+        : firstCurrEntry
+        ? firstCurrEntry[1].owed - firstCurrEntry[1].owes
+        : 0;
+      const hasAnyOpenBalance = myOwedSettlements.length > 0 || myOwesSettlements.length > 0;
+
+      const subBalances: GroupSubBalance[] = [];
+      myOwedSettlements.forEach((s) => {
+        subBalances.push({
+          memberName: s.fromUserName,
+          amount: s.amount,
+          type: 'owes_you',
+          currency: s.currency || group.currency || user.currency || 'INR',
+        });
+      });
+      myOwesSettlements.forEach((s) => {
+        subBalances.push({
+          memberName: s.toUserName,
+          amount: s.amount,
+          type: 'you_owe',
+          currency: s.currency || group.currency || user.currency || 'INR',
+        });
+      });
+
+      return {
+        netBalance,
+        balanceCurrency,
+        isSettled: !hasAnyOpenBalance,
+        hasActivity,
+        isLoaded: true,
+        subBalances,
+        currencyTotals,
+      };
+    },
+    [user]
+  );
+
   const refreshSettlements = useCallback(
     async (groupList: Group[]) => {
       if (!user) return;
       const results: Record<string, GroupSettlementData> = {};
+      const groupsNeedingRemote: Group[] = [];
 
+      // 1. Compute local SQLite settlements immediately so HomeScreen renders without blinking settled states
       await Promise.all(
         groupList.map(async (group) => {
           try {
-            // First check local SQLite
-            let members = await getLocalGroupMembers(group.id);
-            let expenses = await getGroupExpensesLocal(group.id);
-            let recordedSets = await getGroupSettlementsLocal(group.id);
-            const conversions = await getGroupConversionsLocal(group.id);
+            const [members, expenses, recordedSets, conversions] = await Promise.all([
+              getLocalGroupMembers(group.id),
+              getGroupExpensesLocal(group.id),
+              getGroupSettlementsLocal(group.id),
+              getGroupConversionsLocal(group.id),
+            ]);
 
-            // If empty and online, fetch from remote and persist immediately to SQLite
             if (members.length === 0 && networkMonitor.isCurrentlyOnline()) {
-              const [remM, remE] = await Promise.all([
-                getGroupMembers(group.id),
-                getGroupExpenses(group.id),
-              ]);
-              if (remM?.length) {
-                await upsertRemoteMembers(group.id, remM);
-              }
-              if (remE?.length) {
-                await upsertRemoteExpenses(group.id, remE);
-              }
-              members = remM;
-              expenses = remE;
+              groupsNeedingRemote.push(group);
             }
 
-            if (user?.uid && user?.name) {
-              members = members.map((m) =>
-                m.userId === user.uid ? { ...m, userName: user.name } : m
-              );
-            }
-
-            const settlementsByCurr = calculateGroupSettlementsByCurrency(
-              expenses,
+            results[group.id] = computeGroupStatus(
+              group,
               members,
+              expenses,
               recordedSets,
-              group.settings?.simplifyDebts ?? true,
               conversions
             );
-            const allSettlements = Array.from(settlementsByCurr.values()).flat();
-            const myOwesSettlements = allSettlements.filter((s) => s.fromUserId === user.uid && s.amount > 0.01);
-            const myOwedSettlements = allSettlements.filter((s) => s.toUserId === user.uid && s.amount > 0.01);
-
-            const currencyTotals: Record<string, { owed: number; owes: number }> = {};
-            myOwedSettlements.forEach((s) => {
-              const curr = s.currency || group.currency || user?.currency || 'INR';
-              if (!currencyTotals[curr]) currencyTotals[curr] = { owed: 0, owes: 0 };
-              currencyTotals[curr].owed += s.amount;
-            });
-            myOwesSettlements.forEach((s) => {
-              const curr = s.currency || group.currency || user?.currency || 'INR';
-              if (!currencyTotals[curr]) currencyTotals[curr] = { owed: 0, owes: 0 };
-              currencyTotals[curr].owes += s.amount;
-            });
-
-            const primaryCurr = group.currency || user?.currency || 'INR';
-            const primaryTotals = currencyTotals[primaryCurr];
-            const firstCurrEntry = Object.entries(currencyTotals)[0];
-            const balanceCurrency = primaryTotals
-              ? primaryCurr
-              : firstCurrEntry?.[0] || primaryCurr;
-            const netBalance = primaryTotals
-              ? primaryTotals.owed - primaryTotals.owes
-              : firstCurrEntry
-              ? firstCurrEntry[1].owed - firstCurrEntry[1].owes
-              : 0;
-            const hasAnyOpenBalance =
-              myOwedSettlements.length > 0 || myOwesSettlements.length > 0;
-
-            const subBalances: GroupSubBalance[] = [];
-            myOwedSettlements.forEach((s) => {
-              subBalances.push({
-                memberName: s.fromUserName,
-                amount: s.amount,
-                type: 'owes_you',
-                currency: s.currency || group.currency || user?.currency || 'INR',
-              });
-            });
-            myOwesSettlements.forEach((s) => {
-              subBalances.push({
-                memberName: s.toUserName,
-                amount: s.amount,
-                type: 'you_owe',
-                currency: s.currency || group.currency || user?.currency || 'INR',
-              });
-            });
-
-            results[group.id] = {
-              netBalance,
-              balanceCurrency,
-              isSettled: !hasAnyOpenBalance,
-              subBalances,
-              currencyTotals,
-            };
           } catch {
             results[group.id] = {
               netBalance: 0,
-              balanceCurrency: group.currency || user?.currency || 'INR',
+              balanceCurrency: group.currency || user.currency || 'INR',
               isSettled: true,
+              hasActivity: false,
+              isLoaded: true,
               subBalances: [],
               currencyTotals: {},
             };
@@ -212,8 +237,34 @@ const HomeScreen = ({ navigation }: any) => {
       );
 
       setGroupSettlements(results);
+
+      // 2. Hydrate un-cached groups from remote in background without blocking initial render
+      if (groupsNeedingRemote.length > 0 && networkMonitor.isCurrentlyOnline()) {
+        Promise.all(
+          groupsNeedingRemote.map(async (group) => {
+            try {
+              const [remM, remE, localSets, conversions] = await Promise.all([
+                getGroupMembers(group.id),
+                getGroupExpenses(group.id),
+                getGroupSettlementsLocal(group.id),
+                getGroupConversionsLocal(group.id),
+              ]);
+              if (remM?.length) {
+                await upsertRemoteMembers(group.id, remM);
+              }
+              if (remE?.length) {
+                await upsertRemoteExpenses(group.id, remE);
+              }
+              const updated = computeGroupStatus(group, remM, remE, localSets, conversions);
+              setGroupSettlements((prev) => ({ ...prev, [group.id]: updated }));
+            } catch {
+              // Ignore remote hydration failures in background
+            }
+          })
+        ).catch(() => {});
+      }
     },
-    [user]
+    [user, computeGroupStatus]
   );
 
   // ── Instant Local Load + Real-time sync to groups & recent activity ─────────
@@ -234,10 +285,11 @@ const HomeScreen = ({ navigation }: any) => {
         getLocalGroups(user.uid),
         getAllUserExpensesLocal(user.uid),
       ]);
-      setGroups(local || []);
+      const localList = local || [];
+      setGroups(localList);
       setRecentExpenses(exps || []);
+      await refreshSettlements(localList);
       setIsLoading(false);
-      refreshSettlements(local || []);
     } catch (e) {
       console.warn('[HomeScreen] load error:', e);
       setIsLoading(false);
@@ -370,39 +422,22 @@ const HomeScreen = ({ navigation }: any) => {
   // Toggle for viewing settled (hidden) groups
   const [showHiddenSettled, setShowHiddenSettled] = useState(false);
 
-  // Partition displayed groups into active (unsettled or recent < 7 days old) and hidden settled
-  const { unsettledGroups, settledGroups } = useMemo(() => {
-    const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-    const now = Date.now();
-    const active: Group[] = [];
-    const settledHidden: Group[] = [];
+  // Partition groups into active vs settled-hidden using shared deterministic visibility rules
+  const { unsettledGroups, settledGroups, visibleGroups } = useMemo(
+    () =>
+      partitionHomeGroups(groups, groupSettlements, {
+        searchQuery,
+        showHiddenSettled,
+      }),
+    [groups, groupSettlements, searchQuery, showHiddenSettled]
+  );
 
-    displayedGroups.forEach((g) => {
-      const status = groupSettlements[g.id];
-      const isSettled = !status || status.isSettled;
-      const createdAtMs = g.createdAt
-        ? g.createdAt instanceof Date
-          ? g.createdAt.getTime()
-          : new Date(g.createdAt).getTime()
-        : now;
-      const isRecent = now - createdAtMs < ONE_WEEK_MS;
-
-      // Don't hide week-old / newly added groups even if settled
-      if (!isSettled || isRecent) {
-        active.push(g);
-      } else {
-        settledHidden.push(g);
-      }
-    });
-    return { unsettledGroups: active, settledGroups: settledHidden };
-  }, [displayedGroups, groupSettlements]);
-
-  // When searching, show all matches. Otherwise, hide settled groups by default.
-  const visibleGroups = useMemo(() => {
-    if (searchQuery.trim()) return displayedGroups;
-    if (showHiddenSettled) return [...unsettledGroups, ...settledGroups];
-    return unsettledGroups;
-  }, [displayedGroups, searchQuery, showHiddenSettled, unsettledGroups, settledGroups]);
+  // Automatically reset toggle when no settled groups remain
+  useEffect(() => {
+    if (settledGroups.length === 0 && showHiddenSettled) {
+      setShowHiddenSettled(false);
+    }
+  }, [settledGroups.length, showHiddenSettled]);
 
   const handleAddExpenseClick = () => {
     if (Platform.OS !== 'web') {
@@ -468,7 +503,13 @@ const HomeScreen = ({ navigation }: any) => {
     );
   };
 
-  const isAllSettledUp = totalOwed <= 0.01 && totalOwes <= 0.01;
+  const isAllSettledUp = useMemo(() => {
+    const currenciesClear = overallCurrencyBalances.every(
+      (c) => c.totalOwed <= 0.01 && c.totalOwes <= 0.01
+    );
+    const groupsClear = Object.values(groupSettlements).every((s) => s.isSettled);
+    return currenciesClear && groupsClear;
+  }, [overallCurrencyBalances, groupSettlements]);
 
   const renderFooter = () => (
     <View style={styles.footerContainer}>
@@ -535,8 +576,38 @@ const HomeScreen = ({ navigation }: any) => {
   );
 
   const renderEmptyState = () => {
-    // If user has groups, but all of them are settled & hidden:
-    if (groups.length > 0) {
+    // 1. Search active with no matching groups (must come before settled check)
+    if (searchQuery.trim().length > 0) {
+      return (
+        <View style={styles.settledAllHiddenContainer}>
+          <View
+            style={[
+              styles.emptyIllustrationCircle,
+              {
+                backgroundColor: isDark ? 'rgba(107, 114, 128, 0.14)' : colors.surfaceSecondary,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Search size={42} color={colors.textMuted} strokeWidth={1.8} />
+          </View>
+          <Text style={styles.settledIllustrationTitle}>No matching groups</Text>
+          <Text style={styles.settledIllustrationSubtitle}>
+            No groups matched "{searchQuery.trim()}".
+          </Text>
+          <TouchableOpacity
+            style={[styles.createGroupFooterBtn, { marginTop: 16 }]}
+            onPress={() => setSearchQuery('')}
+            activeOpacity={0.75}
+          >
+            <Text style={styles.createGroupFooterText}>Clear search</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    // 2. User has groups, and all of them are settled & hidden:
+    if (groups.length > 0 && settledGroups.length > 0) {
       return (
         <View style={styles.settledAllHiddenContainer}>
           <Image
