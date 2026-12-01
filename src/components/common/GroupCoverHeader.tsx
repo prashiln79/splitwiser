@@ -11,12 +11,13 @@ import {
   Share,
   TextInput,
 } from 'react-native';
-import { ArrowLeft, Settings, Camera, Gem, Share2, Users, Wallet, Search, X } from 'lucide-react-native';
+import { ArrowLeft, Settings, Camera, Gem, Share2, Users, Wallet, Search, X, Target } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../theme';
-import { Group, OptimizedSettlement } from '../../types';
+import { Group, GroupBudgetStatusSummary, OptimizedSettlement } from '../../types';
 import { formatCurrency } from '../../utils/currency';
+import { formatGroupBudgetLine } from '../../utils/budgetCalculator';
 import { shareService } from '../../services/shareService';
 
 export const COVER_SCROLL_DISTANCE = 140; // Scroll distance after which the cover body completely collapses
@@ -55,6 +56,8 @@ export interface GroupCoverHeaderProps {
   currentUserId?: string;
   onShareCode?: () => void;
   isPersonal?: boolean;
+  budgetSummary?: GroupBudgetStatusSummary | null;
+  onPressBudget?: () => void;
   children?: React.ReactNode;
 }
 
@@ -69,6 +72,8 @@ export const GroupCoverHeader: React.FC<GroupCoverHeaderProps> = ({
   currentUserId = '',
   onShareCode,
   isPersonal,
+  budgetSummary = null,
+  onPressBudget,
   children,
 }) => {
   const insets = useSafeAreaInsets();
@@ -168,6 +173,11 @@ export const GroupCoverHeader: React.FC<GroupCoverHeaderProps> = ({
   const groupDisplayName = group?.name || initialGroupName || 'Group';
   const [headerHeight, setHeaderHeight] = useState<number>(0);
 
+  const budgetLine = useMemo(
+    () => (isPersonalGroup ? null : formatGroupBudgetLine(budgetSummary)),
+    [isPersonalGroup, budgetSummary]
+  );
+
   return (
     <View
       onLayout={(e) => {
@@ -221,7 +231,7 @@ export const GroupCoverHeader: React.FC<GroupCoverHeaderProps> = ({
         </Text>
 
         {/* Member Count & Group Join Code in one row */}
-        <View style={[styles.metaRow, (!balanceSummary || isPersonalGroup) && { marginBottom: 16 }]}>
+        <View style={[styles.metaRow, ((!balanceSummary && !budgetLine) || isPersonalGroup) && { marginBottom: 16 }]}>
           {isPersonalGroup ? (
             <View style={styles.memberCountContainer}>
               <Wallet
@@ -380,7 +390,7 @@ export const GroupCoverHeader: React.FC<GroupCoverHeaderProps> = ({
             })}
           </View>
         ) : balanceSummary ? (
-          <View style={styles.balanceRow}>
+          <View style={[styles.balanceRow, budgetLine && { marginBottom: 6 }]}>
             {balanceSummary.text ? (
               <Text
                 style={[
@@ -416,6 +426,83 @@ export const GroupCoverHeader: React.FC<GroupCoverHeaderProps> = ({
             )}
           </View>
         ) : null)}
+
+        {/* Group Budget Summary Pill (when an active budget is configured) */}
+        {!isPersonalGroup && budgetLine && (
+          <TouchableOpacity
+            style={[
+              styles.budgetBadge,
+              hasCover
+                ? styles.budgetBadgeDark
+                : {
+                    backgroundColor:
+                      budgetLine.status === 'over'
+                        ? isDark
+                          ? 'rgba(239, 68, 68, 0.16)'
+                          : '#FEF2F2'
+                        : budgetLine.status === 'approaching' || budgetLine.status === 'reached'
+                        ? isDark
+                          ? 'rgba(245, 158, 11, 0.16)'
+                          : '#FFFBEB'
+                        : isDark
+                        ? colors.surfaceSecondary
+                        : '#F3F4F6',
+                    borderColor:
+                      budgetLine.status === 'over'
+                        ? isDark
+                          ? 'rgba(239, 68, 68, 0.35)'
+                          : '#FECACA'
+                        : budgetLine.status === 'approaching' || budgetLine.status === 'reached'
+                        ? isDark
+                          ? 'rgba(245, 158, 11, 0.3)'
+                          : '#FDE68A'
+                        : colors.border,
+                  },
+            ]}
+            onPress={onPressBudget}
+            disabled={!onPressBudget}
+            activeOpacity={0.75}
+            accessibilityRole={onPressBudget ? 'button' : 'text'}
+            accessibilityLabel={budgetLine.text}
+          >
+            <Target
+              size={12}
+              color={
+                hasCover
+                  ? budgetLine.status === 'over'
+                    ? '#FCA5A5'
+                    : '#FFFFFF'
+                  : budgetLine.status === 'over'
+                  ? colors.expense
+                  : budgetLine.status === 'approaching' || budgetLine.status === 'reached'
+                  ? '#D97706'
+                  : colors.primary
+              }
+              strokeWidth={2.3}
+            />
+            <Text
+              style={[
+                styles.budgetBadgeText,
+                hasCover
+                  ? [
+                      styles.budgetBadgeTextDark,
+                      budgetLine.status === 'over' && { color: '#FECACA' },
+                    ]
+                  : {
+                      color:
+                        budgetLine.status === 'over'
+                          ? colors.expense
+                          : budgetLine.status === 'approaching' || budgetLine.status === 'reached'
+                          ? '#B45309'
+                          : colors.textSecondary,
+                    },
+              ]}
+              numberOfLines={1}
+            >
+              {budgetLine.text}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Optional Children (Inline Navigation Pill Tabs) */}
@@ -954,6 +1041,33 @@ const styles = StyleSheet.create({
   },
   balanceAmountNegativeLight: {
     color: '#DC2626',
+  },
+  budgetBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 4.5,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 14,
+    maxWidth: '100%',
+  },
+  budgetBadgeDark: {
+    backgroundColor: 'rgba(0, 0, 0, 0.42)',
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+  },
+  budgetBadgeText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  budgetBadgeTextDark: {
+    color: '#FFFFFF',
+    textShadowColor: 'rgba(0, 0, 0, 0.65)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
   },
 
   // Top Bar Styles

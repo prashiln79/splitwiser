@@ -49,6 +49,29 @@ function mapFirestoreDocToGroup(id: string, data: Record<string, any>): Group {
   };
 }
 
+function mapFirestoreDocToBudget(id: string, groupId: string, data: Record<string, any>): GroupBudget {
+  const resolvedCreatedAt = parseFirestoreDate(data.createdAt);
+  return {
+    id,
+    groupId,
+    amount: data.amount ?? 0,
+    currency: data.currency ? normalizeCurrencyCode(data.currency) : 'INR',
+    periodType: data.periodType || 'monthly',
+    startDate: parseFirestoreDate(data.startDate, resolvedCreatedAt),
+    endDate: parseOptionalFirestoreDate(data.endDate),
+    categoryBudgets: Array.isArray(data.categoryBudgets) ? data.categoryBudgets : [],
+    warningThresholds: Array.isArray(data.warningThresholds)
+      ? data.warningThresholds
+      : [75, 90, 100],
+    createdBy: data.createdBy ?? '',
+    updatedBy: data.updatedBy ?? undefined,
+    createdAt: resolvedCreatedAt,
+    updatedAt: parseFirestoreDate(data.updatedAt, resolvedCreatedAt),
+    syncStatus: 'synced',
+    isDeleted: Boolean(data.isDeleted),
+  };
+}
+
 class SyncService {
   private activeGroupUnsubscribers: Map<string, Unsubscribe[]> = new Map();
   private userGroupsUnsubscribe: Unsubscribe | null = null;
@@ -269,29 +292,9 @@ class SyncService {
     const unsubBudgets = onSnapshot(
       budgetsCol,
       async (snap) => {
-        const remoteBudgets: GroupBudget[] = snap.docs.map((d) => {
-          const data = d.data();
-          const resolvedCreatedAt = parseFirestoreDate(data.createdAt);
-          return {
-            id: d.id,
-            groupId,
-            amount: data.amount ?? 0,
-            currency: data.currency ? normalizeCurrencyCode(data.currency) : 'INR',
-            periodType: data.periodType || 'monthly',
-            startDate: parseFirestoreDate(data.startDate, resolvedCreatedAt),
-            endDate: parseOptionalFirestoreDate(data.endDate),
-            categoryBudgets: Array.isArray(data.categoryBudgets) ? data.categoryBudgets : [],
-            warningThresholds: Array.isArray(data.warningThresholds)
-              ? data.warningThresholds
-              : [75, 90, 100],
-            createdBy: data.createdBy ?? '',
-            updatedBy: data.updatedBy ?? undefined,
-            createdAt: resolvedCreatedAt,
-            updatedAt: parseFirestoreDate(data.updatedAt, resolvedCreatedAt),
-            syncStatus: 'synced',
-            isDeleted: Boolean(data.isDeleted),
-          };
-        });
+        const remoteBudgets: GroupBudget[] = snap.docs.map((d) =>
+          mapFirestoreDocToBudget(d.id, groupId, d.data())
+        );
 
         await upsertRemoteBudgets(groupId, remoteBudgets);
         onDataUpdated();
@@ -444,6 +447,24 @@ class SyncService {
       await upsertRemoteGroups(remoteGroups, userId);
     } catch (e) {
       console.warn('[SyncService] sweepDeletedGroups failed:', e);
+    }
+  }
+
+  /**
+   * Fetches and caches remote group budgets for a group on demand (e.g. cold-start login).
+   */
+  public async syncGroupBudgets(groupId: string): Promise<GroupBudget[]> {
+    if (!networkMonitor.isCurrentlyOnline()) return [];
+    try {
+      const budgetsCol = collection(db, 'splitwiser', 'data', 'groups', groupId, 'budgets');
+      const snap = await getDocs(budgetsCol);
+      const remoteBudgets = snap.docs.map((d) =>
+        mapFirestoreDocToBudget(d.id, groupId, d.data())
+      );
+      await upsertRemoteBudgets(groupId, remoteBudgets);
+      return remoteBudgets.filter((b) => !b.isDeleted);
+    } catch {
+      return [];
     }
   }
 }

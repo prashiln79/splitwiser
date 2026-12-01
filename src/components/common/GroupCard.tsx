@@ -2,8 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, StyleSheet, Pressable, Image } from 'react-native';
 import { Home, Plane, Utensils, Heart, Briefcase, Users, Wallet } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
-import { Group } from '../../types';
+import { Group, GroupBudgetStatusSummary } from '../../types';
 import { formatCurrency } from '../../utils/currency';
+import { formatGroupBudgetLine } from '../../utils/budgetCalculator';
 import { useAppTheme, ThemeColors } from '../../theme';
 
 export interface GroupSubBalance {
@@ -19,6 +20,7 @@ interface GroupCardProps {
   balanceCurrency?: string;
   isSettled?: boolean;
   subBalances?: GroupSubBalance[];
+  budgetSummary?: GroupBudgetStatusSummary | null;
   onPress: () => void;
 }
 
@@ -66,6 +68,7 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
   balanceCurrency,
   isSettled = true,
   subBalances = [],
+  budgetSummary = null,
   onPress,
 }) => {
   const { colors, isDark } = useAppTheme();
@@ -150,6 +153,18 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
     }
   }
 
+  const budgetLine = useMemo(
+    () => (isPersonal ? null : formatGroupBudgetLine(budgetSummary)),
+    [isPersonal, budgetSummary]
+  );
+
+  const budgetColor =
+    budgetLine?.status === 'over'
+      ? colors.expense
+      : budgetLine?.status === 'approaching' || budgetLine?.status === 'reached'
+      ? '#D97706'
+      : colors.textSecondary;
+
   return (
     <Pressable
       style={({ pressed }) => [
@@ -162,7 +177,11 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
       ]}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={`Group ${group.name}. ${balanceText}`}
+      accessibilityLabel={
+        budgetLine
+          ? `Group ${group.name}. ${balanceText}. ${budgetLine.text}`
+          : `Group ${group.name}. ${balanceText}`
+      }
     >
       {/* Rounded Rect Avatar / Thumbnail */}
       {hasValidImage ? (
@@ -193,6 +212,13 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
         <Text style={[styles.balanceText, { color: balanceColor }]} numberOfLines={1}>
           {balanceText}
         </Text>
+
+        {/* Budget Status Line (when an active shared group budget is configured) */}
+        {budgetLine && (
+          <Text style={[styles.budgetText, { color: budgetColor }]} numberOfLines={1}>
+            {budgetLine.text}
+          </Text>
+        )}
 
         {/* Sub-balances (Shown when multiple counterparties or multiple currencies need breakdown) */}
         {!isSettled && !isSingleCounterparty && subBalances.length > 0 && (
@@ -264,6 +290,13 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       fontSize: 14,
       lineHeight: 20,
       fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    budgetText: {
+      fontSize: 12.5,
+      lineHeight: 18,
+      fontWeight: '500',
+      marginTop: 2,
       fontVariant: ['tabular-nums'],
     },
     subBalancesList: {

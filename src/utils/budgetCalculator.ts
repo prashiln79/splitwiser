@@ -14,6 +14,7 @@ import {
   OtherCurrencySpending,
 } from '../types';
 import {
+  formatCurrency,
   fromMinorUnit,
   isValidFinancialAmount,
   normalizeCurrencyCode,
@@ -86,6 +87,37 @@ function toIsoDateStr(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+export interface BudgetLineSummary {
+  text: string;
+  status: BudgetHealthStatus;
+}
+
+/**
+ * Formats a compact single-line budget status summary (remaining-first)
+ * shared across Home screen cards and Group Details header.
+ */
+export function formatGroupBudgetLine(
+  summary?: GroupBudgetStatusSummary | null
+): BudgetLineSummary | null {
+  if (!summary) return null;
+  if (summary.status === 'over') {
+    return {
+      text: `Over budget by ${formatCurrency(summary.overBudgetAmount, summary.currency)}`,
+      status: summary.status,
+    };
+  }
+  if (summary.status === 'reached') {
+    return {
+      text: `Budget reached (${formatCurrency(summary.budgetAmount, summary.currency)})`,
+      status: summary.status,
+    };
+  }
+  return {
+    text: `Budget: ${formatCurrency(Math.max(0, summary.remainingAmount), summary.currency)} left of ${formatCurrency(summary.budgetAmount, summary.currency)}`,
+    status: summary.status,
+  };
 }
 
 /**

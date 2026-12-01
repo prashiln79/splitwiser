@@ -5,6 +5,7 @@ import {
   calculateGroupBudgetStatus,
   canUserManageGroupBudget,
   DEFAULT_BUDGET_WARNING_THRESHOLDS,
+  formatGroupBudgetLine,
   getBudgetPeriodWindow,
   getCompletedBudgetPeriods,
   validateBudgetInput,
@@ -546,6 +547,46 @@ test('16. Threshold alerts cross at 75%, 90%, 100% cleanly & Statistics/GroupDet
   assert.ok(!addExpSrc.includes('await evaluateGroupBudgetAlerts'), 'Budget alerts never block saving expenses');
   assert.ok(statsSrc.includes("filterType !== 'personal' && sharedBudgetRows.length > 0"), 'Statistics shows shared budgets separately from personal scope');
   assert.ok(!alertSrc.includes('sendPushNotification'), 'Budget alerts never invoke remote FCM push notifications');
+});
+
+// 17. Shared remaining-first budget text helper & Home/Group header wiring
+test('17. formatGroupBudgetLine formats remaining, reached, and over-budget text cleanly for Home & Group headers', () => {
+  assert.strictEqual(formatGroupBudgetLine(null), null);
+
+  const budget = makeBudget({ amount: 50000, currency: 'INR' });
+  const within = calculateGroupBudgetStatus(
+    budget,
+    [makeExpense({ id: 'b1', amount: 32500 })],
+    APRIL_REF
+  );
+  const withinLine = formatGroupBudgetLine(within);
+  assert.strictEqual(withinLine?.status, 'within');
+  assert.ok(withinLine?.text.includes('left of'), `Expected remaining-first text, got "${withinLine?.text}"`);
+  assert.ok(withinLine?.text.includes('17,500'), `Expected 17,500 remaining, got "${withinLine?.text}"`);
+
+  const reached = calculateGroupBudgetStatus(
+    budget,
+    [makeExpense({ id: 'b2', amount: 50000 })],
+    APRIL_REF
+  );
+  const reachedLine = formatGroupBudgetLine(reached);
+  assert.strictEqual(reachedLine?.status, 'reached');
+  assert.ok(reachedLine?.text.startsWith('Budget reached'));
+
+  const over = calculateGroupBudgetStatus(
+    budget,
+    [makeExpense({ id: 'b3', amount: 52000 })],
+    APRIL_REF
+  );
+  const overLine = formatGroupBudgetLine(over);
+  assert.strictEqual(overLine?.status, 'over');
+  assert.ok(overLine?.text.startsWith('Over budget by'));
+
+  const root = path.resolve(__dirname, '..');
+  const cardSrc = fs.readFileSync(path.join(root, 'src/components/common/GroupCard.tsx'), 'utf8');
+  const headerSrc = fs.readFileSync(path.join(root, 'src/components/common/GroupCoverHeader.tsx'), 'utf8');
+  assert.ok(cardSrc.includes('formatGroupBudgetLine'), 'GroupCard renders shared budget line');
+  assert.ok(headerSrc.includes('formatGroupBudgetLine'), 'GroupCoverHeader renders shared budget line');
 });
 
 console.log(`\n📊 Group Budget Tests: ${passed} passed, ${failed} failed\n`);

@@ -70,6 +70,7 @@ import {
 import { filterGroupExpenses } from '../utils/expenseSearch';
 import { getGroupConversionsLocal } from '../repositories/conversionRepository';
 import { getGroupBudgetLocal } from '../repositories/budgetRepository';
+import { calculateGroupBudgetStatus } from '../utils/budgetCalculator';
 import { GroupBudgetPanel } from '../components/budget/GroupBudgetPanel';
 import { CurrencyConversionModal } from '../components/currency/CurrencyConversionModal';
 import { useAuth } from '../context/AuthContext';
@@ -941,6 +942,13 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
 
   const hasCover = Boolean(group?.coverPhoto?.imageUrl?.trim() || group?.bannerUrl?.trim());
 
+  const headerBudgetSummary = useMemo(() => {
+    if (!group || isPersonal || !groupBudget) return null;
+    return calculateGroupBudgetStatus(groupBudget, expenses, new Date(), recordedConversions, {
+      isPersonalGroup: false,
+    });
+  }, [group, isPersonal, groupBudget, expenses, recordedConversions]);
+
   // Shared scrollable cover header with inline navigation pill tabs
   const renderSharedHeader = () => (
     <GroupCoverHeader
@@ -954,6 +962,10 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       onShareCode={isPersonal ? undefined : handleShareCode}
       currencyBalances={myCurrencyBalances}
       isPersonal={isPersonal}
+      budgetSummary={headerBudgetSummary}
+      onPressBudget={
+        !isPersonal && headerBudgetSummary ? () => handleTabPress(5) : undefined
+      }
     >
       <GroupPillTabs
         activeTabIndex={activeTabIndex}

@@ -56,6 +56,8 @@ import { getGroupExpenses } from '../services/expenses';
 import { getGroupSettlements } from '../services/settlements';
 import { calculateGroupSettlementsByCurrency } from '../utils/balanceCalculator';
 import { getGroupConversionsLocal } from '../repositories/conversionRepository';
+import { getAllActiveGroupBudgetsLocal } from '../repositories/budgetRepository';
+import { calculateGroupBudgetStatus } from '../utils/budgetCalculator';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import { useAppTheme, ThemeColors } from '../theme';
@@ -67,7 +69,7 @@ import { HomeScreenSkeleton } from '../components/common/Skeleton';
 import { QuickActions } from '../components/home/QuickActions';
 import { ActivityFeed, FeedExpense } from '../components/home/ActivityFeed';
 import { partitionHomeGroups } from '../utils/homeGroupVisibility';
-import { Group } from '../types';
+import { Group, GroupBudget, GroupBudgetStatusSummary } from '../types';
 
 interface GroupSettlementData {
   netBalance: number;
@@ -77,6 +79,7 @@ interface GroupSettlementData {
   isLoaded: boolean;
   subBalances: GroupSubBalance[];
   currencyTotals: Record<string, { owed: number; owes: number }>;
+  budgetSummary: GroupBudgetStatusSummary | null;
 }
 
 const HomeScreen = ({ navigation }: any) => {
@@ -107,7 +110,8 @@ const HomeScreen = ({ navigation }: any) => {
       rawMembers: Awaited<ReturnType<typeof getLocalGroupMembers>>,
       expenses: Awaited<ReturnType<typeof getGroupExpensesLocal>>,
       recordedSets: Awaited<ReturnType<typeof getGroupSettlementsLocal>>,
-      conversions: Awaited<ReturnType<typeof getGroupConversionsLocal>>
+      conversions: Awaited<ReturnType<typeof getGroupConversionsLocal>>,
+      budget: GroupBudget | null = null
     ): GroupSettlementData => {
       if (!user) {
         return {
@@ -118,6 +122,7 @@ const HomeScreen = ({ navigation }: any) => {
           isLoaded: true,
           subBalances: [],
           currencyTotals: {},
+          budgetSummary: null,
         };
       }
 
@@ -185,6 +190,14 @@ const HomeScreen = ({ navigation }: any) => {
         });
       });
 
+      const isPersonalGroup = Boolean(group.isPersonal || group.type === 'personal');
+      const budgetSummary =
+        !isPersonalGroup && budget && !budget.isDeleted
+          ? calculateGroupBudgetStatus(budget, expenses, new Date(), conversions, {
+              isPersonalGroup: false,
+            })
+          : null;
+
       return {
         netBalance,
         balanceCurrency,
@@ -193,6 +206,7 @@ const HomeScreen = ({ navigation }: any) => {
         isLoaded: true,
         subBalances,
         currencyTotals,
+        budgetSummary,
       };
     },
     [user]
@@ -203,6 +217,10 @@ const HomeScreen = ({ navigation }: any) => {
       if (!user) return;
       const results: Record<string, GroupSettlementData> = {};
       const groupsNeedingRemote: Group[] = [];
+      const activeBudgets = await getAllActiveGroupBudgetsLocal().catch(() => [] as GroupBudget[]);
+      const budgetByGroupId = new Map<string, GroupBudget>(
+        activeBudgets.map((b) => [b.groupId, b])
+      );
 
       // 1. Compute local SQLite settlements immediately so HomeScreen renders without blinking settled states
       await Promise.all(
@@ -224,7 +242,8 @@ const HomeScreen = ({ navigation }: any) => {
               members,
               expenses,
               recordedSets,
-              conversions
+              conversions,
+              budgetByGroupId.get(group.id) || null
             );
           } catch {
             results[group.id] = {
@@ -235,6 +254,7 @@ const HomeScreen = ({ navigation }: any) => {
               isLoaded: true,
               subBalances: [],
               currencyTotals: {},
+              budgetSummary: null,
             };
           }
         })
@@ -247,11 +267,12 @@ const HomeScreen = ({ navigation }: any) => {
         Promise.all(
           groupsNeedingRemote.map(async (group) => {
             try {
-              const [remM, remE, remS, conversions] = await Promise.all([
+              const [remM, remE, remS, conversions, remBudgets] = await Promise.all([
                 getGroupMembers(group.id),
                 getGroupExpenses(group.id),
                 getGroupSettlements(group.id),
                 getGroupConversionsLocal(group.id),
+                syncService.syncGroupBudgets(group.id),
               ]);
               if (remM?.length) {
                 await upsertRemoteMembers(group.id, remM);
@@ -262,7 +283,16 @@ const HomeScreen = ({ navigation }: any) => {
               if (remS?.length) {
                 await upsertRemoteSettlements(group.id, remS);
               }
-              const updated = computeGroupStatus(group, remM, remE, remS, conversions);
+              const resolvedBudget =
+                remBudgets[0] || budgetByGroupId.get(group.id) || null;
+              const updated = computeGroupStatus(
+                group,
+                remM,
+                remE,
+                remS,
+                conversions,
+                resolvedBudget
+              );
               setGroupSettlements((prev) => ({ ...prev, [group.id]: updated }));
             } catch {
               // Ignore remote hydration failures in background
@@ -814,6 +844,7 @@ const HomeScreen = ({ navigation }: any) => {
                 balanceCurrency={status?.balanceCurrency}
                 isSettled={status?.isSettled ?? true}
                 subBalances={status?.subBalances ?? []}
+                budgetSummary={status?.budgetSummary ?? null}
                 onPress={() =>
                   navigation.navigate('GroupDetails', {
                     groupId: item.id,
