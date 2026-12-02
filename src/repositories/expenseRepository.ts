@@ -587,6 +587,102 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
 }
 
 /**
+ * Batch-loads active expenses grouped by `group_id` in a single SQLite query.
+ */
+export async function getAllGroupExpensesGroupedLocal(
+  groupIds?: string[]
+): Promise<Map<string, Expense[]>> {
+  const result = new Map<string, Expense[]>();
+  if (groupIds && groupIds.length === 0) return result;
+
+  const database = await getDatabase();
+  const useInClause = groupIds && groupIds.length <= 400;
+  const rows = useInClause
+    ? await database.getAllAsync<LocalExpenseRow>(
+        `SELECT * FROM local_expenses
+         WHERE is_deleted = 0 AND group_id IN (${groupIds.map(() => '?').join(',')})
+         ORDER BY created_at DESC`,
+        groupIds
+      )
+    : await database.getAllAsync<LocalExpenseRow>(
+        `SELECT * FROM local_expenses
+         WHERE is_deleted = 0
+         ORDER BY created_at DESC`
+      );
+
+  const allowedSet = groupIds && !useInClause ? new Set(groupIds) : null;
+  for (const row of rows) {
+    if (allowedSet && !allowedSet.has(row.group_id)) continue;
+    const exp = rowToExpense(row);
+    const list = result.get(row.group_id);
+    if (list) {
+      list.push(exp);
+    } else {
+      result.set(row.group_id, [exp]);
+    }
+  }
+  return result;
+}
+
+/**
+ * Returns the most recent active expenses across groups the user participates in,
+ * using `idx_expenses_active_created` to avoid decoding the full SQLite table.
+ */
+export async function getRecentUserExpensesLocal(
+  uid: string,
+  limit: number = 25
+): Promise<(Expense & { groupName?: string; isPersonal?: boolean })[]> {
+  if (!uid || limit <= 0) return [];
+  const database = await getDatabase();
+  const batchSize = Math.max(limit * 4, 80);
+  const results: (Expense & { groupName?: string; isPersonal?: boolean })[] = [];
+  let offset = 0;
+
+  while (results.length < limit) {
+    const rows = await database.getAllAsync<
+      LocalExpenseRow & { group_name?: string; group_type?: string; is_personal?: number }
+    >(
+      `SELECT e.*, g.name AS group_name, g.group_type, g.is_personal
+       FROM local_expenses e
+       LEFT JOIN local_groups g ON e.group_id = g.id
+       WHERE e.is_deleted = 0
+       ORDER BY e.created_at DESC
+       LIMIT ? OFFSET ?`,
+      [batchSize, offset]
+    );
+
+    if (rows.length === 0) break;
+
+    for (const r of rows) {
+      const mayParticipate =
+        r.created_by === uid ||
+        r.paid_by === uid ||
+        (typeof r.splits_json === 'string' && r.splits_json.includes(uid));
+      if (!mayParticipate) continue;
+
+      const parsed = rowToExpense(r);
+      const participates =
+        parsed.createdBy === uid ||
+        parsed.paidBy === uid ||
+        parsed.splits.some((s) => s.userId === uid);
+      if (!participates) continue;
+
+      results.push({
+        ...parsed,
+        groupName: r.group_name || 'Group',
+        isPersonal: Boolean(r.is_personal) || r.group_type === 'personal',
+      });
+      if (results.length >= limit) break;
+    }
+
+    if (rows.length < batchSize) break;
+    offset += batchSize;
+  }
+
+  return results;
+}
+
+/**
  * Returns all active expenses across all groups the user participates in.
  */
 export async function getAllUserExpensesLocal(
@@ -601,19 +697,27 @@ export async function getAllUserExpensesLocal(
      ORDER BY e.created_at DESC`
   );
 
-  return rows
-    .map((r) => {
-      const isPersonal = Boolean(r.is_personal) || r.group_type === 'personal';
-      return {
-        ...rowToExpense(r),
+  const results: (Expense & { groupName?: string; isPersonal?: boolean })[] = [];
+  for (const r of rows) {
+    const mayParticipate =
+      r.created_by === uid ||
+      r.paid_by === uid ||
+      (typeof r.splits_json === 'string' && r.splits_json.includes(uid));
+    if (!mayParticipate) continue;
+
+    const exp = rowToExpense(r);
+    if (
+      exp.createdBy === uid ||
+      exp.paidBy === uid ||
+      exp.splits.some((s) => s.userId === uid)
+    ) {
+      results.push({
+        ...exp,
         groupName: r.group_name || 'Group',
-        isPersonal,
-      };
-    })
-    .filter((e) => {
-      // User is either creator, payer, or in the splits
-      if (e.createdBy === uid || e.paidBy === uid) return true;
-      return e.splits.some((s) => s.userId === uid);
-    });
+        isPersonal: Boolean(r.is_personal) || r.group_type === 'personal',
+      });
+    }
+  }
+  return results;
 }
 

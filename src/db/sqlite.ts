@@ -195,11 +195,20 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         CREATE INDEX IF NOT EXISTS idx_expenses_group_created 
           ON local_expenses (group_id, is_deleted, created_at DESC);
 
+        CREATE INDEX IF NOT EXISTS idx_expenses_active_created 
+          ON local_expenses (is_deleted, created_at DESC);
+
         CREATE INDEX IF NOT EXISTS idx_expenses_sync_status 
           ON local_expenses (sync_status);
 
         CREATE INDEX IF NOT EXISTS idx_settlements_group_created 
           ON local_settlements (group_id, is_deleted, created_at DESC);
+
+        CREATE INDEX IF NOT EXISTS idx_settlements_active_created 
+          ON local_settlements (is_deleted, created_at DESC);
+
+        CREATE INDEX IF NOT EXISTS idx_groups_active_updated 
+          ON local_groups (is_deleted, updated_at DESC);
 
         CREATE INDEX IF NOT EXISTS idx_members_group 
           ON local_group_members (group_id);

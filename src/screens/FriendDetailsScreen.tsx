@@ -30,9 +30,9 @@ import * as Haptics from 'expo-haptics';
 import { useAuth } from '../context/AuthContext';
 import { useAppTheme, ThemeColors } from '../theme';
 import { MemberAvatar } from '../components/common/MemberAvatar';
-import { getLocalGroups, getLocalGroupMembers } from '../repositories/groupRepository';
-import { getGroupExpensesLocal } from '../repositories/expenseRepository';
-import { getGroupSettlementsLocal, recordSettlementLocal } from '../repositories/settlementRepository';
+import { getLocalGroups, getAllLocalGroupMembersGrouped } from '../repositories/groupRepository';
+import { getAllGroupExpensesGroupedLocal } from '../repositories/expenseRepository';
+import { getAllGroupSettlementsGroupedLocal, recordSettlementLocal } from '../repositories/settlementRepository';
 import {
   getDirectExpensesLocal,
   getDirectSettlementsLocal,
@@ -110,40 +110,34 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
   // More Options Menu State
   const [moreMenuVisible, setMoreMenuVisible] = useState(false);
 
-  // 1. Load data from SQLite and compute bilateral friend balance
+  const userId = user?.uid;
+
+  // 1. Load data from SQLite and compute bilateral friend balance using batch queries
   const loadFriendData = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
     try {
-      // 1. Get all local groups user is in
-      const localGroups = await getLocalGroups(user.uid);
+      const localGroups = await getLocalGroups(userId);
+      const groupIds = localGroups.map((g) => g.id);
 
-      // 2. Fetch group data for each shared group
-      const groupsWithData = await Promise.all(
-        localGroups.map(async (group) => {
-          const [members, expenses, settlements] = await Promise.all([
-            getLocalGroupMembers(group.id),
-            getGroupExpensesLocal(group.id),
-            getGroupSettlementsLocal(group.id),
-          ]);
-          return {
-            groupId: group.id,
-            groupName: group.name,
-            members,
-            expenses,
-            settlements,
-          };
-        })
-      );
+      const [membersByGroup, expensesByGroup, settlementsByGroup, directExpenses, directSettlements] =
+        await Promise.all([
+          getAllLocalGroupMembersGrouped(groupIds),
+          getAllGroupExpensesGroupedLocal(groupIds),
+          getAllGroupSettlementsGroupedLocal(groupIds),
+          getDirectExpensesLocal(userId, friendId),
+          getDirectSettlementsLocal(userId, friendId),
+        ]);
 
-      // 3. Fetch direct expenses and settlements
-      const [directExpenses, directSettlements] = await Promise.all([
-        getDirectExpensesLocal(user.uid, friendId),
-        getDirectSettlementsLocal(user.uid, friendId),
-      ]);
+      const groupsWithData = localGroups.map((group) => ({
+        groupId: group.id,
+        groupName: group.name,
+        members: membersByGroup.get(group.id) || [],
+        expenses: expensesByGroup.get(group.id) || [],
+        settlements: settlementsByGroup.get(group.id) || [],
+      }));
 
-      // 4. Compute detailed bilateral friend balance
       const computed = computeDetailedFriendBalance(
-        user.uid,
+        userId,
         friendId,
         friendName,
         groupsWithData,
@@ -157,15 +151,18 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
     } finally {
       setIsLoading(false);
     }
-  }, [user, friendId, friendName]);
+  }, [userId, friendId, friendName]);
 
   useEffect(() => {
     loadFriendData();
 
     // Subscribe to sync queue to auto-refresh whenever sync writes finish
-    const unsubQueue = syncQueue.subscribe(() => {
-      loadFriendData();
-    });
+    const unsubQueue = syncQueue.subscribe(
+      () => {
+        loadFriendData();
+      },
+      { emitInitial: false }
+    );
 
     return () => {
       unsubQueue();

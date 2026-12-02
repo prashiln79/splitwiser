@@ -132,3 +132,38 @@ export async function getGroupConversionsLocal(groupId: string): Promise<Currenc
   return rows.map(rowToConversion);
 }
 
+/**
+ * Batch-loads active currency conversions across multiple groups in a single SQLite query.
+ */
+export async function getAllGroupConversionsGroupedLocal(
+  groupIds?: string[]
+): Promise<Map<string, CurrencyConversionRecord[]>> {
+  const result = new Map<string, CurrencyConversionRecord[]>();
+  if (groupIds && groupIds.length === 0) return result;
+
+  const database = await getDatabase();
+  const rows = groupIds
+    ? await database.getAllAsync<LocalConversionRow>(
+        `SELECT * FROM local_currency_conversions
+         WHERE is_deleted = 0 AND group_id IN (${groupIds.map(() => '?').join(',')})
+         ORDER BY created_at DESC`,
+        groupIds
+      )
+    : await database.getAllAsync<LocalConversionRow>(
+        `SELECT * FROM local_currency_conversions
+         WHERE is_deleted = 0
+         ORDER BY created_at DESC`
+      );
+
+  for (const row of rows) {
+    const conv = rowToConversion(row);
+    const list = result.get(row.group_id);
+    if (list) {
+      list.push(conv);
+    } else {
+      result.set(row.group_id, [conv]);
+    }
+  }
+  return result;
+}
+

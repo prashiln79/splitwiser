@@ -303,6 +303,7 @@ export async function upsertRemoteBudgets(
   groupId: string,
   remoteBudgets: GroupBudget[]
 ): Promise<void> {
+  if (remoteBudgets.length === 0) return;
   const database = await getDatabase();
   const localRows = await database.getAllAsync<LocalGroupBudgetRow>(
     `SELECT * FROM local_group_budgets WHERE group_id = ?`,
@@ -310,6 +311,7 @@ export async function upsertRemoteBudgets(
   );
   const localMap = new Map(localRows.map((r) => [r.id, r]));
 
+  const pendingParams: any[][] = [];
   for (const b of remoteBudgets) {
     const local = localMap.get(b.id);
     if (local && local.sync_status === 'pending') {
@@ -325,45 +327,74 @@ export async function upsertRemoteBudgets(
     const endMs = b.endDate ? new Date(b.endDate).getTime() : null;
     const createdAtMs = b.createdAt ? new Date(b.createdAt).getTime() : updatedAtMs;
     const isDeletedInt = b.isDeleted ? 1 : 0;
-
-    await database.runAsync(
-      `INSERT INTO local_group_budgets (
-        id, group_id, amount, currency, period_type, start_date, end_date,
-        category_budgets_json, warning_thresholds_json, created_by, updated_by,
-        created_at, updated_at, sync_status, is_deleted
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?)
-      ON CONFLICT(id) DO UPDATE SET
-        amount = excluded.amount,
-        currency = excluded.currency,
-        period_type = excluded.period_type,
-        start_date = excluded.start_date,
-        end_date = excluded.end_date,
-        category_budgets_json = excluded.category_budgets_json,
-        warning_thresholds_json = excluded.warning_thresholds_json,
-        updated_by = excluded.updated_by,
-        updated_at = excluded.updated_at,
-        sync_status = 'synced',
-        is_deleted = excluded.is_deleted
-      WHERE local_group_budgets.sync_status != 'pending'
-        AND local_group_budgets.updated_at <= excluded.updated_at`,
-      [
-        b.id,
-        groupId,
-        b.amount,
-        normalizeCurrencyCode(b.currency || 'INR'),
-        b.periodType,
-        startMs,
-        endMs,
-        JSON.stringify(b.categoryBudgets || []),
-        JSON.stringify(b.warningThresholds || DEFAULT_BUDGET_WARNING_THRESHOLDS),
-        b.createdBy,
-        b.updatedBy ?? null,
-        createdAtMs,
-        updatedAtMs,
-        isDeletedInt,
-      ]
+    const currencyCode = normalizeCurrencyCode(b.currency || 'INR');
+    const categoryBudgetsJson = JSON.stringify(b.categoryBudgets || []);
+    const warningThresholdsJson = JSON.stringify(
+      b.warningThresholds || DEFAULT_BUDGET_WARNING_THRESHOLDS
     );
+
+    if (
+      local &&
+      local.sync_status === 'synced' &&
+      local.updated_at === updatedAtMs &&
+      local.is_deleted === isDeletedInt &&
+      local.amount === b.amount &&
+      local.currency === currencyCode &&
+      local.period_type === b.periodType &&
+      local.start_date === startMs &&
+      (local.end_date ?? null) === endMs &&
+      local.category_budgets_json === categoryBudgetsJson &&
+      local.warning_thresholds_json === warningThresholdsJson
+    ) {
+      continue;
+    }
+
+    pendingParams.push([
+      b.id,
+      groupId,
+      b.amount,
+      currencyCode,
+      b.periodType,
+      startMs,
+      endMs,
+      categoryBudgetsJson,
+      warningThresholdsJson,
+      b.createdBy,
+      b.updatedBy ?? null,
+      createdAtMs,
+      updatedAtMs,
+      isDeletedInt,
+    ]);
   }
+
+  if (pendingParams.length === 0) return;
+
+  await database.withTransactionAsync(async () => {
+    for (const params of pendingParams) {
+      await database.runAsync(
+        `INSERT INTO local_group_budgets (
+          id, group_id, amount, currency, period_type, start_date, end_date,
+          category_budgets_json, warning_thresholds_json, created_by, updated_by,
+          created_at, updated_at, sync_status, is_deleted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?)
+        ON CONFLICT(id) DO UPDATE SET
+          amount = excluded.amount,
+          currency = excluded.currency,
+          period_type = excluded.period_type,
+          start_date = excluded.start_date,
+          end_date = excluded.end_date,
+          category_budgets_json = excluded.category_budgets_json,
+          warning_thresholds_json = excluded.warning_thresholds_json,
+          updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at,
+          sync_status = 'synced',
+          is_deleted = excluded.is_deleted
+        WHERE local_group_budgets.sync_status != 'pending'
+          AND local_group_budgets.updated_at <= excluded.updated_at`,
+        params
+      );
+    }
+  });
 }
 
 export async function getNotifiedBudgetThresholds(

@@ -26,9 +26,17 @@ import {
 import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { getLocalGroups, getLocalGroupMembers } from '../repositories/groupRepository';
-import { getGroupExpensesLocal } from '../repositories/expenseRepository';
-import { getGroupSettlementsLocal } from '../repositories/settlementRepository';
+import {
+  getLocalGroups,
+  getAllLocalGroupMembersGrouped,
+  upsertRemoteGroups,
+  upsertRemoteMembers,
+} from '../repositories/groupRepository';
+import {
+  getAllGroupExpensesGroupedLocal,
+  upsertRemoteExpenses,
+} from '../repositories/expenseRepository';
+import { getAllGroupSettlementsGroupedLocal } from '../repositories/settlementRepository';
 import {
   getLocalFriendships,
   getAllDirectExpensesForUserLocal,
@@ -67,88 +75,50 @@ export const FriendsScreen = ({ navigation }: any) => {
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
   const [addFriendModalVisible, setAddFriendModalVisible] = useState(false);
 
-  // 1. Fast, instant load from local SQLite
+  const userId = user?.uid;
+  const userName = user?.name;
+  const inFlightLocalLoadRef = useRef<Promise<void> | null>(null);
+  const queuedLocalReloadRef = useRef(false);
+  const lastRemoteSyncAtRef = useRef(0);
+
+  // 1. Fast, instant load from local SQLite using batch grouped queries
   const loadLocalFriends = useCallback(async () => {
-    if (!user) return;
-    try {
-      const [groups, friendships, directExpenses, directSettlements] = await Promise.all([
-        getLocalGroups(user.uid),
-        getLocalFriendships(user.uid),
-        getAllDirectExpensesForUserLocal(user.uid),
-        getAllDirectSettlementsForUserLocal(user.uid),
-      ]);
-
-      const groupsWithData = await Promise.all(
-        groups.map(async (group) => {
-          const [members, expenses, settlements] = await Promise.all([
-            getLocalGroupMembers(group.id),
-            getGroupExpensesLocal(group.id),
-            getGroupSettlementsLocal(group.id),
-          ]);
-          const normalizedMembers = user?.uid && user?.name
-            ? members.map((m) => (m.userId === user.uid ? { ...m, userName: user.name } : m))
-            : members;
-          return { groupId: group.id, groupName: group.name, expenses, members: normalizedMembers, settlements };
-        })
-      );
-
-      const explicitFriends = friendships.map((f) => ({
-        friendId: f.friendId,
-        friendName: f.friendName,
-        friendEmail: f.friendEmail,
-        friendPhotoUrl: f.friendPhotoUrl,
-        friendshipId: f.id,
-      }));
-
-      const computed = computeFriendBalances(
-        groupsWithData,
-        user.uid,
-        explicitFriends,
-        directExpenses,
-        directSettlements
-      );
-
-      setFriends(computed);
-      setIsLoading(false);
-    } catch (e) {
-      console.warn('[FriendsScreen] local load error:', e);
-      setIsLoading(false);
+    if (!userId) return;
+    if (inFlightLocalLoadRef.current) {
+      queuedLocalReloadRef.current = true;
+      return inFlightLocalLoadRef.current;
     }
-  }, [user]);
 
-  // 2. Background sync
-  const refreshRemoteData = async () => {
-    if (!user) return;
-    try {
-      await loadLocalFriends();
-
-      if (networkMonitor.isCurrentlyOnline()) {
+    const task = (async () => {
+      try {
         const [groups, friendships, directExpenses, directSettlements] = await Promise.all([
-          getGroups(user.uid),
-          getLocalFriendships(user.uid),
-          getAllDirectExpensesForUserLocal(user.uid),
-          getAllDirectSettlementsForUserLocal(user.uid),
+          getLocalGroups(userId),
+          getLocalFriendships(userId),
+          getAllDirectExpensesForUserLocal(userId),
+          getAllDirectSettlementsForUserLocal(userId),
         ]);
 
-        const groupsWithData = await Promise.all(
-          groups.map(async (group) => {
-            const [members, expenses, localSettlements] = await Promise.all([
-              getGroupMembers(group.id),
-              getGroupExpenses(group.id),
-              getGroupSettlementsLocal(group.id),
-            ]);
-            const normalizedMembers = user?.uid && user?.name
-              ? members.map((m) => (m.userId === user.uid ? { ...m, userName: user.name } : m))
+        const groupIds = groups.map((g) => g.id);
+        const [membersByGroup, expensesByGroup, settlementsByGroup] = await Promise.all([
+          getAllLocalGroupMembersGrouped(groupIds),
+          getAllGroupExpensesGroupedLocal(groupIds),
+          getAllGroupSettlementsGroupedLocal(groupIds),
+        ]);
+
+        const groupsWithData = groups.map((group) => {
+          const members = membersByGroup.get(group.id) || [];
+          const normalizedMembers =
+            userId && userName
+              ? members.map((m) => (m.userId === userId ? { ...m, userName } : m))
               : members;
-            return {
-              groupId: group.id,
-              groupName: group.name,
-              expenses,
-              members: normalizedMembers,
-              settlements: localSettlements,
-            };
-          })
-        );
+          return {
+            groupId: group.id,
+            groupName: group.name,
+            expenses: expensesByGroup.get(group.id) || [],
+            members: normalizedMembers,
+            settlements: settlementsByGroup.get(group.id) || [],
+          };
+        });
 
         const explicitFriends = friendships.map((f) => ({
           friendId: f.friendId,
@@ -158,46 +128,102 @@ export const FriendsScreen = ({ navigation }: any) => {
           friendshipId: f.id,
         }));
 
-        setFriends(
-          computeFriendBalances(
-            groupsWithData,
-            user.uid,
-            explicitFriends,
-            directExpenses,
-            directSettlements
-          )
+        const computed = computeFriendBalances(
+          groupsWithData,
+          userId,
+          explicitFriends,
+          directExpenses,
+          directSettlements
         );
+
+        setFriends(computed);
+        setIsLoading(false);
+      } catch (e) {
+        console.warn('[FriendsScreen] local load error:', e);
+        setIsLoading(false);
       }
-    } catch (error) {
-      console.error('[FriendsScreen] fetch error:', error);
+    })();
+
+    inFlightLocalLoadRef.current = task;
+    try {
+      await task;
     } finally {
-      setIsLoading(false);
+      inFlightLocalLoadRef.current = null;
+      if (queuedLocalReloadRef.current) {
+        queuedLocalReloadRef.current = false;
+        loadLocalFriends();
+      }
     }
-  };
+  }, [userId, userName]);
+
+  // 2. Manual / throttled background sync (persists remote snapshots back to SQLite)
+  const refreshRemoteData = useCallback(
+    async (force = false) => {
+      if (!userId) return;
+      const now = Date.now();
+      if (!force && now - lastRemoteSyncAtRef.current < 60_000) {
+        return;
+      }
+      lastRemoteSyncAtRef.current = now;
+
+      try {
+        if (networkMonitor.isCurrentlyOnline()) {
+          const remoteGroups = await getGroups(userId);
+          await upsertRemoteGroups(remoteGroups, userId);
+          await Promise.all(
+            remoteGroups.map(async (group) => {
+              const [members, expenses] = await Promise.all([
+                getGroupMembers(group.id),
+                getGroupExpenses(group.id),
+              ]);
+              await Promise.all([
+                members?.length ? upsertRemoteMembers(group.id, members) : Promise.resolve(),
+                expenses?.length ? upsertRemoteExpenses(group.id, expenses) : Promise.resolve(),
+              ]);
+            })
+          );
+          await loadLocalFriends();
+        }
+      } catch (error) {
+        console.error('[FriendsScreen] fetch error:', error);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [userId, loadLocalFriends]
+  );
 
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     loadLocalFriends();
 
-    const unsubQueue = syncQueue.subscribe(() => {
-      loadLocalFriends();
-    });
+    const unsubQueue = syncQueue.subscribe(
+      () => {
+        loadLocalFriends();
+      },
+      { emitInitial: false }
+    );
 
     return unsubQueue;
-  }, [user, loadLocalFriends]);
+  }, [userId, loadLocalFriends]);
 
   useEffect(() => {
-    if (isFocused && user) {
-      refreshRemoteData();
+    if (isFocused && userId) {
+      loadLocalFriends();
+      // Throttled background remote catch-up without blocking tab focus transition
+      const timer = setTimeout(() => {
+        refreshRemoteData(false);
+      }, 250);
+      return () => clearTimeout(timer);
     }
-  }, [isFocused, user]);
+  }, [isFocused, userId, loadLocalFriends, refreshRemoteData]);
 
   const onRefresh = async () => {
     setIsRefreshing(true);
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-    await refreshRemoteData();
+    await refreshRemoteData(true);
     setIsRefreshing(false);
   };
 
@@ -509,6 +535,71 @@ export const FriendsScreen = ({ navigation }: any) => {
     return null;
   };
 
+  const friendKeyExtractor = useCallback((item: FriendBalance) => item.userId, []);
+
+  const renderFriendItem = useCallback(
+    ({ item }: { item: FriendBalance }) => {
+      const isSettled = Math.abs(item.netBalance) < 0.01;
+      const owesMe = item.netBalance > 0.01;
+
+      return (
+        <TouchableOpacity
+          style={[styles.friendRow, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}
+          onPress={() => {
+            if (Platform.OS !== 'web') {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+            }
+            navigation.navigate('FriendDetails', {
+              friendId: item.userId,
+              friendName: item.userName,
+              friendshipId: item.friendshipId,
+              friendPhotoUrl: item.userPhotoUrl,
+            });
+          }}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={`${item.userName}. ${isSettled ? 'Settled up' : owesMe ? `Owes you ${formatCurrency(item.netBalance)}` : `You owe ${formatCurrency(Math.abs(item.netBalance))}`}`}
+        >
+          <MemberAvatar name={item.userName} imageUrl={item.userPhotoUrl} size={44} />
+
+          <View style={styles.friendInfo}>
+            <Text style={[styles.friendName, { color: colors.textPrimary }]} numberOfLines={1}>
+              {item.userName}
+            </Text>
+            <Text style={[styles.friendGroupsCount, { color: colors.textMuted }]} numberOfLines={1}>
+              {item.groups.length > 0
+                ? `${item.groups.length} shared ${item.groups.length === 1 ? 'group' : 'groups'}`
+                : 'Direct friend'}
+            </Text>
+          </View>
+
+          <View style={styles.balanceRight}>
+            {isSettled ? (
+              <Text style={[styles.settledText, { color: colors.textMuted }]}>settled up</Text>
+            ) : owesMe ? (
+              <View style={styles.balanceColumn}>
+                <Text style={[styles.owesMeLabel, { color: colors.income }]}>owes you</Text>
+                <Text style={[styles.owesMeAmount, { color: colors.income }]}>
+                  {formatCurrency(item.netBalance)}
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.balanceColumn}>
+                <Text style={[styles.youOweLabel, { color: colors.expense }]}>you owe</Text>
+                <Text style={[styles.youOweAmount, { color: colors.expense }]}>
+                  {formatCurrency(Math.abs(item.netBalance))}
+                </Text>
+              </View>
+            )}
+
+            <ArrowRight size={16} color={colors.textMuted} style={{ marginLeft: 8 }} />
+          </View>
+        </TouchableOpacity>
+      );
+    },
+    [colors, navigation, styles]
+  );
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <AppHeader
@@ -592,74 +683,17 @@ export const FriendsScreen = ({ navigation }: any) => {
       ) : (
         <FlatList
           data={displayedFriends}
-          keyExtractor={(item) => item.userId}
+          keyExtractor={friendKeyExtractor}
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
           ListHeaderComponent={friends.length > 0 ? renderBalanceSummary : undefined}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: 80 },
           ]}
-          renderItem={({ item }) => {
-            const isSettled = Math.abs(item.netBalance) < 0.01;
-            const owesMe = item.netBalance > 0.01;
-
-            return (
-              <TouchableOpacity
-                style={[styles.friendRow, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}
-                onPress={() => {
-                  if (Platform.OS !== 'web') {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  }
-                  navigation.navigate('FriendDetails', {
-                    friendId: item.userId,
-                    friendName: item.userName,
-                    friendshipId: item.friendshipId,
-                    friendPhotoUrl: item.userPhotoUrl,
-                  });
-                }}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.userName}. ${isSettled ? 'Settled up' : owesMe ? `Owes you ${formatCurrency(item.netBalance)}` : `You owe ${formatCurrency(Math.abs(item.netBalance))}`}`}
-              >
-                <MemberAvatar name={item.userName} imageUrl={item.userPhotoUrl} size={44} />
-
-                <View style={styles.friendInfo}>
-                  <Text style={[styles.friendName, { color: colors.textPrimary }]} numberOfLines={1}>
-                    {item.userName}
-                  </Text>
-                  <Text style={[styles.friendGroupsCount, { color: colors.textMuted }]} numberOfLines={1}>
-                    {item.groups.length > 0
-                      ? `${item.groups.length} shared ${item.groups.length === 1 ? 'group' : 'groups'}`
-                      : 'Direct friend'}
-                  </Text>
-                </View>
-
-                <View style={styles.balanceRight}>
-                  {isSettled ? (
-                    <Text style={[styles.settledText, { color: colors.textMuted }]}>settled up</Text>
-                  ) : owesMe ? (
-                    <View style={styles.balanceColumn}>
-                      <Text style={[styles.owesMeLabel, { color: colors.income }]}>owes you</Text>
-                      <Text style={[styles.owesMeAmount, { color: colors.income }]}>
-                        {formatCurrency(item.netBalance)}
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.balanceColumn}>
-                      <Text style={[styles.youOweLabel, { color: colors.expense }]}>you owe</Text>
-                      <Text style={[styles.youOweAmount, { color: colors.expense }]}>
-                        {formatCurrency(Math.abs(item.netBalance))}
-                      </Text>
-                    </View>
-                  )}
-
-                  <ArrowRight size={16} color={colors.textMuted} style={{ marginLeft: 8 }} />
-                </View>
-              </TouchableOpacity>
-            );
-          }}
+          renderItem={renderFriendItem}
           ListEmptyComponent={renderEmptyState() ?? undefined}
           refreshControl={
             <RefreshControl

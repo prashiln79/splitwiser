@@ -857,30 +857,36 @@ export function computeFriendBalances(
 
   // 4. Add Group Expenses & Settlements
   groups.forEach(({ groupId, groupName, expenses, members, settlements }) => {
-    const memberMap = new Map(members.map((m) => [m.userId, m.userName]));
+    const memberById = new Map<string, GroupMember>();
+    for (const m of members) {
+      memberById.set(m.userId, m);
+    }
 
     expenses.forEach((expense) => {
       accumulateExpensePairs(expense, (friendId, contribution) => {
-        const groupMember = members?.find((m) => m.userId === friendId);
-        if (!friendMap.has(friendId)) {
-          friendMap.set(friendId, {
-            userName: memberMap.get(friendId) ?? 'Unknown',
+        const groupMember = memberById.get(friendId);
+        let friend = friendMap.get(friendId);
+        if (!friend) {
+          friend = {
+            userName: groupMember?.userName ?? 'Unknown',
             userPhotoUrl: groupMember?.imageUrl,
             netBalance: 0,
             directBalance: 0,
             groups: new Map(),
-          });
-        } else if (groupMember?.imageUrl && !friendMap.get(friendId)!.userPhotoUrl) {
-          friendMap.get(friendId)!.userPhotoUrl = groupMember.imageUrl;
+          };
+          friendMap.set(friendId, friend);
+        } else if (groupMember?.imageUrl && !friend.userPhotoUrl) {
+          friend.userPhotoUrl = groupMember.imageUrl;
         }
 
-        const friend = friendMap.get(friendId)!;
         friend.netBalance += contribution;
 
-        if (!friend.groups.has(groupId)) {
-          friend.groups.set(groupId, { name: groupName, balance: 0 });
+        const existingGroup = friend.groups.get(groupId);
+        if (existingGroup) {
+          existingGroup.balance += contribution;
+        } else {
+          friend.groups.set(groupId, { name: groupName, balance: contribution });
         }
-        friend.groups.get(groupId)!.balance += contribution;
       });
     });
 
@@ -895,26 +901,29 @@ export function computeFriendBalances(
       const friendName = isFromMe ? settlement.toUserName : settlement.fromUserName;
       const delta = isFromMe ? settlement.amount : -settlement.amount;
 
-      const groupMember = members?.find((m) => m.userId === friendId);
-      if (!friendMap.has(friendId)) {
-        friendMap.set(friendId, {
-          userName: friendName || memberMap.get(friendId) || 'Unknown',
+      const groupMember = memberById.get(friendId);
+      let friend = friendMap.get(friendId);
+      if (!friend) {
+        friend = {
+          userName: friendName || groupMember?.userName || 'Unknown',
           userPhotoUrl: groupMember?.imageUrl,
           netBalance: 0,
           directBalance: 0,
           groups: new Map(),
-        });
-      } else if (groupMember?.imageUrl && !friendMap.get(friendId)!.userPhotoUrl) {
-        friendMap.get(friendId)!.userPhotoUrl = groupMember.imageUrl;
+        };
+        friendMap.set(friendId, friend);
+      } else if (groupMember?.imageUrl && !friend.userPhotoUrl) {
+        friend.userPhotoUrl = groupMember.imageUrl;
       }
 
-      const friend = friendMap.get(friendId)!;
       friend.netBalance += delta;
 
-      if (!friend.groups.has(groupId)) {
-        friend.groups.set(groupId, { name: groupName, balance: 0 });
+      const existingGroup = friend.groups.get(groupId);
+      if (existingGroup) {
+        existingGroup.balance += delta;
+      } else {
+        friend.groups.set(groupId, { name: groupName, balance: delta });
       }
-      friend.groups.get(groupId)!.balance += delta;
     });
   });
 

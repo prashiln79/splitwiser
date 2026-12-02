@@ -167,6 +167,44 @@ export async function getGroupSettlementsLocal(groupId: string): Promise<Settlem
 }
 
 /**
+ * Batch-loads active settlements grouped by `group_id` in a single SQLite query.
+ */
+export async function getAllGroupSettlementsGroupedLocal(
+  groupIds?: string[]
+): Promise<Map<string, Settlement[]>> {
+  const result = new Map<string, Settlement[]>();
+  if (groupIds && groupIds.length === 0) return result;
+
+  const database = await getDatabase();
+  const useInClause = groupIds && groupIds.length <= 400;
+  const rows = useInClause
+    ? await database.getAllAsync<LocalSettlementRow>(
+        `SELECT * FROM local_settlements
+         WHERE is_deleted = 0 AND group_id IN (${groupIds.map(() => '?').join(',')})
+         ORDER BY created_at DESC`,
+        groupIds
+      )
+    : await database.getAllAsync<LocalSettlementRow>(
+        `SELECT * FROM local_settlements
+         WHERE is_deleted = 0
+         ORDER BY created_at DESC`
+      );
+
+  const allowedSet = groupIds && !useInClause ? new Set(groupIds) : null;
+  for (const row of rows) {
+    if (allowedSet && !allowedSet.has(row.group_id)) continue;
+    const settlement = rowToSettlement(row);
+    const list = result.get(row.group_id);
+    if (list) {
+      list.push(settlement);
+    } else {
+      result.set(row.group_id, [settlement]);
+    }
+  }
+  return result;
+}
+
+/**
  * Merges remote settlements into SQLite while preserving pending local records.
  */
 export async function upsertRemoteSettlements(
@@ -186,6 +224,7 @@ export async function upsertRemoteSettlements(
     localMap.set(row.id, row);
   }
 
+  const pendingParams: any[][] = [];
   for (const remote of remoteSettlements) {
     const local = localMap.get(remote.id);
     if (local && local.sync_status === 'pending') {
@@ -211,45 +250,57 @@ export async function upsertRemoteSettlements(
       continue;
     }
 
-    await database.runAsync(
-      `INSERT INTO local_settlements (
-        id, group_id, from_user_id, to_user_id, from_user_name, to_user_name, amount, currency, status, note, created_at, updated_at, sync_status, is_deleted
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
-      ON CONFLICT(id) DO UPDATE SET
-        amount = excluded.amount,
-        currency = excluded.currency,
-        status = excluded.status,
-        note = excluded.note,
-        created_at = excluded.created_at,
-        updated_at = excluded.updated_at,
-        sync_status = 'synced',
-        is_deleted = 0
-      WHERE local_settlements.sync_status != 'pending'
-        AND local_settlements.updated_at <= excluded.updated_at`,
-      [
-        remote.id,
-        groupId,
-        remote.fromUserId,
-        remote.toUserId,
-        remote.fromUserName,
-        remote.toUserName,
-        remote.amount,
-        remoteCurrency,
-        remote.status,
-        remote.note ?? null,
-        createdAtMs,
-        createdAtMs,
-      ]
-    );
+    pendingParams.push([
+      remote.id,
+      groupId,
+      remote.fromUserId,
+      remote.toUserId,
+      remote.fromUserName,
+      remote.toUserName,
+      remote.amount,
+      remoteCurrency,
+      remote.status,
+      remote.note ?? null,
+      createdAtMs,
+      createdAtMs,
+    ]);
   }
 
-  // Soft-delete local settlements absent from the remote snapshot (deletion propagation)
+  const idsToSoftDelete: string[] = [];
   for (const local of localRows) {
     if (!remoteIds.has(local.id) && local.sync_status === 'synced' && local.is_deleted === 0) {
-      await database.runAsync(
-        `UPDATE local_settlements SET is_deleted = 1 WHERE id = ?`,
-        [local.id]
-      );
+      idsToSoftDelete.push(local.id);
     }
   }
+
+  if (pendingParams.length === 0 && idsToSoftDelete.length === 0) return;
+
+  await database.withTransactionAsync(async () => {
+    for (const params of pendingParams) {
+      await database.runAsync(
+        `INSERT INTO local_settlements (
+          id, group_id, from_user_id, to_user_id, from_user_name, to_user_name, amount, currency, status, note, created_at, updated_at, sync_status, is_deleted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
+        ON CONFLICT(id) DO UPDATE SET
+          amount = excluded.amount,
+          currency = excluded.currency,
+          status = excluded.status,
+          note = excluded.note,
+          created_at = excluded.created_at,
+          updated_at = excluded.updated_at,
+          sync_status = 'synced',
+          is_deleted = 0
+        WHERE local_settlements.sync_status != 'pending'
+          AND local_settlements.updated_at <= excluded.updated_at`,
+        params
+      );
+    }
+
+    for (const id of idsToSoftDelete) {
+      await database.runAsync(
+        `UPDATE local_settlements SET is_deleted = 1 WHERE id = ?`,
+        [id]
+      );
+    }
+  });
 }

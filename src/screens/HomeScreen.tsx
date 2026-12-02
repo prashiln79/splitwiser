@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Alert,
   FlatList,
@@ -36,18 +36,18 @@ import {
 import { resolveProfilePicture } from '../utils/profilePhotoHelper';
 import {
   getLocalGroups,
-  getLocalGroupMembers,
+  getAllLocalGroupMembersGrouped,
   upsertRemoteMembers,
   getOrCreatePersonalGroup,
 } from '../repositories/groupRepository';
 import {
-  getGroupExpensesLocal,
+  getAllGroupExpensesGroupedLocal,
   upsertRemoteExpenses,
-  getAllUserExpensesLocal,
+  getRecentUserExpensesLocal,
 } from '../repositories/expenseRepository';
 import {
-  getGroupSettlementsLocal,
   upsertRemoteSettlements,
+  getAllGroupSettlementsGroupedLocal,
 } from '../repositories/settlementRepository';
 import { syncService } from '../sync/syncService';
 import { syncQueue } from '../sync/syncQueue';
@@ -55,7 +55,8 @@ import { networkMonitor } from '../sync/networkMonitor';
 import { getGroupExpenses } from '../services/expenses';
 import { getGroupSettlements } from '../services/settlements';
 import { calculateGroupSettlementsByCurrency } from '../utils/balanceCalculator';
-import { getGroupConversionsLocal } from '../repositories/conversionRepository';
+import { getGroupConversionsLocal, getAllGroupConversionsGroupedLocal } from '../repositories/conversionRepository';
+import type { GroupMember, Expense, Settlement, CurrencyConversionRecord } from '../types';
 import { getAllActiveGroupBudgetsLocal } from '../repositories/budgetRepository';
 import { calculateGroupBudgetStatus } from '../utils/budgetCalculator';
 import { useAuth } from '../context/AuthContext';
@@ -103,17 +104,23 @@ const HomeScreen = ({ navigation }: any) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectGroupModalVisible, setSelectGroupModalVisible] = useState(false);
 
+  const userUid = user?.uid;
+  const userName = user?.name;
+  const userCurrency = user?.currency || 'INR';
+  const inFlightLoadRef = useRef<Promise<void> | null>(null);
+  const queuedReloadRef = useRef(false);
+
   // ── Settlement status per group ───────────────────────────────────────────
   const computeGroupStatus = useCallback(
     (
       group: Group,
-      rawMembers: Awaited<ReturnType<typeof getLocalGroupMembers>>,
-      expenses: Awaited<ReturnType<typeof getGroupExpensesLocal>>,
-      recordedSets: Awaited<ReturnType<typeof getGroupSettlementsLocal>>,
-      conversions: Awaited<ReturnType<typeof getGroupConversionsLocal>>,
+      rawMembers: GroupMember[],
+      expenses: Expense[],
+      recordedSets: Settlement[],
+      conversions: CurrencyConversionRecord[],
       budget: GroupBudget | null = null
     ): GroupSettlementData => {
-      if (!user) {
+      if (!userUid) {
         return {
           netBalance: 0,
           balanceCurrency: group.currency || 'INR',
@@ -127,8 +134,8 @@ const HomeScreen = ({ navigation }: any) => {
       }
 
       const members =
-        user.uid && user.name
-          ? rawMembers.map((m) => (m.userId === user.uid ? { ...m, userName: user.name } : m))
+        userUid && userName
+          ? rawMembers.map((m) => (m.userId === userUid ? { ...m, userName } : m))
           : rawMembers;
 
       const hasActivity =
@@ -143,25 +150,25 @@ const HomeScreen = ({ navigation }: any) => {
       );
       const allSettlements = Array.from(settlementsByCurr.values()).flat();
       const myOwesSettlements = allSettlements.filter(
-        (s) => s.fromUserId === user.uid && s.amount > 0.01
+        (s) => s.fromUserId === userUid && s.amount > 0.01
       );
       const myOwedSettlements = allSettlements.filter(
-        (s) => s.toUserId === user.uid && s.amount > 0.01
+        (s) => s.toUserId === userUid && s.amount > 0.01
       );
 
       const currencyTotals: Record<string, { owed: number; owes: number }> = {};
       myOwedSettlements.forEach((s) => {
-        const curr = s.currency || group.currency || user.currency || 'INR';
+        const curr = s.currency || group.currency || userCurrency;
         if (!currencyTotals[curr]) currencyTotals[curr] = { owed: 0, owes: 0 };
         currencyTotals[curr].owed += s.amount;
       });
       myOwesSettlements.forEach((s) => {
-        const curr = s.currency || group.currency || user.currency || 'INR';
+        const curr = s.currency || group.currency || userCurrency;
         if (!currencyTotals[curr]) currencyTotals[curr] = { owed: 0, owes: 0 };
         currencyTotals[curr].owes += s.amount;
       });
 
-      const primaryCurr = group.currency || user.currency || 'INR';
+      const primaryCurr = group.currency || userCurrency;
       const primaryTotals = currencyTotals[primaryCurr];
       const firstCurrEntry = Object.entries(currencyTotals)[0];
       const balanceCurrency = primaryTotals ? primaryCurr : firstCurrEntry?.[0] || primaryCurr;
@@ -178,7 +185,7 @@ const HomeScreen = ({ navigation }: any) => {
           memberName: s.fromUserName,
           amount: s.amount,
           type: 'owes_you',
-          currency: s.currency || group.currency || user.currency || 'INR',
+          currency: s.currency || group.currency || userCurrency,
         });
       });
       myOwesSettlements.forEach((s) => {
@@ -186,7 +193,7 @@ const HomeScreen = ({ navigation }: any) => {
           memberName: s.toUserName,
           amount: s.amount,
           type: 'you_owe',
-          currency: s.currency || group.currency || user.currency || 'INR',
+          currency: s.currency || group.currency || userCurrency,
         });
       });
 
@@ -209,60 +216,67 @@ const HomeScreen = ({ navigation }: any) => {
         budgetSummary,
       };
     },
-    [user]
+    [userUid, userName, userCurrency]
   );
 
   const refreshSettlements = useCallback(
     async (groupList: Group[]) => {
-      if (!user) return;
+      if (!userUid) return;
       const results: Record<string, GroupSettlementData> = {};
       const groupsNeedingRemote: Group[] = [];
-      const activeBudgets = await getAllActiveGroupBudgetsLocal().catch(() => [] as GroupBudget[]);
+      const groupIds = groupList.map((g) => g.id);
+
+      // Batch all local SQLite queries across groups (5 queries total vs 4*G+1)
+      const [membersByGroup, expensesByGroup, settlementsByGroup, conversionsByGroup, activeBudgets] =
+        await Promise.all([
+          getAllLocalGroupMembersGrouped(groupIds),
+          getAllGroupExpensesGroupedLocal(groupIds),
+          getAllGroupSettlementsGroupedLocal(groupIds),
+          getAllGroupConversionsGroupedLocal(groupIds),
+          getAllActiveGroupBudgetsLocal().catch(() => [] as GroupBudget[]),
+        ]);
+
       const budgetByGroupId = new Map<string, GroupBudget>(
         activeBudgets.map((b) => [b.groupId, b])
       );
 
-      // 1. Compute local SQLite settlements immediately so HomeScreen renders without blinking settled states
-      await Promise.all(
-        groupList.map(async (group) => {
-          try {
-            const [members, expenses, recordedSets, conversions] = await Promise.all([
-              getLocalGroupMembers(group.id),
-              getGroupExpensesLocal(group.id),
-              getGroupSettlementsLocal(group.id),
-              getGroupConversionsLocal(group.id),
-            ]);
+      const isOnline = networkMonitor.isCurrentlyOnline();
+      for (const group of groupList) {
+        try {
+          const members = membersByGroup.get(group.id) || [];
+          const expenses = expensesByGroup.get(group.id) || [];
+          const recordedSets = settlementsByGroup.get(group.id) || [];
+          const conversions = conversionsByGroup.get(group.id) || [];
 
-            if (members.length === 0 && networkMonitor.isCurrentlyOnline()) {
-              groupsNeedingRemote.push(group);
-            }
-
-            results[group.id] = computeGroupStatus(
-              group,
-              members,
-              expenses,
-              recordedSets,
-              conversions,
-              budgetByGroupId.get(group.id) || null
-            );
-          } catch {
-            results[group.id] = {
-              netBalance: 0,
-              balanceCurrency: group.currency || user.currency || 'INR',
-              isSettled: true,
-              hasActivity: false,
-              isLoaded: true,
-              subBalances: [],
-              currencyTotals: {},
-              budgetSummary: null,
-            };
+          if (members.length === 0 && isOnline) {
+            groupsNeedingRemote.push(group);
           }
-        })
-      );
+
+          results[group.id] = computeGroupStatus(
+            group,
+            members,
+            expenses,
+            recordedSets,
+            conversions,
+            budgetByGroupId.get(group.id) || null
+          );
+        } catch {
+          results[group.id] = {
+            netBalance: 0,
+            balanceCurrency: group.currency || userCurrency,
+            isSettled: true,
+            hasActivity: false,
+            isLoaded: true,
+            subBalances: [],
+            currencyTotals: {},
+            budgetSummary: null,
+          };
+        }
+      }
 
       setGroupSettlements(results);
 
-      // 2. Hydrate un-cached groups from remote in background without blocking initial render
+      // Hydrate un-cached groups from remote in background without blocking initial render
       if (groupsNeedingRemote.length > 0 && networkMonitor.isCurrentlyOnline()) {
         Promise.all(
           groupsNeedingRemote.map(async (group) => {
@@ -300,72 +314,93 @@ const HomeScreen = ({ navigation }: any) => {
           })
         )
           .then(async () => {
-            if (user?.uid) {
-              const refreshedExps = await getAllUserExpensesLocal(user.uid).catch(() => null);
+            if (userUid) {
+              const refreshedExps = await getRecentUserExpensesLocal(userUid, 20).catch(() => null);
               if (refreshedExps) setRecentExpenses(refreshedExps);
             }
           })
           .catch(() => {});
       }
     },
-    [user, computeGroupStatus]
+    [userUid, userCurrency, computeGroupStatus]
   );
 
   // ── Instant Local Load + Real-time sync to groups & recent activity ─────────
   const loadRecentExpenses = useCallback(async () => {
-    if (!user?.uid) return;
+    if (!userUid) return;
     try {
-      const exps = await getAllUserExpensesLocal(user.uid);
+      const exps = await getRecentUserExpensesLocal(userUid, 20);
       setRecentExpenses(exps || []);
     } catch (e) {
       console.warn('[HomeScreen] failed to load recent expenses:', e);
     }
-  }, [user?.uid]);
+  }, [userUid]);
 
   const loadGroups = useCallback(async () => {
-    if (!user) return;
-    try {
-      const [local, exps] = await Promise.all([
-        getLocalGroups(user.uid),
-        getAllUserExpensesLocal(user.uid),
-      ]);
-      const localList = local || [];
-      setGroups(localList);
-      setRecentExpenses(exps || []);
-      await refreshSettlements(localList);
-      setIsLoading(false);
-    } catch (e) {
-      console.warn('[HomeScreen] load error:', e);
-      setIsLoading(false);
+    if (!userUid) return;
+    if (inFlightLoadRef.current) {
+      queuedReloadRef.current = true;
+      return inFlightLoadRef.current;
     }
-  }, [user, refreshSettlements]);
+
+    const task = (async () => {
+      try {
+        const [local, exps] = await Promise.all([
+          getLocalGroups(userUid),
+          getRecentUserExpensesLocal(userUid, 20),
+        ]);
+        const localList = local || [];
+        setGroups(localList);
+        setRecentExpenses(exps || []);
+        await refreshSettlements(localList);
+        setIsLoading(false);
+      } catch (e) {
+        console.warn('[HomeScreen] load error:', e);
+        setIsLoading(false);
+      }
+    })();
+
+    inFlightLoadRef.current = task;
+    try {
+      await task;
+    } finally {
+      inFlightLoadRef.current = null;
+      if (queuedReloadRef.current) {
+        queuedReloadRef.current = false;
+        loadGroups();
+      }
+    }
+  }, [userUid, refreshSettlements]);
 
   // Focus effect: reload groups on mount and whenever returning to HomeScreen
   useEffect(() => {
-    if (isFocused && user) {
+    if (isFocused && userUid) {
       loadGroups();
     }
-  }, [isFocused, user, loadGroups]);
+  }, [isFocused, userUid, loadGroups]);
 
   // Real-time remote sync & queue subscriptions
   useEffect(() => {
-    if (!user) return;
+    if (!userUid) return;
 
     // Real-time remote subscription via SyncService
-    const unsubscribeGroups = syncService.subscribeToUserGroups(user.uid, () => {
+    const unsubscribeGroups = syncService.subscribeToUserGroups(userUid, () => {
       loadGroups();
     });
 
-    // Queue subscription (triggers when pending items sync or are queued)
-    const unsubscribeQueue = syncQueue.subscribe(() => {
-      loadGroups();
-    });
+    // Queue subscription (skip immediate initial fire to avoid duplicate mount query)
+    const unsubscribeQueue = syncQueue.subscribe(
+      () => {
+        loadGroups();
+      },
+      { emitInitial: false }
+    );
 
     return () => {
       unsubscribeGroups();
       unsubscribeQueue();
     };
-  }, [user, loadGroups]);
+  }, [userUid, loadGroups]);
 
   const onRefresh = async () => {
     setIsRefreshing(true);
@@ -752,6 +787,36 @@ const HomeScreen = ({ navigation }: any) => {
     );
   };
 
+  const groupKeyExtractor = useCallback((item: Group) => item.id, []);
+
+  const handleOpenGroup = useCallback(
+    (group: Group) => {
+      navigation.navigate('GroupDetails', {
+        groupId: group.id,
+        groupName: group.name,
+      });
+    },
+    [navigation]
+  );
+
+  const renderGroupItem = useCallback(
+    ({ item }: { item: Group }) => {
+      const status = groupSettlements[item.id];
+      return (
+        <GroupCard
+          group={item}
+          netBalance={status?.netBalance ?? 0}
+          balanceCurrency={status?.balanceCurrency}
+          isSettled={status?.isSettled ?? true}
+          subBalances={status?.subBalances ?? []}
+          budgetSummary={status?.budgetSummary ?? null}
+          onPressGroup={handleOpenGroup}
+        />
+      );
+    },
+    [groupSettlements, handleOpenGroup]
+  );
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
@@ -825,35 +890,18 @@ const HomeScreen = ({ navigation }: any) => {
       ) : (
         <FlatList
           data={visibleGroups}
-          keyExtractor={(item) => item.id}
+          keyExtractor={groupKeyExtractor}
           initialNumToRender={10}
           maxToRenderPerBatch={10}
           windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
           ListHeaderComponent={renderHeader}
           ListFooterComponent={visibleGroups.length > 0 ? renderFooter : undefined}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: 90 },
           ]}
-          renderItem={({ item }) => {
-            const status = groupSettlements[item.id];
-            return (
-              <GroupCard
-                group={item}
-                netBalance={status?.netBalance ?? 0}
-                balanceCurrency={status?.balanceCurrency}
-                isSettled={status?.isSettled ?? true}
-                subBalances={status?.subBalances ?? []}
-                budgetSummary={status?.budgetSummary ?? null}
-                onPress={() =>
-                  navigation.navigate('GroupDetails', {
-                    groupId: item.id,
-                    groupName: item.name,
-                  })
-                }
-              />
-            );
-          }}
+          renderItem={renderGroupItem}
           ListEmptyComponent={isLoading ? undefined : renderEmptyState}
           refreshControl={
             <RefreshControl

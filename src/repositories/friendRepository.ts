@@ -275,14 +275,20 @@ export async function getAllDirectSettlementsForUserLocal(uid: string): Promise<
  * Upserts remote friendships into SQLite cache without clobbering pending local edits.
  */
 export async function upsertRemoteFriendships(friendships: Friendship[]): Promise<void> {
+  if (friendships.length === 0) return;
   const database = await getDatabase();
 
-  for (const f of friendships) {
-    const existing = await database.getFirstAsync<LocalFriendshipRow>(
-      `SELECT * FROM local_friendships WHERE id = ?`,
-      [f.id]
-    );
+  const existingRows = await database.getAllAsync<LocalFriendshipRow>(
+    `SELECT * FROM local_friendships`
+  );
+  const existingMap = new Map<string, LocalFriendshipRow>();
+  for (const row of existingRows) {
+    existingMap.set(row.id, row);
+  }
 
+  const pendingParams: any[][] = [];
+  for (const f of friendships) {
+    const existing = existingMap.get(f.id);
     if (existing && existing.sync_status === 'pending') {
       continue;
     }
@@ -290,31 +296,52 @@ export async function upsertRemoteFriendships(friendships: Friendship[]): Promis
     const createdMs = f.createdAt.getTime();
     const updatedMs = f.updatedAt ? f.updatedAt.getTime() : createdMs;
 
-    await database.runAsync(
-      `INSERT INTO local_friendships (
-        id, user_id, friend_id, friend_name, friend_email, friend_photo_url, status, initiated_by, created_at, updated_at, sync_status, is_deleted
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
-      ON CONFLICT(id) DO UPDATE SET
-        friend_name = excluded.friend_name,
-        friend_email = excluded.friend_email,
-        friend_photo_url = excluded.friend_photo_url,
-        status = excluded.status,
-        updated_at = excluded.updated_at,
-        sync_status = 'synced',
-        is_deleted = 0`,
-      [
-        f.id,
-        f.userId,
-        f.friendId,
-        f.friendName,
-        f.friendEmail ?? null,
-        f.friendPhotoUrl ?? null,
-        f.status,
-        f.initiatedBy,
-        createdMs,
-        updatedMs,
-      ]
-    );
+    if (
+      existing &&
+      existing.sync_status === 'synced' &&
+      existing.is_deleted === 0 &&
+      existing.updated_at === updatedMs &&
+      existing.friend_name === f.friendName &&
+      (existing.friend_email ?? null) === (f.friendEmail ?? null) &&
+      (existing.friend_photo_url ?? null) === (f.friendPhotoUrl ?? null) &&
+      existing.status === f.status
+    ) {
+      continue;
+    }
+
+    pendingParams.push([
+      f.id,
+      f.userId,
+      f.friendId,
+      f.friendName,
+      f.friendEmail ?? null,
+      f.friendPhotoUrl ?? null,
+      f.status,
+      f.initiatedBy,
+      createdMs,
+      updatedMs,
+    ]);
   }
+
+  if (pendingParams.length === 0) return;
+
+  await database.withTransactionAsync(async () => {
+    for (const params of pendingParams) {
+      await database.runAsync(
+        `INSERT INTO local_friendships (
+          id, user_id, friend_id, friend_name, friend_email, friend_photo_url, status, initiated_by, created_at, updated_at, sync_status, is_deleted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
+        ON CONFLICT(id) DO UPDATE SET
+          friend_name = excluded.friend_name,
+          friend_email = excluded.friend_email,
+          friend_photo_url = excluded.friend_photo_url,
+          status = excluded.status,
+          updated_at = excluded.updated_at,
+          sync_status = 'synced',
+          is_deleted = 0`,
+        params
+      );
+    }
+  });
 }
 

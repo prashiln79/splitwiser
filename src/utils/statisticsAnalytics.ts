@@ -103,6 +103,12 @@ export function getUserShareForExpense(
   return exp.isPersonal ? exp.amount : 0;
 }
 
+function getExpenseTimestampMs(createdAt: Date | string | number): number {
+  if (createdAt instanceof Date) return createdAt.getTime();
+  if (typeof createdAt === 'number') return createdAt;
+  return new Date(createdAt).getTime();
+}
+
 export function filterExpensesByScopeAndMonth(
   expenses: ScopedExpense[],
   targetDate: Date,
@@ -110,14 +116,15 @@ export function filterExpensesByScopeAndMonth(
 ): ScopedExpense[] {
   const targetMonth = targetDate.getMonth();
   const targetYear = targetDate.getFullYear();
+  const monthStartMs = new Date(targetYear, targetMonth, 1).getTime();
+  const monthEndMs = new Date(targetYear, targetMonth + 1, 1).getTime();
 
   return expenses.filter((e) => {
     if (e.isDeleted || isSettlementOrTransferExpense(e)) return false;
-    const d = new Date(e.createdAt);
-    if (d.getMonth() !== targetMonth || d.getFullYear() !== targetYear) return false;
-    if (scope === 'personal') return Boolean(e.isPersonal);
-    if (scope === 'shared') return !e.isPersonal;
-    return true;
+    if (scope === 'personal' && !e.isPersonal) return false;
+    if (scope === 'shared' && e.isPersonal) return false;
+    const ts = getExpenseTimestampMs(e.createdAt);
+    return ts >= monthStartMs && ts < monthEndMs;
   });
 }
 
@@ -168,7 +175,12 @@ export function aggregateMonthlyStats(
   let totalYourShare = 0;
   let sharedTotalForGroups = 0;
 
-  const catMap = new Map<ExpenseCategory, { total: number; yourShare: number; count: number }>();
+  let hasExplicitCategoryTag = false;
+  const hasGroupsMap = Boolean(options?.groupsById && options.groupsById.size > 0);
+
+  const catMap = hasGroupsMap
+    ? null
+    : new Map<ExpenseCategory, { total: number; yourShare: number; count: number }>();
   const grpMap = new Map<string, { groupName: string; total: number; yourShare: number }>();
 
   for (const exp of validExpenses) {
@@ -178,24 +190,47 @@ export function aggregateMonthlyStats(
     totalYouPaid += paid;
     totalYourShare += share;
 
-    const prevCat = catMap.get(exp.category) || { total: 0, yourShare: 0, count: 0 };
-    catMap.set(exp.category, {
-      total: prevCat.total + exp.amount,
-      yourShare: prevCat.yourShare + share,
-      count: prevCat.count + 1,
-    });
+    if (!hasGroupsMap) {
+      if (
+        !hasExplicitCategoryTag &&
+        (Boolean(exp.categoryId) ||
+          Boolean(exp.subcategoryId) ||
+          (Array.isArray(exp.tags) && exp.tags.some((t) => isCategoryClassificationTag(t))))
+      ) {
+        hasExplicitCategoryTag = true;
+      }
+      if (!hasExplicitCategoryTag && catMap) {
+        const prevCat = catMap.get(exp.category);
+        if (prevCat) {
+          prevCat.total += exp.amount;
+          prevCat.yourShare += share;
+          prevCat.count += 1;
+        } else {
+          catMap.set(exp.category, {
+            total: exp.amount,
+            yourShare: share,
+            count: 1,
+          });
+        }
+      }
+    }
 
     // Exclude personal expenses from shared group breakdown
     if (!exp.isPersonal) {
       sharedTotalForGroups += exp.amount;
       const gId = exp.groupId;
-      const gName = exp.groupName || options?.groupsById?.get(gId)?.name || 'Group';
-      const prevGrp = grpMap.get(gId) || { groupName: gName, total: 0, yourShare: 0 };
-      grpMap.set(gId, {
-        groupName: gName,
-        total: prevGrp.total + exp.amount,
-        yourShare: prevGrp.yourShare + share,
-      });
+      const prevGrp = grpMap.get(gId);
+      if (prevGrp) {
+        prevGrp.total += exp.amount;
+        prevGrp.yourShare += share;
+      } else {
+        const gName = exp.groupName || options?.groupsById?.get(gId)?.name || 'Group';
+        grpMap.set(gId, {
+          groupName: gName,
+          total: exp.amount,
+          yourShare: share,
+        });
+      }
     }
   }
 
@@ -213,14 +248,7 @@ export function aggregateMonthlyStats(
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 5);
 
-  const hasGroupContextOrExplicitIds =
-    Boolean(options?.groupsById && options.groupsById.size > 0) ||
-    validExpenses.some(
-      (e) =>
-        Boolean(e.categoryId) ||
-        Boolean(e.subcategoryId) ||
-        (Array.isArray(e.tags) && e.tags.some((t) => isCategoryClassificationTag(t)))
-    );
+  const hasGroupContextOrExplicitIds = hasGroupsMap || hasExplicitCategoryTag;
 
   const hierarchicalCategories = hasGroupContextOrExplicitIds
     ? buildGroupCategoryBreakdown(validExpenses, {
@@ -245,7 +273,7 @@ export function aggregateMonthlyStats(
         count: c.count,
         percentage: c.percentage,
       }))
-    : Array.from(catMap.entries())
+    : Array.from((catMap || new Map()).entries())
         .map(([category, data]) => ({
           category,
           label: category,
@@ -343,25 +371,45 @@ export function buildSpendingTrend(
     return buckets;
   }
 
-  // Monthly: last 6 months ending at selectedDate
+  // Monthly: last 6 months ending at selectedDate — single pass over allExpenses
+  const targetCurrency = normalizeCurrencyCode(currency);
   const buckets: TrendPoint[] = [];
+  const monthBounds: { startMs: number; endMs: number }[] = [];
   for (let i = 5; i >= 0; i--) {
-    const d = new Date(year, month - i, 1);
-    const mShort = d.toLocaleDateString('en-US', { month: 'short' });
-    const scoped = isolateByCurrency(
-      filterExpensesByScopeAndMonth(allExpenses, d, scope),
-      currency,
-      fallbackCurrency
-    );
-    const total = scoped.reduce((s, e) => s + e.amount, 0);
+    const start = new Date(year, month - i, 1);
+    const end = new Date(year, month - i + 1, 1);
+    const mShort = start.toLocaleDateString('en-US', { month: 'short' });
     buckets.push({
-      key: `month-${d.getFullYear()}-${d.getMonth()}`,
+      key: `month-${start.getFullYear()}-${start.getMonth()}`,
       label: mShort,
-      fullLabel: `${mShort} ${d.getFullYear()}`,
-      amount: total,
-      count: scoped.length,
-      expenses: scoped,
+      fullLabel: `${mShort} ${start.getFullYear()}`,
+      amount: 0,
+      count: 0,
+      expenses: [],
     });
+    monthBounds.push({ startMs: start.getTime(), endMs: end.getTime() });
+  }
+
+  const windowStartMs = monthBounds[0].startMs;
+  const windowEndMs = monthBounds[5].endMs;
+
+  for (const exp of allExpenses) {
+    if (exp.isDeleted || isSettlementOrTransferExpense(exp)) continue;
+    if (scope === 'personal' && !exp.isPersonal) continue;
+    if (scope === 'shared' && exp.isPersonal) continue;
+    if (normalizeCurrencyCode(exp.currency || fallbackCurrency) !== targetCurrency) continue;
+
+    const ts = getExpenseTimestampMs(exp.createdAt);
+    if (ts < windowStartMs || ts >= windowEndMs) continue;
+
+    for (let idx = 0; idx < 6; idx++) {
+      if (ts >= monthBounds[idx].startMs && ts < monthBounds[idx].endMs) {
+        buckets[idx].amount += exp.amount;
+        buckets[idx].count += 1;
+        buckets[idx].expenses.push(exp);
+        break;
+      }
+    }
   }
   return buckets;
 }
@@ -404,20 +452,30 @@ export function generateFinancialInsights({
     ? Math.max(1, Math.min(new Date().getDate(), daysInMonth))
     : daysInMonth;
 
-  // 1. Month-over-Month pacing comparison
+  // 1. Month-over-Month pacing comparison (single pass using timestamp bounds)
   const prevMonthDate = new Date(year, month - 1, 1);
-  const prevMonthAll = isolateByCurrency(
-    filterExpensesByScopeAndMonth(allExpenses, prevMonthDate, scope),
-    currency,
-    fallbackCurrency
-  );
+  const prevYear = prevMonthDate.getFullYear();
+  const prevMonth = prevMonthDate.getMonth();
+  const prevDaysInMonth = new Date(prevYear, prevMonth + 1, 0).getDate();
   const prevCutoffDay = isCurrentMonth
-    ? Math.min(activeDays, new Date(prevMonthDate.getFullYear(), prevMonthDate.getMonth() + 1, 0).getDate())
-    : new Date(prevMonthDate.getFullYear(), prevMonthDate.getMonth() + 1, 0).getDate();
+    ? Math.min(activeDays, prevDaysInMonth)
+    : prevDaysInMonth;
 
-  const prevComparableTotal = prevMonthAll
-    .filter((e) => new Date(e.createdAt).getDate() <= prevCutoffDay)
-    .reduce((s, e) => s + e.amount, 0);
+  const prevStartMs = prevMonthDate.getTime();
+  const prevCutoffEndMs = new Date(prevYear, prevMonth, prevCutoffDay + 1).getTime();
+  const targetCurrency = normalizeCurrencyCode(currency);
+
+  let prevComparableTotal = 0;
+  for (const e of allExpenses) {
+    if (e.isDeleted || isSettlementOrTransferExpense(e)) continue;
+    if (scope === 'personal' && !e.isPersonal) continue;
+    if (scope === 'shared' && e.isPersonal) continue;
+    if (normalizeCurrencyCode(e.currency || fallbackCurrency) !== targetCurrency) continue;
+    const ts = getExpenseTimestampMs(e.createdAt);
+    if (ts >= prevStartMs && ts < prevCutoffEndMs) {
+      prevComparableTotal += e.amount;
+    }
+  }
 
   if (prevComparableTotal > 0 && totalSpending > 0) {
     const pctChange = ((totalSpending - prevComparableTotal) / prevComparableTotal) * 100;

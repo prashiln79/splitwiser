@@ -107,9 +107,17 @@ export async function getLocalGroups(userId: string): Promise<Group[]> {
      ORDER BY updated_at DESC`
   );
 
-  return rows
-    .map(rowToGroup)
-    .filter((g) => g.memberIds.includes(userId));
+  const results: Group[] = [];
+  for (const r of rows) {
+    if (typeof r.member_ids_json === 'string' && !r.member_ids_json.includes(userId)) {
+      continue;
+    }
+    const g = rowToGroup(r);
+    if (g.memberIds.includes(userId)) {
+      results.push(g);
+    }
+  }
+  return results;
 }
 
 /**
@@ -134,6 +142,42 @@ export async function getLocalGroupMembers(groupId: string): Promise<GroupMember
     [groupId]
   );
   return rows.map(rowToMember);
+}
+
+/**
+ * Batch-loads members grouped by `group_id` in a single SQLite query.
+ */
+export async function getAllLocalGroupMembersGrouped(
+  groupIds?: string[]
+): Promise<Map<string, GroupMember[]>> {
+  const result = new Map<string, GroupMember[]>();
+  if (groupIds && groupIds.length === 0) return result;
+
+  const database = await getDatabase();
+  const useInClause = groupIds && groupIds.length <= 400;
+  const rows = useInClause
+    ? await database.getAllAsync<LocalMemberRow>(
+        `SELECT * FROM local_group_members
+         WHERE group_id IN (${groupIds.map(() => '?').join(',')})
+         ORDER BY joined_at ASC`,
+        groupIds
+      )
+    : await database.getAllAsync<LocalMemberRow>(
+        `SELECT * FROM local_group_members ORDER BY joined_at ASC`
+      );
+
+  const allowedSet = groupIds && !useInClause ? new Set(groupIds) : null;
+  for (const row of rows) {
+    if (allowedSet && !allowedSet.has(row.group_id)) continue;
+    const member = rowToMember(row);
+    const list = result.get(row.group_id);
+    if (list) {
+      list.push(member);
+    } else {
+      result.set(row.group_id, [member]);
+    }
+  }
+  return result;
 }
 
 /**
@@ -456,6 +500,7 @@ export async function upsertRemoteGroups(remoteGroups: Group[], userId?: string)
     localMap.set(row.id, row);
   }
 
+  const pendingUpserts: any[][] = [];
   for (const group of remoteGroups) {
     const local = localMap.get(group.id);
     if (local && local.sync_status === 'pending') {
@@ -488,68 +533,82 @@ export async function upsertRemoteGroups(remoteGroups: Group[], userId?: string)
     const isPersonalVal = group.isPersonal || group.type === 'personal' || group.icon === 'personal' ? 1 : 0;
     const groupTypeVal = group.type || group.icon || (isPersonalVal ? 'personal' : 'home');
 
-    await database.runAsync(
-      `INSERT INTO local_groups (
-        id, name, currency, join_code, created_by, created_at, image_url, banner_url, icon, group_type, is_personal, member_ids_json, settings_json, updated_at, sync_status, is_deleted
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
-      ON CONFLICT(id) DO UPDATE SET
-        name = excluded.name,
-        currency = excluded.currency,
-        join_code = excluded.join_code,
-        image_url = excluded.image_url,
-        banner_url = excluded.banner_url,
-        icon = excluded.icon,
-        group_type = excluded.group_type,
-        is_personal = excluded.is_personal,
-        member_ids_json = excluded.member_ids_json,
-        settings_json = excluded.settings_json,
-        updated_at = excluded.updated_at,
-        sync_status = 'synced',
-        is_deleted = 0
-      WHERE local_groups.sync_status != 'pending'
-        AND local_groups.updated_at <= excluded.updated_at`,
-      [
-        group.id,
-        group.name,
-        group.currency || 'INR',
-        group.joinCode,
-        group.createdBy,
-        createdAtMs,
-        group.imageUrl ?? null,
-        group.bannerUrl ?? null,
-        group.icon ?? null,
-        groupTypeVal,
-        isPersonalVal,
-        memberIdsJson,
-        settingsJson,
-        updatedAtMs,
-      ]
-    );
+    pendingUpserts.push([
+      group.id,
+      group.name,
+      group.currency || 'INR',
+      group.joinCode,
+      group.createdBy,
+      createdAtMs,
+      group.imageUrl ?? null,
+      group.bannerUrl ?? null,
+      group.icon ?? null,
+      groupTypeVal,
+      isPersonalVal,
+      memberIdsJson,
+      settingsJson,
+      updatedAtMs,
+    ]);
   }
 
-  // If userId is provided, soft-delete any local synced groups that no longer exist on remote
+  // Identify local synced groups that no longer exist on remote
+  const idsToSoftDelete: string[] = [];
   if (userId) {
-    const remoteIds = remoteGroups.map((g) => g.id);
-    if (remoteIds.length > 0) {
-      const placeholders = remoteIds.map(() => '?').join(',');
-      await database.runAsync(
-        `UPDATE local_groups 
-         SET is_deleted = 1, updated_at = ? 
-         WHERE sync_status = 'synced' 
-           AND (member_ids_json LIKE ? OR created_by = ?)
-           AND id NOT IN (${placeholders})`,
-        [Date.now(), `%"${userId}"%`, userId, ...remoteIds]
-      );
-    } else {
-      await database.runAsync(
-        `UPDATE local_groups 
-         SET is_deleted = 1, updated_at = ? 
-         WHERE sync_status = 'synced' 
-           AND (member_ids_json LIKE ? OR created_by = ?)`,
-        [Date.now(), `%"${userId}"%`, userId]
-      );
+    const remoteIdSet = new Set(remoteGroups.map((g) => g.id));
+    const userToken = `"${userId}"`;
+    for (const local of localRows) {
+      if (
+        local.sync_status === 'synced' &&
+        local.is_deleted === 0 &&
+        !remoteIdSet.has(local.id) &&
+        ((typeof local.member_ids_json === 'string' && local.member_ids_json.includes(userToken)) ||
+          local.created_by === userId)
+      ) {
+        idsToSoftDelete.push(local.id);
+      }
     }
   }
+
+  if (pendingUpserts.length === 0 && idsToSoftDelete.length === 0) {
+    return;
+  }
+
+  await database.withTransactionAsync(async () => {
+    for (const params of pendingUpserts) {
+      await database.runAsync(
+        `INSERT INTO local_groups (
+          id, name, currency, join_code, created_by, created_at, image_url, banner_url, icon, group_type, is_personal, member_ids_json, settings_json, updated_at, sync_status, is_deleted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          currency = excluded.currency,
+          join_code = excluded.join_code,
+          image_url = excluded.image_url,
+          banner_url = excluded.banner_url,
+          icon = excluded.icon,
+          group_type = excluded.group_type,
+          is_personal = excluded.is_personal,
+          member_ids_json = excluded.member_ids_json,
+          settings_json = excluded.settings_json,
+          updated_at = excluded.updated_at,
+          sync_status = 'synced',
+          is_deleted = 0
+        WHERE local_groups.sync_status != 'pending'
+          AND local_groups.updated_at <= excluded.updated_at`,
+        params
+      );
+    }
+
+    if (idsToSoftDelete.length > 0) {
+      const now = Date.now();
+      for (const deleteId of idsToSoftDelete) {
+        await database.runAsync(
+          `UPDATE local_groups SET is_deleted = 1, updated_at = ? WHERE id = ?`,
+          [now, deleteId]
+        );
+      }
+    }
+  });
 }
 
 /**
@@ -595,6 +654,7 @@ export async function upsertRemoteMembers(groupId: string, members: GroupMember[
     localMap.set(lm.user_id, lm);
   }
 
+  const pendingParams: any[][] = [];
   for (const member of members) {
     const local = localMap.get(member.userId);
     // Change detection: skip SQLite write if identical
@@ -608,34 +668,45 @@ export async function upsertRemoteMembers(groupId: string, members: GroupMember[
     }
 
     const joinedAtMs = member.joinedAt ? member.joinedAt.getTime() : Date.now();
-
-    await database.runAsync(
-      `INSERT INTO local_group_members (
-        group_id, user_id, user_name, role, joined_at, image_url
-      ) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(group_id, user_id) DO UPDATE SET
-        user_name = excluded.user_name,
-        role = excluded.role,
-        image_url = excluded.image_url`,
-      [
-        groupId,
-        member.userId,
-        member.userName,
-        member.role || 'member',
-        joinedAtMs,
-        member.imageUrl ?? null,
-      ]
-    );
+    pendingParams.push([
+      groupId,
+      member.userId,
+      member.userName,
+      member.role || 'member',
+      joinedAtMs,
+      member.imageUrl ?? null,
+    ]);
   }
 
-  // Deletion propagation: remove local members that no longer exist on remote
+  const userIdsToDelete: string[] = [];
   for (const local of localMembers) {
     if (!remoteUserIds.has(local.user_id)) {
-      await database.runAsync(
-        `DELETE FROM local_group_members WHERE group_id = ? AND user_id = ?`,
-        [groupId, local.user_id]
-      );
+      userIdsToDelete.push(local.user_id);
     }
   }
+
+  if (pendingParams.length === 0 && userIdsToDelete.length === 0) return;
+
+  await database.withTransactionAsync(async () => {
+    for (const params of pendingParams) {
+      await database.runAsync(
+        `INSERT INTO local_group_members (
+          group_id, user_id, user_name, role, joined_at, image_url
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(group_id, user_id) DO UPDATE SET
+          user_name = excluded.user_name,
+          role = excluded.role,
+          image_url = excluded.image_url`,
+        params
+      );
+    }
+
+    for (const uid of userIdsToDelete) {
+      await database.runAsync(
+        `DELETE FROM local_group_members WHERE group_id = ? AND user_id = ?`,
+        [groupId, uid]
+      );
+    }
+  });
 }
 

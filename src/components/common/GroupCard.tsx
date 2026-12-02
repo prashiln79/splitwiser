@@ -21,7 +21,8 @@ interface GroupCardProps {
   isSettled?: boolean;
   subBalances?: GroupSubBalance[];
   budgetSummary?: GroupBudgetStatusSummary | null;
-  onPress: () => void;
+  onPress?: () => void;
+  onPressGroup?: (group: Group) => void;
 }
 
 const BG_COLORS = [
@@ -62,6 +63,15 @@ const getGroupSmartIcon = (name: string) => {
   return null;
 };
 
+const cachedCardStyles: { light?: ReturnType<typeof createStyles>; dark?: ReturnType<typeof createStyles> } = {};
+const getCardStyles = (colors: ThemeColors, isDark: boolean) => {
+  const key = isDark ? 'dark' : 'light';
+  if (!cachedCardStyles[key]) {
+    cachedCardStyles[key] = createStyles(colors, isDark);
+  }
+  return cachedCardStyles[key]!;
+};
+
 export const GroupCard: React.FC<GroupCardProps> = React.memo(({
   group,
   netBalance = 0,
@@ -70,9 +80,10 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
   subBalances = [],
   budgetSummary = null,
   onPress,
+  onPressGroup,
 }) => {
   const { colors, isDark } = useAppTheme();
-  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const styles = useMemo(() => getCardStyles(colors, isDark), [colors, isDark]);
   const [imageError, setImageError] = useState(false);
 
   // Priority: Group Cover Photo (makes group visually identifiable on Home) or group avatar
@@ -84,7 +95,11 @@ export const GroupCard: React.FC<GroupCardProps> = React.memo(({
 
   const handlePress = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    onPress();
+    if (onPressGroup) {
+      onPressGroup(group);
+    } else {
+      onPress?.();
+    }
   };
 
   // Normalize and validate group image URI (supports https, data:image, file, content)

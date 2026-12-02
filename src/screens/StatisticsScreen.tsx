@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -104,42 +104,74 @@ export const StatisticsScreen = ({ navigation }: any) => {
 
   const isCurrentMonth = monthOffset === 0;
 
+  const userId = user?.uid;
+  const inFlightLoadRef = useRef<Promise<void> | null>(null);
+  const queuedReloadRef = useRef(false);
+  const lastLoadAtRef = useRef(0);
+
   // Load expenses & local group metadata from SQLite
   const loadExpenses = useCallback(async () => {
-    if (!user) return;
-    try {
-      const [rows, localGroups, localBudgets] = await Promise.all([
-        getAllUserExpensesLocal(user.uid),
-        getLocalGroups(user.uid).catch(() => [] as Group[]),
-        getAllActiveGroupBudgetsLocal().catch(() => [] as GroupBudget[]),
-      ]);
-      const gMap = new Map(localGroups.map((g) => [g.id, g]));
-      const withCategory: ScopedExpense[] = rows.map((e) => {
-        const grp = gMap.get(e.groupId);
-        return {
-          ...e,
-          groupName: grp?.name,
-          isPersonal: Boolean(grp?.isPersonal || grp?.type === 'personal'),
-          category: detectCategory(e.description, e.tags),
-        };
-      });
-      setExpenses(withCategory);
-      setGroupMap(gMap);
-      setGroupBudgets(localBudgets);
-    } catch (err) {
-      console.warn('Failed to load statistics expenses:', err);
-    } finally {
-      setIsLoading(false);
+    if (!userId) return;
+    if (inFlightLoadRef.current) {
+      queuedReloadRef.current = true;
+      return inFlightLoadRef.current;
     }
-  }, [user]);
+
+    lastLoadAtRef.current = Date.now();
+    const task = (async () => {
+      try {
+        const [rows, localGroups, localBudgets] = await Promise.all([
+          getAllUserExpensesLocal(userId),
+          getLocalGroups(userId).catch(() => [] as Group[]),
+          getAllActiveGroupBudgetsLocal().catch(() => [] as GroupBudget[]),
+        ]);
+        const gMap = new Map(localGroups.map((g) => [g.id, g]));
+        const hasGroups = gMap.size > 0;
+        const withCategory: ScopedExpense[] = rows.map((e) => {
+          const grp = gMap.get(e.groupId);
+          return {
+            ...e,
+            groupName: grp?.name ?? e.groupName,
+            isPersonal: Boolean(grp?.isPersonal || grp?.type === 'personal' || e.isPersonal),
+            // Defer category inference when group context exists; buildGroupCategoryBreakdown
+            // classifies only the active month's filtered subset rather than all 10k rows upfront.
+            category: hasGroups ? ('General' as const) : detectCategory(e.description, e.tags),
+          };
+        });
+        setExpenses(withCategory);
+        setGroupMap(gMap);
+        setGroupBudgets(localBudgets);
+      } catch (err) {
+        console.warn('Failed to load statistics expenses:', err);
+      } finally {
+        setIsLoading(false);
+      }
+    })();
+
+    inFlightLoadRef.current = task;
+    try {
+      await task;
+    } finally {
+      inFlightLoadRef.current = null;
+      if (queuedReloadRef.current) {
+        queuedReloadRef.current = false;
+        loadExpenses();
+      }
+    }
+  }, [userId]);
 
   useEffect(() => {
     loadExpenses();
-    const unsubQueue = syncQueue.subscribe(() => {
-      loadExpenses();
-    });
+    const unsubQueue = syncQueue.subscribe(
+      () => {
+        loadExpenses();
+      },
+      { emitInitial: false }
+    );
     const unsubFocus = navigation?.addListener?.('focus', () => {
-      loadExpenses();
+      if (Date.now() - lastLoadAtRef.current > 250) {
+        loadExpenses();
+      }
     });
     return () => {
       unsubQueue();
@@ -223,13 +255,23 @@ export const StatisticsScreen = ({ navigation }: any) => {
       ? new Date()
       : new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0, 23, 59, 59, 999);
 
+    const expensesByGroupId = new Map<string, ScopedExpense[]>();
+    for (const exp of expenses) {
+      let list = expensesByGroupId.get(exp.groupId);
+      if (!list) {
+        list = [];
+        expensesByGroupId.set(exp.groupId, list);
+      }
+      list.push(exp);
+    }
+
     return groupBudgets
       .map((budget) => {
         const group = groupMap.get(budget.groupId);
         if (!group || group.isPersonal || group.type === 'personal' || group.isArchived) {
           return null;
         }
-        const grpExpenses = expenses.filter((e) => e.groupId === budget.groupId);
+        const grpExpenses = expensesByGroupId.get(budget.groupId) || [];
         const summary = calculateGroupBudgetStatus(budget, grpExpenses, refDate, [], {
           isPersonalGroup: false,
         });

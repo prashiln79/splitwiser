@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { AppState, AppStateStatus, InteractionManager } from 'react-native';
+import { AppState, AppStateStatus } from 'react-native';
 import { useAuth } from './AuthContext';
 import {
   InAppNotification,
@@ -205,8 +205,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     let delayTimer: ReturnType<typeof setTimeout> | null = null;
 
     // Defer notification hydration and Firestore listeners until after initial screen
-    // transition & local SQLite first paint settle cleanly.
-    const interactionTask = InteractionManager.runAfterInteractions(() => {
+    // paint & local SQLite load settle cleanly.
+    const rafId = requestAnimationFrame(() => {
       if (isCancelled) return;
       delayTimer = setTimeout(() => {
         if (isCancelled) return;
@@ -258,7 +258,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
     return () => {
       isCancelled = true;
-      interactionTask?.cancel?.();
+      cancelAnimationFrame(rafId);
       if (delayTimer) clearTimeout(delayTimer);
       unsubSummary?.();
       unsubStream?.();
