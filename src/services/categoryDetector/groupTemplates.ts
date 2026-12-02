@@ -20,8 +20,9 @@ import {
 } from './hierarchy';
 import { detectCategory } from './detector';
 import { normalizeText } from './normalizer';
-import { getCachedLearnedCategory } from './learnedPreferences';
 import { ExpenseCategory } from './types';
+import { expenseCategoryService, toAllowedCategoriesFromGroupItems } from '../expenseCategory/expenseCategory.service';
+import { ExpensePrediction, ExpensePredictionSource } from '../expenseCategory/expenseCategory.types';
 
 export const CUSTOM_CATEGORY_PREFIX = 'custom_';
 export const CATEGORY_TAG_PREFIX = 'category:';
@@ -1910,6 +1911,36 @@ function matchNormalizedKeyword(normalizedDesc: string, token: string): boolean 
   return re.test(normalizedDesc) || normalizedDesc.includes(normToken);
 }
 
+export function predictGroupExpenseCategory(params: {
+  description?: string;
+  notes?: string;
+  merchant?: string;
+  amount?: number;
+  source?: ExpensePredictionSource;
+  userId?: string;
+  tags?: string[];
+  group?:
+    | Pick<Group, 'id' | 'type' | 'icon' | 'isPersonal' | 'settings'>
+    | { id?: string; type?: string; settings?: GroupSettings }
+    | null;
+}): ExpensePrediction {
+  const effective = resolveEffectiveGroupCategoryProfile(params.group);
+  const allowedCategories = toAllowedCategoriesFromGroupItems(effective.enabledItems);
+  return expenseCategoryService.predict({
+    description: params.description,
+    notes: params.notes,
+    merchant: params.merchant,
+    amount: params.amount,
+    source:
+      params.source ||
+      ((params.group as Group)?.isPersonal || params.group?.type === 'personal'
+        ? 'personal'
+        : 'group'),
+    allowedCategories,
+    userId: params.userId,
+  });
+}
+
 export function detectGroupCategory(
   description: string,
   groupOrProfile?:
@@ -1917,20 +1948,20 @@ export function detectGroupCategory(
     | { id?: string; type?: string; settings?: GroupSettings }
     | null,
   userId?: string,
-  tags?: string[]
+  tags?: string[],
+  notes?: string
 ): { categoryId: string; subcategoryId: string | null; isCustom: boolean } {
   const effective = resolveEffectiveGroupCategoryProfile(groupOrProfile);
   const normDesc = normalizeText(description || '');
 
+  // If explicit description matches custom group category or template subcategory directly, preserve exact subcategory resolution
   if (normDesc) {
-    // 1. Check active custom group categories by name match first
     for (const item of effective.enabledItems) {
       if (item.isCustom && matchNormalizedKeyword(normDesc, item.label)) {
         return { categoryId: item.id, subcategoryId: null, isCustom: true };
       }
     }
 
-    // 2. Check subcategories inside enabled template categories
     for (const item of effective.enabledItems) {
       if (item.isCustom) continue;
       for (const sub of item.subcategories) {
@@ -1941,7 +1972,6 @@ export function detectGroupCategory(
       }
     }
 
-    // 3. Check template-level keywords (e.g. Household Supplies, Office Supplies, Software)
     for (const item of effective.enabledItems) {
       if (item.isCustom) continue;
       const canonical = getCanonicalCategoryEntry(item.id);
@@ -1951,38 +1981,36 @@ export function detectGroupCategory(
     }
   }
 
-  // 4. Fallback to global merchant/keyword/learned detector and map onto group template if compatible
-  const globalLegacy =
-    (normDesc && userId ? getCachedLearnedCategory(description, userId) : null) ||
-    detectCategory(description, tags);
-  const hierarchy = resolveExpenseCategoryHierarchy({ description, tags: tags || [], category: globalLegacy });
-  const targetMain = hierarchy.mainCategory === 'Uncategorized' ? 'General' : hierarchy.mainCategory;
+  // Delegate hybrid scoring, user learning, TF-IDF, Naive Bayes & calibrated classification to shared engine
+  const prediction = predictGroupExpenseCategory({
+    description,
+    notes,
+    userId,
+    tags,
+    group: groupOrProfile,
+  });
 
-  // Map legacy subcategory onto matching enabled template category (e.g. Travel_Flight inside Trip->Transport)
-  if (hierarchy.subcategoryId) {
-    const parentInEnabled = effective.enabledItems.find((item) =>
-      item.subcategories.some((s) => s.id === hierarchy.subcategoryId)
-    );
-    if (parentInEnabled) {
-      return {
-        categoryId: parentInEnabled.id,
-        subcategoryId: hierarchy.subcategoryId,
-        isCustom: false,
-      };
+  if (prediction.categoryId) {
+    const matchedItem = effective.byId.get(prediction.categoryId);
+    let resolvedSubId = prediction.subcategoryId || null;
+    if (!resolvedSubId) {
+      const hierarchy = resolveExpenseCategoryHierarchy({
+        description,
+        tags: tags || [],
+        category: detectCategory(description, tags),
+      });
+      if (
+        hierarchy.subcategoryId &&
+        matchedItem?.subcategories.some((s) => s.id === hierarchy.subcategoryId)
+      ) {
+        resolvedSubId = hierarchy.subcategoryId;
+      }
     }
-  }
-
-  if (effective.byId.has(targetMain)) {
     return {
-      categoryId: targetMain,
-      subcategoryId: hierarchy.subcategoryId,
-      isCustom: false,
+      categoryId: prediction.categoryId,
+      subcategoryId: resolvedSubId,
+      isCustom: Boolean(matchedItem?.isCustom),
     };
-  }
-
-  // Map Travel -> Accommodation in templates that replace Travel with Accommodation
-  if (targetMain === 'Travel' && effective.byId.has('Accommodation')) {
-    return { categoryId: 'Accommodation', subcategoryId: 'Acc_Hotel', isCustom: false };
   }
 
   return {

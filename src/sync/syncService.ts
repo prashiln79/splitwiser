@@ -22,6 +22,8 @@ import { Expense, Settlement, Group, GroupMember, GroupBudget } from '../types';
 import { normalizeCurrencyCode } from '../utils/currency';
 import { parseFirestoreDate, parseOptionalFirestoreDate } from '../utils/firestoreDate';
 import { extractExpenseCategoryMeta } from '../services/categoryDetector/groupTemplates';
+import { hydrateAndSyncCategoryLearning } from '../services/expenseCategory/expenseCategory.persistence';
+import { clearCachedUserLearningState } from '../services/expenseCategory/expenseCategory.learning';
 
 // Overlap window in ms to avoid missing records at cursor boundary
 const SYNC_OVERLAP_MS = 5 * 60 * 1000; // 5 minutes
@@ -84,6 +86,7 @@ class SyncService {
   public initialize(currentUserId?: string) {
     if (currentUserId) {
       this.currentUserId = currentUserId;
+      hydrateAndSyncCategoryLearning(currentUserId).catch(() => {});
     }
 
     if (this.isInitialized) return;
@@ -142,6 +145,7 @@ class SyncService {
 
     this.currentUserId = null;
     this.isInitialized = false;
+    clearCachedUserLearningState();
   }
 
   private async onAppForeground() {

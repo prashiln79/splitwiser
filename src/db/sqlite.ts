@@ -316,6 +316,18 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         `);
       } catch (_) {}
 
+      // Local offline category prediction learning store
+      try {
+        await db.execAsync(`
+          CREATE TABLE IF NOT EXISTS local_category_learning (
+            user_id TEXT PRIMARY KEY,
+            state_json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            sync_status TEXT NOT NULL DEFAULT 'synced'
+          );
+        `);
+      } catch (_) {}
+
       dbInstance = db;
       return db;
     })();
@@ -339,6 +351,7 @@ export async function clearLocalData(): Promise<void> {
     DELETE FROM local_expense_comments;
     DELETE FROM local_group_budgets;
     DELETE FROM local_budget_alert_states;
+    DELETE FROM local_category_learning;
     DELETE FROM sync_queue;
     DELETE FROM sync_metadata;
     VACUUM;

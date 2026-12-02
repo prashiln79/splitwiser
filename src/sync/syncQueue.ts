@@ -28,7 +28,8 @@ export type QueueOperation =
   | 'LEAVE_GROUP'
   | 'CREATE_FRIENDSHIP'
   | 'DELETE_FRIENDSHIP'
-  | 'UPDATE_USER_PROFILE';
+  | 'UPDATE_USER_PROFILE'
+  | 'UPSERT_CATEGORY_LEARNING';
 
 export interface QueueItem {
   id: string;
@@ -518,6 +519,39 @@ class SyncQueue {
         const { uid, name, imageUrl } = payload;
         const { updateUserAcrossGroups } = await import('../services/groups');
         await updateUserAcrossGroups(uid, name, imageUrl);
+        break;
+      }
+
+      case 'UPSERT_CATEGORY_LEARNING': {
+        const {
+          userId,
+          merchantPreferences,
+          descriptionPreferences,
+          trainingExamples,
+          updatedAt,
+        } = payload;
+        if (userId) {
+          const ref = doc(db, 'splitwiser', 'data', 'users', userId, 'metadata', 'categoryLearning');
+          await setDoc(
+            ref,
+            {
+              userId,
+              merchantPreferences: merchantPreferences || {},
+              descriptionPreferences: descriptionPreferences || {},
+              trainingExamples: Array.isArray(trainingExamples) ? trainingExamples : [],
+              updatedAt: updatedAt || Date.now(),
+              syncedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          try {
+            const database = await getDatabase();
+            await database.runAsync(
+              `UPDATE local_category_learning SET sync_status = 'synced' WHERE user_id = ?`,
+              [userId]
+            );
+          } catch {}
+        }
         break;
       }
 

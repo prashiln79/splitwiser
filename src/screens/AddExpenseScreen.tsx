@@ -63,12 +63,13 @@ import {
   ExpenseCategory,
 } from '../components/common/CategoryIcon';
 import {
-  detectGroupCategory,
+  predictGroupExpenseCategory,
   encodeExpenseCategoryTags,
   extractExpenseCategoryMeta,
   getGroupPickerCategories,
   resolveEffectiveGroupCategoryProfile,
 } from '../services/categoryDetector';
+import { expenseCategoryService } from '../services/expenseCategory';
 import { GroupMember, ExpenseSplit, SplitType, Group, Expense } from '../types';
 import {
   formatCurrency,
@@ -258,14 +259,41 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
     [group]
   );
 
-  // Auto-detected context-aware category + subcategory unless manually picked
-  const detectedCategoryMatch = useMemo(
-    () => detectGroupCategory(description, group, user?.uid),
-    [description, group, user?.uid]
+  // Preload offline user category learning cache once per user
+  useEffect(() => {
+    if (!user?.uid) return;
+    expenseCategoryService.warmupUserLearning(user.uid).catch(() => {});
+  }, [user?.uid]);
+
+  // Context-aware hybrid prediction (User History + Merchant Matcher + TF-IDF + Naive Bayes + Rules)
+  const expensePrediction = useMemo(
+    () =>
+      predictGroupExpenseCategory({
+        description,
+        notes,
+        amount: parseFloat(amount) || undefined,
+        source: isEditing ? 'edit' : isPersonal ? 'personal' : 'group',
+        userId: user?.uid,
+        group,
+      }),
+    [description, notes, amount, isEditing, isPersonal, user?.uid, group]
   );
 
-  const activeCategory = manualCategory || detectedCategoryMatch.categoryId || 'General';
-  const activeSubcategory = manualCategory ? manualSubcategory : detectedCategoryMatch.subcategoryId;
+  // Respect explicit user category unconditionally; only auto-preselect when prediction confidence is medium/high
+  const predictedFallbackId =
+    expensePrediction.shouldAutoSelect || expensePrediction.requiresConfirmation
+      ? expensePrediction.categoryId
+      : null;
+  const activeCategory = manualCategory || predictedFallbackId || 'General';
+  const activeSubcategory = manualCategory
+    ? manualSubcategory
+    : expensePrediction.shouldAutoSelect || expensePrediction.requiresConfirmation
+    ? expensePrediction.subcategoryId || null
+    : null;
+  const isUnconfirmedMediumSuggestion =
+    !manualCategory && expensePrediction.requiresConfirmation && Boolean(expensePrediction.categoryId);
+  const isLowConfidenceUncertain =
+    !manualCategory && expensePrediction.confidenceLevel === 'low' && description.trim().length > 0;
   const activeCategoryItem = useMemo(
     () => effectiveProfile.byId.get(activeCategory),
     [effectiveProfile, activeCategory]
@@ -957,6 +985,24 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         });
       }
 
+      // Learn from manual category selection or explicit confirmation (offline-first, deduplicated)
+      if (user?.uid && trimmedDesc && (manualCategory !== null || expensePrediction.confidenceLevel !== 'low')) {
+        const shouldLearn =
+          manualCategory !== null ||
+          (expensePrediction.categoryId && activeCategory !== expensePrediction.categoryId);
+        if (shouldLearn && activeCategory && activeCategory !== 'Uncategorized') {
+          expenseCategoryService
+            .recordUserCorrection({
+              userId: user.uid,
+              description: trimmedDesc,
+              notes: sanitizedNotes,
+              categoryId: activeCategory,
+              categoryName: activeCategoryItem?.label || activeCategory,
+            })
+            .catch(() => {});
+        }
+      }
+
       // Remember last-used currency and split method for this group for the current user
       if (groupId && user?.uid) {
         setLastUsedCurrency(groupId, user.uid, currencyCode).catch(() => {});
@@ -1212,53 +1258,100 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
               activeOpacity={0.75}
             >
               <Text style={styles.activeCategoryPillText} numberOfLines={1}>
-                {activeCategoryItem?.label || activeCategory}
-                {activeSubcategory
+                {isLowConfidenceUncertain
+                  ? 'Pick category'
+                  : activeCategoryItem?.label || activeCategory}
+                {!isLowConfidenceUncertain && activeSubcategory
                   ? ` · ${
                       activeCategoryItem?.subcategories.find((s) => s.id === activeSubcategory)
                         ?.label || activeSubcategory
                     }`
                   : ''}
+                {isUnconfirmedMediumSuggestion ? ' · Suggested' : ''}
               </Text>
               <ChevronDown size={13} color={colors.primary} style={{ marginLeft: 4 }} />
             </TouchableOpacity>
 
-            {activeCategoryItem && activeCategoryItem.subcategories.length > 0 && (
+            {(isUnconfirmedMediumSuggestion || isLowConfidenceUncertain) &&
+            expensePrediction.alternatives.length > 0 ? (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.quickSubScrollContent}
               >
-                {activeCategoryItem.subcategories.map((sub) => {
-                  const selected = activeSubcategory === sub.id;
-                  return (
-                    <TouchableOpacity
-                      key={sub.id}
-                      style={[
-                        styles.quickSubChip,
-                        selected && styles.quickSubChipSelected,
-                      ]}
-                      onPress={() => {
-                        if (Platform.OS !== 'web') {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                        }
-                        setManualCategory(activeCategory);
-                        setManualSubcategory(selected ? null : sub.id);
-                      }}
-                      activeOpacity={0.75}
-                    >
-                      <Text
-                        style={[
-                          styles.quickSubChipText,
-                          selected && styles.quickSubChipTextSelected,
-                        ]}
-                      >
-                        {sub.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+                {isUnconfirmedMediumSuggestion && expensePrediction.categoryId && (
+                  <TouchableOpacity
+                    style={[styles.quickSubChip, styles.quickSubChipSelected]}
+                    onPress={() => {
+                      if (Platform.OS !== 'web') {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                      }
+                      setManualCategory(expensePrediction.categoryId);
+                      setManualSubcategory(expensePrediction.subcategoryId || null);
+                    }}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={[styles.quickSubChipText, styles.quickSubChipTextSelected]}>
+                      ✓ Confirm {activeCategoryItem?.label || expensePrediction.categoryName || activeCategory}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {expensePrediction.alternatives.slice(0, 3).map((alt) => (
+                  <TouchableOpacity
+                    key={alt.categoryId}
+                    style={styles.quickSubChip}
+                    onPress={() => {
+                      if (Platform.OS !== 'web') {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                      }
+                      setManualCategory(alt.categoryId);
+                      setManualSubcategory(alt.subcategoryId || null);
+                    }}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={styles.quickSubChipText}>{alt.categoryName}</Text>
+                  </TouchableOpacity>
+                ))}
               </ScrollView>
+            ) : (
+              activeCategoryItem &&
+              activeCategoryItem.subcategories.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.quickSubScrollContent}
+                >
+                  {activeCategoryItem.subcategories.map((sub) => {
+                    const selected = activeSubcategory === sub.id;
+                    return (
+                      <TouchableOpacity
+                        key={sub.id}
+                        style={[
+                          styles.quickSubChip,
+                          selected && styles.quickSubChipSelected,
+                        ]}
+                        onPress={() => {
+                          if (Platform.OS !== 'web') {
+                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                          }
+                          setManualCategory(activeCategory);
+                          setManualSubcategory(selected ? null : sub.id);
+                        }}
+                        activeOpacity={0.75}
+                      >
+                        <Text
+                          style={[
+                            styles.quickSubChipText,
+                            selected && styles.quickSubChipTextSelected,
+                          ]}
+                        >
+                          {sub.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )
             )}
           </View>
 
