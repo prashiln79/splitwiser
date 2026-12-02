@@ -1,7 +1,8 @@
 import * as Crypto from 'expo-crypto';
 import { getDatabase } from '../db/sqlite';
-import { Group, GroupMember, MemberRole, GroupCoverPhoto } from '../types';
+import { Group, GroupMember, MemberRole, GroupCoverPhoto, GroupSettings } from '../types';
 import { syncQueue } from '../sync/syncQueue';
+import { mergeInitialCategorySettings } from '../services/categoryDetector/groupTemplates';
 
 export interface LocalGroupRow {
   id: string;
@@ -168,7 +169,8 @@ export async function createGroupLocal(
   icon?: string,
   coverPhoto?: GroupCoverPhoto,
   creatorPhotoUrl?: string,
-  isPersonal?: boolean
+  isPersonal?: boolean,
+  settings?: GroupSettings
 ): Promise<Group> {
   const database = await getDatabase();
   const id = Crypto.randomUUID();
@@ -176,6 +178,8 @@ export async function createGroupLocal(
   const now = Date.now();
   const personalFlag = Boolean(isPersonal || icon === 'personal');
   const groupType = (icon as any) || (personalFlag ? 'personal' : 'home');
+  const resolvedSettings = mergeInitialCategorySettings(settings, groupType);
+  const settingsJson = JSON.stringify(resolvedSettings);
 
   const group: Group = {
     id,
@@ -191,6 +195,7 @@ export async function createGroupLocal(
     icon: icon || undefined,
     isPersonal: personalFlag,
     memberIds: [creatorUid],
+    settings: resolvedSettings,
     updatedAt: new Date(now),
     syncStatus: 'pending',
     isDeleted: false,
@@ -198,8 +203,8 @@ export async function createGroupLocal(
 
   await database.runAsync(
     `INSERT INTO local_groups (
-      id, name, currency, join_code, created_by, created_at, image_url, banner_url, icon, group_type, is_personal, member_ids_json, updated_at, sync_status, is_deleted
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
+      id, name, currency, join_code, created_by, created_at, image_url, banner_url, icon, group_type, is_personal, member_ids_json, settings_json, updated_at, sync_status, is_deleted
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
     [
       id,
       name.trim(),
@@ -213,6 +218,7 @@ export async function createGroupLocal(
       groupType,
       personalFlag ? 1 : 0,
       JSON.stringify([creatorUid]),
+      settingsJson,
       now,
     ]
   );
@@ -232,10 +238,13 @@ export async function createGroupLocal(
     createdBy: creatorUid,
     creatorName,
     imageUrl: imageUrl || null,
+    bannerUrl: coverPhoto?.imageUrl || null,
+    coverPhoto: coverPhoto || null,
     icon: icon || null,
     type: groupType,
     isPersonal: personalFlag,
     memberIds: [creatorUid],
+    settings: resolvedSettings,
     createdAt: now,
   });
 
@@ -304,6 +313,10 @@ export async function updateGroupLocal(
   if (updates.icon !== undefined) {
     fields.push('icon = ?');
     params.push(updates.icon);
+  }
+  if (updates.type !== undefined) {
+    fields.push('group_type = ?');
+    params.push(updates.type);
   }
   if (updates.settings !== undefined) {
     fields.push('settings_json = ?');

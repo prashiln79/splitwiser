@@ -465,12 +465,55 @@ SUBCATEGORY_DEFINITIONS.forEach((def) => {
   SUBCATEGORY_BY_LOWER.set(def.label.toLowerCase(), def);
 });
 
+// Explicit canonical template subcategory aliases (looked up by explicit ID only so automatic
+// keyword inference remains 100% consistent with existing hierarchy tests).
+const EXPLICIT_TEMPLATE_SUBCATEGORIES: SubcategoryDefinition[] = [
+  { id: 'Acc_Hotel', parentId: 'Travel', label: 'Hotel', color: '#0E7490', bgColor: '#CFFAFE' },
+  { id: 'Acc_Resort', parentId: 'Travel', label: 'Resort', color: '#0891B2', bgColor: '#CFFAFE' },
+  { id: 'Acc_Hostel', parentId: 'Travel', label: 'Hostel', color: '#06B6D4', bgColor: '#CFFAFE' },
+  { id: 'Acc_Homestay', parentId: 'Travel', label: 'Homestay', color: '#0D9488', bgColor: '#CCFBF1' },
+  { id: 'Acc_Airbnb', parentId: 'Travel', label: 'Airbnb / Vacation Rental', color: '#0E7490', bgColor: '#CFFAFE' },
+  { id: 'Food_Restaurant', parentId: 'Food', label: 'Restaurant', color: '#EA580C', bgColor: '#FFEDD5' },
+  { id: 'Food_Delivery', parentId: 'Food', label: 'Food Delivery', color: '#F97316', bgColor: '#FFEDD5' },
+  { id: 'Food_Snacks', parentId: 'Food', label: 'Snacks', color: '#FB923C', bgColor: '#FFEDD5' },
+  { id: 'Food_Groceries', parentId: 'Groceries', label: 'Groceries', color: '#059669', bgColor: '#D1FAE5' },
+  { id: 'Act_Sightseeing', parentId: 'Entertainment', label: 'Sightseeing', color: '#0891B2', bgColor: '#CFFAFE' },
+  { id: 'Act_Adventure', parentId: 'Entertainment', label: 'Adventure', color: '#06B6D4', bgColor: '#CFFAFE' },
+  { id: 'Act_Museums', parentId: 'Entertainment', label: 'Museums', color: '#4F46E5', bgColor: '#E0E7FF' },
+  { id: 'Act_Events', parentId: 'Entertainment', label: 'Events', color: '#7C3AED', bgColor: '#EDE9FE' },
+  { id: 'Utilities_Water', parentId: 'Utilities', label: 'Water', color: '#0EA5E9', bgColor: '#E0F2FE' },
+  { id: 'Utilities_Gas', parentId: 'Utilities', label: 'Gas', color: '#F59E0B', bgColor: '#FEF3C7' },
+];
+EXPLICIT_TEMPLATE_SUBCATEGORIES.forEach((def) => {
+  if (!SUBCATEGORY_BY_ID.has(def.id)) {
+    SUBCATEGORY_BY_ID.set(def.id, def);
+  }
+  if (!SUBCATEGORY_BY_LOWER.has(def.id.toLowerCase())) {
+    SUBCATEGORY_BY_LOWER.set(def.id.toLowerCase(), def);
+  }
+});
+
 const SUBCATEGORIES_BY_PARENT = new Map<MainCategoryId, SubcategoryDefinition[]>();
 SUBCATEGORY_DEFINITIONS.forEach((def) => {
   const list = SUBCATEGORIES_BY_PARENT.get(def.parentId) || [];
   list.push(def);
   SUBCATEGORIES_BY_PARENT.set(def.parentId, list);
 });
+
+const CANONICAL_ALIAS_TO_MAIN: Record<string, MainCategoryId> = {
+  accommodation: 'Travel',
+  activities: 'Entertainment',
+  events: 'Entertainment',
+  household: 'Shopping',
+  maintenance: 'Services',
+  furniture: 'Shopping',
+  sharedmeals: 'Food',
+  homebills: 'Utilities',
+  housingutilities: 'Utilities',
+  officesupplies: 'Services',
+  teamevents: 'Party',
+  softwareservices: 'Tech',
+};
 
 const LEGACY_TO_MAIN: Record<ExpenseCategory, MainCategoryId> = {
   Food: 'Food',
@@ -505,8 +548,11 @@ const VALID_CATEGORY_LOWER = new Map<string, ExpenseCategory>(
 export function getMainCategoryForLegacy(cat?: string | null): MainCategoryId {
   if (!cat) return 'Uncategorized';
   const trimmed = cat.trim();
-  if (!trimmed || trimmed.toLowerCase() === 'uncategorized') return 'Uncategorized';
-  const exact = VALID_CATEGORY_LOWER.get(trimmed.toLowerCase());
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || lower === 'uncategorized') return 'Uncategorized';
+  if (lower.startsWith('custom_')) return 'General';
+  if (CANONICAL_ALIAS_TO_MAIN[lower]) return CANONICAL_ALIAS_TO_MAIN[lower];
+  const exact = VALID_CATEGORY_LOWER.get(lower);
   if (exact) return LEGACY_TO_MAIN[exact];
   if (trimmed in MAIN_CATEGORIES_CONFIG) return trimmed as MainCategoryId;
   return 'Uncategorized';
@@ -531,9 +577,12 @@ function hasExplicitCategoryTag(tags?: string[]): boolean {
     }
     return (
       VALID_CATEGORY_LOWER.has(clean) ||
+      Boolean(CANONICAL_ALIAS_TO_MAIN[clean]) ||
       clean === 'uncategorized' ||
       clean.startsWith('subcategory:') ||
-      clean.startsWith('category:')
+      clean.startsWith('category:') ||
+      clean.startsWith('catmeta:') ||
+      clean.startsWith('custom_')
     );
   });
 }
@@ -652,11 +701,19 @@ export function resolveExpenseCategoryHierarchy(
     };
   }
 
-  // 3. Resolve legacy category (preserving existing detector & manual tag semantics)
+  // 3. Resolve legacy or canonical alias category (preserving existing detector & manual tag semantics)
   let legacyCat: ExpenseCategory;
   if (explicitCat !== undefined) {
-    const matched = VALID_CATEGORY_LOWER.get(explicitCat.trim().toLowerCase());
-    legacyCat = matched || detectCategory(desc, expense.tags);
+    const trimmed = explicitCat.trim().toLowerCase();
+    const matchedAliasMain = CANONICAL_ALIAS_TO_MAIN[trimmed];
+    if (matchedAliasMain) {
+      legacyCat = matchedAliasMain as ExpenseCategory;
+    } else if (trimmed.startsWith('custom_')) {
+      legacyCat = 'General';
+    } else {
+      const matched = VALID_CATEGORY_LOWER.get(trimmed);
+      legacyCat = matched || detectCategory(desc, expense.tags);
+    }
   } else {
     legacyCat = detectCategory(desc, expense.tags);
   }

@@ -1,4 +1,4 @@
-import { doc, setDoc, deleteDoc, updateDoc, arrayRemove, collection, getDocs, getDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { doc, setDoc, deleteDoc, deleteField, updateDoc, arrayRemove, collection, getDocs, getDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import * as Crypto from 'expo-crypto';
 import { db } from '../config/firebase';
 import { getDatabase } from '../db/sqlite';
@@ -23,6 +23,7 @@ export type QueueOperation =
   | 'SAVE_BUDGET'
   | 'DELETE_BUDGET'
   | 'CREATE_GROUP'
+  | 'UPDATE_GROUP'
   | 'DELETE_GROUP'
   | 'LEAVE_GROUP'
   | 'CREATE_FRIENDSHIP'
@@ -184,7 +185,7 @@ class SyncQueue {
 
     switch (item.operation) {
       case 'CREATE_EXPENSE': {
-        const { id, groupId, createdBy, paidBy, description, amount, splits, splitType, currency, tags, createdAt, updatedAt } = payload;
+        const { id, groupId, createdBy, paidBy, description, amount, splits, splitType, currency, tags, categoryId, subcategoryId, createdAt, updatedAt } = payload;
         // Ensure local receipt tags never leak to cloud Firestore
         const cleanTags = Array.isArray(tags) ? tags.filter((t: string) => !t.startsWith('receipt:')) : [];
         const ref = doc(db, 'splitwiser', 'data', 'groups', groupId, 'expenses', id);
@@ -198,6 +199,8 @@ class SyncQueue {
           splitType,
           currency: currency || 'INR',
           tags: cleanTags,
+          categoryId: categoryId ?? null,
+          subcategoryId: subcategoryId ?? null,
           createdAt: toFirestoreTimestamp(createdAt) ?? serverTimestamp(),
           updatedAt: toFirestoreTimestamp(updatedAt) ?? serverTimestamp(),
         });
@@ -408,7 +411,7 @@ class SyncQueue {
       }
 
       case 'CREATE_GROUP': {
-        const { id, name, currency, joinCode, createdBy, createdAt, memberIds, creatorName, imageUrl, icon, type, isPersonal } = payload;
+        const { id, name, currency, joinCode, createdBy, createdAt, memberIds, creatorName, imageUrl, bannerUrl, coverPhoto, icon, type, isPersonal, settings } = payload;
         const groupRef = doc(db, 'splitwiser', 'data', 'groups', id);
         const memberRef = doc(db, 'splitwiser', 'data', 'groups', id, 'members', createdBy);
         const personalFlag = Boolean(isPersonal || type === 'personal' || icon === 'personal');
@@ -424,7 +427,10 @@ class SyncQueue {
           createdAt: toFirestoreTimestamp(createdAt) ?? serverTimestamp(),
           memberIds: memberIds || [createdBy],
           imageUrl: imageUrl || null,
+          bannerUrl: bannerUrl || null,
+          coverPhoto: coverPhoto || null,
           icon: icon || null,
+          settings: settings || null,
         });
 
         await setDoc(memberRef, {
@@ -433,6 +439,22 @@ class SyncQueue {
           role: 'admin',
           joinedAt: serverTimestamp(),
         });
+        break;
+      }
+
+      case 'UPDATE_GROUP': {
+        const { groupId, updates } = payload;
+        if (groupId && updates && typeof updates === 'object') {
+          const groupRef = doc(db, 'splitwiser', 'data', 'groups', groupId);
+          const cleanUpdates: Record<string, any> = {};
+          for (const [k, v] of Object.entries(updates)) {
+            cleanUpdates[k] = v !== undefined && v !== null ? v : deleteField();
+          }
+          await setDoc(groupRef, {
+            ...cleanUpdates,
+            updatedAt: serverTimestamp(),
+          }, { merge: true });
+        }
         break;
       }
 

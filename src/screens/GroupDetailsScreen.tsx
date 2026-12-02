@@ -82,9 +82,9 @@ import { GroupDetailsSkeleton } from '../components/common/Skeleton';
 import { CategoryIcon, detectCategory } from '../components/common/CategoryIcon';
 import { HierarchicalCategoryBreakdown } from '../components/common/HierarchicalCategoryBreakdown';
 import {
-  buildHierarchicalCategoryBreakdown,
-  MainCategoryId,
-} from '../services/categoryDetector/hierarchy';
+  buildGroupCategoryBreakdown,
+  isSettlementOrTransferExpense,
+} from '../services/categoryDetector';
 import { MonthlyTrendsChart, MonthTrendItem } from '../components/common/MonthlyTrendsChart';
 import {
   GroupCoverHeader,
@@ -133,7 +133,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [showSettledExpenses, setShowSettledExpenses] = useState<boolean>(false);
   const [chartTimeframe, setChartTimeframe] = useState<'1M' | '3M' | 'ALL'>('ALL');
   const [selectedChartCurrency, setSelectedChartCurrency] = useState<string | null>(null);
-  const [selectedChartCategory, setSelectedChartCategory] = useState<MainCategoryId | null>(null);
+  const [selectedChartCategory, setSelectedChartCategory] = useState<string | null>(null);
   const [isStickyActive, setIsStickyActive] = useState<boolean>(false);
 
   useEffect(() => {
@@ -655,9 +655,9 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     }, 0);
   }, [expenses, user]);
 
-  // Chart Timeframe Filtered Expenses (active, non-deleted)
+  // Chart Timeframe Filtered Expenses (active, non-deleted, non-settlement/transfer)
   const chartFilteredExpenses = useMemo(() => {
-    const active = expenses.filter((e) => !e.isDeleted);
+    const active = expenses.filter((e) => !e.isDeleted && !isSettlementOrTransferExpense(e));
     if (chartTimeframe === 'ALL') return active;
     const now = new Date();
     const cutoff = new Date();
@@ -696,9 +696,20 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     [chartFilteredExpenses, groupCurrency, activeChartCurrency]
   );
 
-  const filteredTotalExpensesAmount = useMemo(() => {
-    return chartCurrencyExpenses.reduce((sum, e) => sum + (e.amount || 0), 0);
-  }, [chartCurrencyExpenses]);
+  // Context-Aware Group Category Breakdown (Donut + Subcategories + Custom Categories + Drilldown)
+  const groupChartSummary = useMemo(
+    () =>
+      buildGroupCategoryBreakdown(chartCurrencyExpenses, {
+        group,
+        userId: user?.uid || '',
+        currency: activeChartCurrency,
+        fallbackCurrency: groupCurrency,
+      }),
+    [chartCurrencyExpenses, group, user?.uid, activeChartCurrency, groupCurrency]
+  );
+
+  const hierarchicalChartCategories = groupChartSummary.categories;
+  const filteredTotalExpensesAmount = groupChartSummary.totalSpending;
 
   const filteredMyShareAmount = useMemo(() => {
     if (!user) return 0;
@@ -707,17 +718,6 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       return sum + (mySplit ? mySplit.amount : 0);
     }, 0);
   }, [chartCurrencyExpenses, user]);
-
-  // Hierarchical Category Breakdown (Main categories for Donut + Expandable Subcategories)
-  const hierarchicalChartCategories = useMemo(
-    () =>
-      buildHierarchicalCategoryBreakdown(chartCurrencyExpenses, {
-        userId: user?.uid || '',
-        currency: activeChartCurrency,
-        fallbackCurrency: groupCurrency,
-      }).categories,
-    [chartCurrencyExpenses, user?.uid, activeChartCurrency, groupCurrency]
-  );
 
   // 6-month historical spending trends (currency-isolated)
   const monthlyTrendsData = useMemo<MonthTrendItem[]>(() => {
@@ -1007,6 +1007,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
     setActiveTabIndex(index);
+    setIsStickyActive(false);
     scrollY.setValue(0);
   };
 

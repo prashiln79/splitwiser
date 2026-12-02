@@ -21,6 +21,7 @@ import { upsertRemoteBudgets } from '../repositories/budgetRepository';
 import { Expense, Settlement, Group, GroupMember, GroupBudget } from '../types';
 import { normalizeCurrencyCode } from '../utils/currency';
 import { parseFirestoreDate, parseOptionalFirestoreDate } from '../utils/firestoreDate';
+import { extractExpenseCategoryMeta } from '../services/categoryDetector/groupTemplates';
 
 // Overlap window in ms to avoid missing records at cursor boundary
 const SYNC_OVERLAP_MS = 5 * 60 * 1000; // 5 minutes
@@ -200,6 +201,12 @@ class SyncService {
           .map((d) => {
             const data = d.data();
             const resolvedCreatedAt = parseFirestoreDate(data.createdAt);
+            const tags = data.tags ?? [];
+            const extracted = extractExpenseCategoryMeta({
+              tags,
+              categoryId: data.categoryId,
+              subcategoryId: data.subcategoryId,
+            });
             return {
               id: d.id,
               groupId,
@@ -210,7 +217,9 @@ class SyncService {
               splits: data.splits ?? [],
               splitType: data.splitType ?? 'equal',
               currency: data.currency ?? 'INR',
-              tags: data.tags ?? [],
+              tags,
+              categoryId: data.categoryId ?? extracted.explicitCategoryId ?? undefined,
+              subcategoryId: data.subcategoryId ?? extracted.explicitSubcategoryId ?? undefined,
               createdAt: resolvedCreatedAt,
               updatedAt: parseFirestoreDate(data.updatedAt, resolvedCreatedAt),
               syncStatus: 'synced' as const,

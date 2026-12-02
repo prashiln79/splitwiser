@@ -162,7 +162,7 @@ export const EditGroupInfoModal: React.FC<EditGroupInfoModalProps> = ({
             <View style={styles.inputGroup}>
               <Text style={styles.fieldLabel}>Group Type</Text>
               <Text style={styles.fieldSubLabel}>
-                Helps categorize expenses and match relevant cover galleries.
+                Updates default categories for future expenses and covers. Existing expenses keep their historical categories.
               </Text>
               <View style={styles.typeGrid}>
                 {GROUP_TYPES.map((t) => {

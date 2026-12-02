@@ -28,31 +28,11 @@ import {
   Receipt,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Scale,
   Search,
-  Lightbulb,
-  HeartHandshake,
-  Utensils,
-  Film,
-  Home,
-  Landmark,
-  Gift,
-  ShoppingCart,
-  Luggage,
-  Heart,
-  Sprout,
-  ShoppingBag,
   ArrowLeftRight,
-  Car,
-  Coffee,
-  Beer,
-  Fuel,
-  Gamepad2,
-  PawPrint,
-  Sparkles,
-  GraduationCap,
-  Laptop,
-  PartyPopper,
   Wallet,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -79,11 +59,16 @@ import { useAppTheme, ThemeColors } from '../theme';
 import { resolveProfilePicture } from '../utils/profilePhotoHelper';
 import { MemberAvatar } from '../components/common/MemberAvatar';
 import {
-  CATEGORIES_CONFIG,
-  detectCategory,
   CategoryIcon,
   ExpenseCategory,
 } from '../components/common/CategoryIcon';
+import {
+  detectGroupCategory,
+  encodeExpenseCategoryTags,
+  extractExpenseCategoryMeta,
+  getGroupPickerCategories,
+  resolveEffectiveGroupCategoryProfile,
+} from '../services/categoryDetector';
 import { GroupMember, ExpenseSplit, SplitType, Group, Expense } from '../types';
 import {
   formatCurrency,
@@ -119,39 +104,6 @@ import {
   validatePercentages,
 } from '../utils/splitMath';
 
-interface CategoryPickerItem {
-  key: ExpenseCategory;
-  label: string;
-  color: string;
-  icon: React.ComponentType<{ size: number; color: string; strokeWidth?: number }>;
-}
-
-const CATEGORY_PICKER_ITEMS: CategoryPickerItem[] = [
-  { key: 'Utilities', label: 'Bills', color: '#4BA3E3', icon: Lightbulb },
-  { key: 'Services', label: 'Charity', color: '#8FA17B', icon: HeartHandshake },
-  { key: 'Food', label: 'Eating out', color: '#B4D44A', icon: Utensils },
-  { key: 'Entertainment', label: 'Entertain...', color: '#86D2B6', icon: Film },
-  { key: 'General', label: 'Expenses', color: '#7A8B99', icon: Receipt },
-  { key: 'Rent', label: 'Family', color: '#67C2D4', icon: Home },
-  { key: 'Subscriptions', label: 'Finances', color: '#6EDBA4', icon: Landmark },
-  { key: 'Tech', label: 'General', color: '#A0AEC0', icon: Laptop },
-  { key: 'Gift', label: 'Gifts', color: '#78866B', icon: Gift },
-  { key: 'Groceries', label: 'Groceries', color: '#FBBF24', icon: ShoppingCart },
-  { key: 'Travel', label: 'Holidays', color: '#F97316', icon: Luggage },
-  { key: 'Fuel', label: 'Fuel', color: '#4ADE80', icon: Fuel },
-  { key: 'Health', label: 'Personal...', color: '#EF4444', icon: Heart },
-  { key: 'Fitness', label: 'Savings', color: '#4D908E', icon: Sprout },
-  { key: 'Shopping', label: 'Shopping', color: '#F472B6', icon: ShoppingBag },
-  { key: 'Transport', label: 'Transport', color: '#0284C7', icon: Car },
-  { key: 'Coffee', label: 'Coffee', color: '#D97706', icon: Coffee },
-  { key: 'Drinks', label: 'Drinks', color: '#F59E0B', icon: Beer },
-  { key: 'PersonalCare', label: 'Beauty', color: '#EC4899', icon: Sparkles },
-  { key: 'Gaming', label: 'Gaming', color: '#A78BFA', icon: Gamepad2 },
-  { key: 'Party', label: 'Party', color: '#FB7185', icon: PartyPopper },
-  { key: 'Pets', label: 'Pets', color: '#B45309', icon: PawPrint },
-  { key: 'Education', label: 'Education', color: '#3B82F6', icon: GraduationCap },
-];
-
 export const AddExpenseScreen = ({ route, navigation }: any) => {
   const {
     groupId: passedGroupId,
@@ -171,11 +123,16 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
   const groupId = passedGroupId || (friendId && user ? getDirectGroupId(user.uid, friendId) : '');
 
   // Extract initial values from expenseToEdit if editing
-  const initialCategory = useMemo(() => {
-    if (!expenseToEdit?.tags) return null;
-    const cat = expenseToEdit.tags.find((t: string) => !t.startsWith('note:') && !t.startsWith('receipt:'));
-    return (cat as ExpenseCategory) || null;
+  const initialCategoryMeta = useMemo(() => {
+    if (!expenseToEdit) return { categoryId: null as string | null, subcategoryId: null as string | null };
+    const meta = extractExpenseCategoryMeta(expenseToEdit);
+    return {
+      categoryId: meta.explicitCategoryId || null,
+      subcategoryId: meta.explicitSubcategoryId || null,
+    };
   }, [expenseToEdit]);
+  const initialCategory = initialCategoryMeta.categoryId;
+  const initialSubcategory = initialCategoryMeta.subcategoryId;
 
   const initialNote = useMemo(() => {
     if (!expenseToEdit?.tags) return '';
@@ -199,7 +156,8 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
     if (expenseToEdit?.currency) return normalizeCurrencyCode(expenseToEdit.currency);
     return user?.currency ? normalizeCurrencyCode(user.currency) : getDefaultCurrency() || 'INR';
   });
-  const [manualCategory, setManualCategory] = useState<ExpenseCategory | null>(initialCategory);
+  const [manualCategory, setManualCategory] = useState<string | null>(initialCategory);
+  const [manualSubcategory, setManualSubcategory] = useState<string | null>(initialSubcategory);
   const [group, setGroup] = useState<Group | null>(initialGroup || null);
   const isPersonal = useMemo(() => Boolean(group?.type === 'personal' || group?.isPersonal), [group]);
 
@@ -276,7 +234,9 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
 
   // Contextual modal states
   const [categoryModalVisible, setCategoryModalVisible] = useState(false);
-  const [tempCategory, setTempCategory] = useState<ExpenseCategory | null>(null);
+  const [tempCategory, setTempCategory] = useState<string | null>(null);
+  const [tempSubcategory, setTempSubcategory] = useState<string | null>(null);
+  const [showAllOtherCategories, setShowAllOtherCategories] = useState(false);
   const [payerModalVisible, setPayerModalVisible] = useState(false);
   const [splitModalVisible, setSplitModalVisible] = useState(false);
   const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
@@ -285,9 +245,35 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
   const [notesModalVisible, setNotesModalVisible] = useState(false);
   const [tempNotes, setTempNotes] = useState('');
 
-  // Auto-detected category unless manually picked
-  const detectedCategory = useMemo(() => detectCategory(description), [description]);
-  const activeCategory: ExpenseCategory = manualCategory || detectedCategory || 'General';
+  const groupPickerData = useMemo(
+    () =>
+      getGroupPickerCategories(group, groupExpenses, {
+        editingCategoryId: isEditing ? initialCategory : undefined,
+      }),
+    [group, groupExpenses, isEditing, initialCategory]
+  );
+
+  const effectiveProfile = useMemo(
+    () => resolveEffectiveGroupCategoryProfile(group),
+    [group]
+  );
+
+  // Auto-detected context-aware category + subcategory unless manually picked
+  const detectedCategoryMatch = useMemo(
+    () => detectGroupCategory(description, group, user?.uid),
+    [description, group, user?.uid]
+  );
+
+  const activeCategory = manualCategory || detectedCategoryMatch.categoryId || 'General';
+  const activeSubcategory = manualCategory ? manualSubcategory : detectedCategoryMatch.subcategoryId;
+  const activeCategoryItem = useMemo(
+    () => effectiveProfile.byId.get(activeCategory),
+    [effectiveProfile, activeCategory]
+  );
+  const tempCategoryItem = useMemo(
+    () => effectiveProfile.byId.get(tempCategory || activeCategory),
+    [effectiveProfile, tempCategory, activeCategory]
+  );
 
   const descriptionSuggestions = useMemo(
     () => getDescriptionSuggestions(descriptionHistory, description, 5),
@@ -534,11 +520,11 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
 
       if (initialGroup) {
         applyGroupCurrencyFallback(initialGroup);
-      } else {
-        getLocalGroupById(groupId).then((g) => {
-          if (g) applyGroupCurrencyFallback(g);
-        });
       }
+      // Also refresh from local SQLite so any recent Group Category customization is reflected
+      getLocalGroupById(groupId).then((g) => {
+        if (g) applyGroupCurrencyFallback(g);
+      });
 
       getLocalGroupMembers(groupId).then((localMembers) => {
         if (localMembers && localMembers.length > 0) {
@@ -896,10 +882,12 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         finalSplitType = 'itemized';
       }
 
-      const tags: string[] = [activeCategory];
+      const customCatMatch =
+        effectiveProfile.customCategories.find((c) => c.id === activeCategory) || null;
+      const otherTags: string[] = [];
       const sanitizedNotes = notes.trim().slice(0, APP_LIMITS.EXPENSE.MAX_NOTES_LENGTH);
-      if (sanitizedNotes) tags.push(`note:${sanitizedNotes}`);
-      if (receiptImage) tags.push(`receipt:${receiptImage}`);
+      if (sanitizedNotes) otherTags.push(`note:${sanitizedNotes}`);
+      if (receiptImage) otherTags.push(`receipt:${receiptImage}`);
 
       // Encode multiple payer tags if multiple people paid (preserving currency precision)
       const decimals = getCurrencyDecimals(currencyCode);
@@ -907,10 +895,16 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         Object.entries(payerAmounts).forEach(([uid, val]) => {
           const amt = parseFloat(val || '0');
           if (amt > 0) {
-            tags.push(`payer:${uid}:${amt.toFixed(decimals)}`);
+            otherTags.push(`payer:${uid}:${amt.toFixed(decimals)}`);
           }
         });
       }
+
+      const tags = encodeExpenseCategoryTags(otherTags, {
+        categoryId: activeCategory,
+        subcategoryId: activeSubcategory,
+        customCategory: customCatMatch,
+      });
 
       const finalPaidBy = isPersonal
         ? (user?.uid || effectivePayerId)
@@ -944,6 +938,8 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           splitType: finalSplitType,
           splits,
           tags,
+          categoryId: activeCategory,
+          subcategoryId: activeSubcategory || undefined,
           createdAt: expenseDate,
         });
       } else {
@@ -955,6 +951,8 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           splitType: finalSplitType,
           splits,
           tags,
+          categoryId: activeCategory,
+          subcategoryId: activeSubcategory || undefined,
           createdAt: expenseDate,
         });
       }
@@ -1161,13 +1159,22 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 }
                 setTempCategory(activeCategory);
+                setTempSubcategory(activeSubcategory);
+                setShowAllOtherCategories(false);
                 setCategoryModalVisible(true);
               }}
               activeOpacity={0.7}
-              accessibilityLabel={`Category: ${activeCategory}. Tap to change.`}
+              accessibilityLabel={`Category: ${activeCategoryItem?.label || activeCategory}. Tap to change.`}
               accessibilityRole="button"
             >
-              <CategoryIcon category={activeCategory} description={description} size={36} />
+              <CategoryIcon
+                category={activeSubcategory || activeCategory}
+                description={description}
+                iconKey={activeCategoryItem?.iconKey}
+                color={activeCategoryItem?.color}
+                bgColor={activeCategoryItem?.bgColor}
+                size={36}
+              />
             </TouchableOpacity>
 
             <View style={styles.descriptionInputWrapper}>
@@ -1189,6 +1196,72 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
             </View>
           </View>
 
+          {/* Context-aware category + fast subcategory quick-picker */}
+          <View style={styles.activeCategoryBar}>
+            <TouchableOpacity
+              style={styles.activeCategoryPill}
+              onPress={() => {
+                if (Platform.OS !== 'web') {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                }
+                setTempCategory(activeCategory);
+                setTempSubcategory(activeSubcategory);
+                setShowAllOtherCategories(false);
+                setCategoryModalVisible(true);
+              }}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.activeCategoryPillText} numberOfLines={1}>
+                {activeCategoryItem?.label || activeCategory}
+                {activeSubcategory
+                  ? ` · ${
+                      activeCategoryItem?.subcategories.find((s) => s.id === activeSubcategory)
+                        ?.label || activeSubcategory
+                    }`
+                  : ''}
+              </Text>
+              <ChevronDown size={13} color={colors.primary} style={{ marginLeft: 4 }} />
+            </TouchableOpacity>
+
+            {activeCategoryItem && activeCategoryItem.subcategories.length > 0 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.quickSubScrollContent}
+              >
+                {activeCategoryItem.subcategories.map((sub) => {
+                  const selected = activeSubcategory === sub.id;
+                  return (
+                    <TouchableOpacity
+                      key={sub.id}
+                      style={[
+                        styles.quickSubChip,
+                        selected && styles.quickSubChipSelected,
+                      ]}
+                      onPress={() => {
+                        if (Platform.OS !== 'web') {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                        }
+                        setManualCategory(activeCategory);
+                        setManualSubcategory(selected ? null : sub.id);
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <Text
+                        style={[
+                          styles.quickSubChipText,
+                          selected && styles.quickSubChipTextSelected,
+                        ]}
+                      >
+                        {sub.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </View>
+
           {/* Description Autocomplete Suggestions */}
           {isDescriptionFocused && descriptionSuggestions.length > 0 && (
             <ScrollView
@@ -1207,11 +1280,15 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                     }
                     setDescription(s.description);
+                    if (s.categoryId) {
+                      setManualCategory(s.categoryId);
+                      setManualSubcategory(s.subcategoryId || null);
+                    }
                     setIsDescriptionFocused(false);
                   }}
                   activeOpacity={0.75}
                 >
-                  <CategoryIcon category={s.category} description={s.description} size={20} />
+                  <CategoryIcon category={s.subcategoryId || s.categoryId || s.category} description={s.description} tags={s.tags} size={20} />
                   <Text style={styles.autocompleteChipText} numberOfLines={1}>
                     {s.description}
                   </Text>
@@ -1794,7 +1871,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* ── Contextual Modal 1: Category Selector Bottom Sheet ───────────────── */}
+      {/* ── Contextual Modal 1: Group-Aware Category & Subcategory Selector ───── */}
       <Modal
         visible={categoryModalVisible}
         transparent
@@ -1815,6 +1892,10 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           >
             <View style={styles.categoryDragHandle} />
             <Text style={styles.categorySheetTitle}>Choose a category</Text>
+            <Text style={styles.categorySheetSubtitle}>
+              {effectiveProfile.template.title} categories
+              {groupPickerData.recentCategoryIds.length > 0 ? ' · Recent & frequent first' : ''}
+            </Text>
 
             <ScrollView
               style={styles.categorySheetScroll}
@@ -1822,28 +1903,31 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
               showsVerticalScrollIndicator={false}
             >
               <View style={styles.categoryGrid4Col}>
-                {CATEGORY_PICKER_ITEMS.map((item) => {
-                  const isSelected = (tempCategory || activeCategory) === item.key;
-                  const IconComp = item.icon;
+                {groupPickerData.primaryCategories.map((item) => {
+                  const isSelected = (tempCategory || activeCategory) === item.id;
                   return (
                     <TouchableOpacity
-                      key={item.key + item.label}
+                      key={item.id}
                       style={styles.categoryGridCell}
                       activeOpacity={0.7}
                       onPress={() => {
                         if (Platform.OS !== 'web') {
                           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                         }
-                        setTempCategory(item.key);
+                        setTempCategory(item.id);
+                        if (tempCategory !== item.id) {
+                          setTempSubcategory(null);
+                        }
                       }}
                     >
-                      <View
-                        style={[
-                          styles.categoryCircleBadge,
-                          { backgroundColor: item.color },
-                        ]}
-                      >
-                        <IconComp size={26} color="#FFFFFF" strokeWidth={2.2} />
+                      <View style={styles.categoryCircleWrap}>
+                        <CategoryIcon
+                          category={item.id}
+                          iconKey={item.iconKey}
+                          color={item.color}
+                          bgColor={item.bgColor}
+                          size={54}
+                        />
                         {isSelected && (
                           <View style={styles.categoryCheckBadge}>
                             <Check size={11} color="#FFFFFF" strokeWidth={3.5} />
@@ -1855,23 +1939,148 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                           styles.categoryCellLabel,
                           isSelected && styles.categoryCellLabelSelected,
                         ]}
-                        numberOfLines={1}
+                        numberOfLines={2}
                         ellipsizeMode="tail"
                       >
                         {item.label}
                       </Text>
+                      {item.isCustom ? (
+                        <Text style={styles.categoryMetaMiniBadge}>Custom</Text>
+                      ) : item.isRecent ? (
+                        <Text style={styles.categoryMetaMiniBadge}>Recent</Text>
+                      ) : null}
                     </TouchableOpacity>
                   );
                 })}
               </View>
+
+              {/* Subcategories for selected category */}
+              {tempCategoryItem && tempCategoryItem.subcategories.length > 0 && (
+                <View style={styles.subcategorySection}>
+                  <Text style={styles.subcategorySectionTitle}>
+                    Subcategory in {tempCategoryItem.label} (optional)
+                  </Text>
+                  <View style={styles.subcategoryPillsWrap}>
+                    <TouchableOpacity
+                      style={[
+                        styles.quickSubChip,
+                        !tempSubcategory && styles.quickSubChipSelected,
+                      ]}
+                      onPress={() => setTempSubcategory(null)}
+                    >
+                      <Text
+                        style={[
+                          styles.quickSubChipText,
+                          !tempSubcategory && styles.quickSubChipTextSelected,
+                        ]}
+                      >
+                        All {tempCategoryItem.label}
+                      </Text>
+                    </TouchableOpacity>
+                    {tempCategoryItem.subcategories.map((sub) => {
+                      const subSelected = tempSubcategory === sub.id;
+                      return (
+                        <TouchableOpacity
+                          key={sub.id}
+                          style={[
+                            styles.quickSubChip,
+                            subSelected && styles.quickSubChipSelected,
+                          ]}
+                          onPress={() => {
+                            if (Platform.OS !== 'web') {
+                              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                            }
+                            setTempSubcategory(subSelected ? null : sub.id);
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.quickSubChipText,
+                              subSelected && styles.quickSubChipTextSelected,
+                            ]}
+                          >
+                            {sub.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              {/* Other available global categories */}
+              {groupPickerData.otherCategories.length > 0 && (
+                <View style={styles.otherCategoriesSection}>
+                  <TouchableOpacity
+                    style={styles.otherCatToggleBtn}
+                    onPress={() => setShowAllOtherCategories((prev) => !prev)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.otherCatToggleText}>
+                      {showAllOtherCategories
+                        ? 'Hide other categories'
+                        : `Other categories (${groupPickerData.otherCategories.length})`}
+                    </Text>
+                    {showAllOtherCategories ? (
+                      <ChevronUp size={15} color={colors.textSecondary} />
+                    ) : (
+                      <ChevronDown size={15} color={colors.textSecondary} />
+                    )}
+                  </TouchableOpacity>
+
+                  {showAllOtherCategories && (
+                    <View style={[styles.categoryGrid4Col, { marginTop: 12 }]}>
+                      {groupPickerData.otherCategories.map((item) => {
+                        const isSelected = (tempCategory || activeCategory) === item.id;
+                        return (
+                          <TouchableOpacity
+                            key={item.id}
+                            style={styles.categoryGridCell}
+                            activeOpacity={0.7}
+                            onPress={() => {
+                              setTempCategory(item.id);
+                              setTempSubcategory(null);
+                            }}
+                          >
+                            <View style={styles.categoryCircleWrap}>
+                              <CategoryIcon
+                                category={item.id}
+                                iconKey={item.iconKey}
+                                color={item.color}
+                                bgColor={item.bgColor}
+                                size={48}
+                              />
+                              {isSelected && (
+                                <View style={styles.categoryCheckBadge}>
+                                  <Check size={11} color="#FFFFFF" strokeWidth={3.5} />
+                                </View>
+                              )}
+                            </View>
+                            <Text
+                              style={[
+                                styles.categoryCellLabel,
+                                isSelected && styles.categoryCellLabelSelected,
+                              ]}
+                              numberOfLines={2}
+                            >
+                              {item.label}
+                              {item.isArchived ? ' (Archived)' : ''}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+              )}
             </ScrollView>
 
             <TouchableOpacity
               style={styles.categoryDoneBtn}
               onPress={() => {
-                if (tempCategory) {
-                  setManualCategory(tempCategory);
-                }
+                const chosenCat = tempCategory || activeCategory;
+                setManualCategory(chosenCat);
+                setManualSubcategory(tempSubcategory);
                 setCategoryModalVisible(false);
               }}
               activeOpacity={0.85}
@@ -2872,7 +3081,109 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     fontWeight: '700',
     color: colors.textPrimary,
     textAlign: 'center',
-    marginBottom: 18,
+    marginBottom: 4,
+  },
+  categorySheetSubtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginBottom: 14,
+  },
+  categoryCircleWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  categoryMetaMiniBadge: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: colors.primary,
+    marginTop: 2,
+  },
+  activeCategoryBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: -4,
+    marginBottom: 14,
+    gap: 8,
+  },
+  activeCategoryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.18)' : '#ECFDF5',
+    borderWidth: 1,
+    borderColor: isDark ? 'rgba(5, 150, 105, 0.35)' : '#A7F3D0',
+    maxWidth: '58%',
+  },
+  activeCategoryPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  quickSubScrollContent: {
+    gap: 6,
+    paddingRight: 8,
+  },
+  quickSubChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  quickSubChipSelected: {
+    borderColor: colors.primary,
+    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.2)' : '#ECFDF5',
+  },
+  quickSubChipText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.textSecondary,
+  },
+  quickSubChipTextSelected: {
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  subcategorySection: {
+    marginTop: 4,
+    marginBottom: 14,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  subcategorySectionTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary,
+    marginBottom: 8,
+  },
+  subcategoryPillsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  otherCategoriesSection: {
+    marginTop: 6,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  otherCatToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+  },
+  otherCatToggleText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textSecondary,
   },
   categorySheetScroll: {
     maxHeight: 420,

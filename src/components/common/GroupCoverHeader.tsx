@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -18,6 +18,7 @@ import { useAppTheme } from '../../theme';
 import { Group, GroupBudgetStatusSummary, OptimizedSettlement } from '../../types';
 import { formatCurrency } from '../../utils/currency';
 import { formatGroupBudgetLine } from '../../utils/budgetCalculator';
+import { computePillTabScrollX, PillTabFrame } from '../../utils/groupTabScroll';
 import { shareService } from '../../services/shareService';
 
 export const COVER_SCROLL_DISTANCE = 140; // Scroll distance after which the cover body completely collapses
@@ -797,6 +798,8 @@ export const GroupTopBar: React.FC<GroupTopBarProps> = ({
   );
 };
 
+export { computePillTabScrollX, PillTabFrame };
+
 export interface GroupPillTabsProps {
   activeTabIndex: number;
   onTabPress: (index: number) => void;
@@ -815,6 +818,34 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
   const { colors, isDark } = useAppTheme();
   const tabList = tabs || TABS;
 
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const containerWidthRef = useRef<number>(0);
+  const contentWidthRef = useRef<number>(0);
+  const tabLayoutsRef = useRef<Record<number, PillTabFrame>>({});
+  const hasPositionedRef = useRef<boolean>(false);
+
+  const scrollToActiveTab = useCallback(
+    (animated: boolean) => {
+      const frame = tabLayoutsRef.current[activeTabIndex];
+      const containerW = containerWidthRef.current;
+      const contentW = contentWidthRef.current;
+      if (!scrollViewRef.current || !frame || containerW <= 0 || contentW <= 0) {
+        return;
+      }
+
+      const clampedX = computePillTabScrollX(frame, containerW, contentW);
+      requestAnimationFrame(() => {
+        scrollViewRef.current?.scrollTo({ x: clampedX, animated });
+      });
+      hasPositionedRef.current = true;
+    },
+    [activeTabIndex]
+  );
+
+  useEffect(() => {
+    scrollToActiveTab(hasPositionedRef.current);
+  }, [scrollToActiveTab]);
+
   return (
     <View
       style={[
@@ -823,9 +854,22 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
       ]}
     >
       <ScrollView
+        ref={scrollViewRef}
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.pillTabsScrollContent}
+        onLayout={(e) => {
+          containerWidthRef.current = e.nativeEvent.layout.width;
+          if (!hasPositionedRef.current) {
+            scrollToActiveTab(false);
+          }
+        }}
+        onContentSizeChange={(width) => {
+          contentWidthRef.current = width;
+          if (!hasPositionedRef.current) {
+            scrollToActiveTab(false);
+          }
+        }}
       >
         {tabList.map((tab, idx) => {
           const isActive = activeTabIndex === idx;
@@ -854,8 +898,18 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
             <TouchableOpacity
               key={tab.key}
               style={[styles.pillBase, pillBgStyle]}
+              onLayout={(e) => {
+                const { x, width } = e.nativeEvent.layout;
+                tabLayoutsRef.current[idx] = { x, width };
+                if (idx === activeTabIndex && !hasPositionedRef.current) {
+                  scrollToActiveTab(false);
+                }
+              }}
               onPress={() => onTabPress(idx)}
               activeOpacity={0.75}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: isActive }}
+              accessibilityLabel={tab.label}
             >
               {tab.hasSparkle && (
                 <Gem

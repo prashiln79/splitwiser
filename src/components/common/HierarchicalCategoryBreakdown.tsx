@@ -20,15 +20,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Expense } from '../../types';
 import {
   MainCategoryBreakdownItem,
-  MainCategoryId,
 } from '../../services/categoryDetector/hierarchy';
+import { GroupCategoryBreakdownItem } from '../../services/categoryDetector/groupTemplates';
 import { useAppTheme, ThemeColors } from '../../theme';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { CategoryIcon } from './CategoryIcon';
 import { DonutDataItem, SpendingDonutChart } from './SpendingDonutChart';
 
+export type AnyCategoryBreakdownItem<T extends Expense = Expense> =
+  | MainCategoryBreakdownItem<T>
+  | GroupCategoryBreakdownItem<T>;
+
 export interface HierarchicalCategoryBreakdownProps<T extends Expense = Expense> {
-  categories: MainCategoryBreakdownItem<T>[];
+  categories: AnyCategoryBreakdownItem<T>[];
   totalSpending: number;
   currency: string;
   periodLabel?: string;
@@ -36,8 +40,8 @@ export interface HierarchicalCategoryBreakdownProps<T extends Expense = Expense>
   title?: string;
   emptyNotice?: string;
   /** Controlled expanded category ID (accordion style: at most one expanded at a time) */
-  expandedCategory?: MainCategoryId | null;
-  onExpandedCategoryChange?: (category: MainCategoryId | null) => void;
+  expandedCategory?: string | null;
+  onExpandedCategoryChange?: (category: string | null) => void;
   /** Subtext metadata formatter for each transaction inside the drill-down modal */
   getTransactionMeta?: (exp: T) => string;
   /** Called when the user selects a transaction inside the drill-down modal */
@@ -64,11 +68,11 @@ export function HierarchicalCategoryBreakdown<T extends Expense = Expense>({
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
-  const [internalExpanded, setInternalExpanded] = useState<MainCategoryId | null>(null);
+  const [internalExpanded, setInternalExpanded] = useState<string | null>(null);
   const expandedCategory =
     controlledExpanded !== undefined ? controlledExpanded : internalExpanded;
 
-  const setExpandedCategory = (next: MainCategoryId | null) => {
+  const setExpandedCategory = (next: string | null) => {
     if (controlledExpanded === undefined) {
       setInternalExpanded(next);
     }
@@ -154,7 +158,7 @@ export function HierarchicalCategoryBreakdown<T extends Expense = Expense>({
             selectedCategory={expandedCategory}
             onSelectCategory={(next) => {
               triggerHaptic();
-              setExpandedCategory((next as MainCategoryId) || null);
+              setExpandedCategory(next || null);
             }}
           />
         </View>
@@ -165,6 +169,12 @@ export function HierarchicalCategoryBreakdown<T extends Expense = Expense>({
           const isExpanded = expandedCategory === cat.category;
           const isDimmed = Boolean(expandedCategory && !isExpanded);
           const pctText = `${cat.percentage.toFixed(0)}%`;
+          const groupCat = cat as GroupCategoryBreakdownItem<T>;
+          const directItems: T[] =
+            groupCat.directExpenses ||
+            cat.expenses.filter(
+              (exp) => !cat.subcategories.some((sub) => sub.expenses.some((se) => se.id === exp.id))
+            );
 
           return (
             <View
@@ -189,13 +199,25 @@ export function HierarchicalCategoryBreakdown<T extends Expense = Expense>({
               >
                 <View style={styles.mainTopRow}>
                   <View style={styles.mainLeftCol}>
-                    <CategoryIcon category={cat.category} size={36} />
+                    <CategoryIcon
+                      category={cat.category}
+                      iconKey={groupCat.iconKey}
+                      color={cat.color}
+                      bgColor={cat.bgColor}
+                      size={36}
+                    />
                     <View style={styles.labelCol}>
                       <Text style={styles.mainCategoryName} numberOfLines={2}>
                         {cat.label}
+                        {groupCat.isArchived
+                          ? ' (Archived)'
+                          : groupCat.isDisabledInGroup
+                          ? ' (Past)'
+                          : ''}
                       </Text>
                       <Text style={styles.mainCategoryCount}>
                         {cat.count} {cat.count === 1 ? 'expense' : 'expenses'}
+                        {groupCat.isCustom ? ' · Custom' : ''}
                       </Text>
                     </View>
                   </View>
@@ -249,7 +271,8 @@ export function HierarchicalCategoryBreakdown<T extends Expense = Expense>({
                             key={sub.id}
                             style={[
                               styles.subRow,
-                              sIdx < cat.subcategories.length - 1 && styles.subRowBorder,
+                              (sIdx < cat.subcategories.length - 1 || cat.directCount > 0) &&
+                                styles.subRowBorder,
                             ]}
                             activeOpacity={0.72}
                             onPress={() => {
@@ -280,6 +303,72 @@ export function HierarchicalCategoryBreakdown<T extends Expense = Expense>({
                           </TouchableOpacity>
                         );
                       })}
+                      {cat.directCount > 0 && (
+                        <TouchableOpacity
+                          style={styles.subRow}
+                          activeOpacity={0.72}
+                          onPress={() => {
+                            triggerHaptic();
+                            const subSuffix = periodLabel ? ` · ${periodLabel}` : '';
+                            openDrilldown(
+                              `Direct ${cat.label}`,
+                              `${cat.directCount} direct ${
+                                cat.directCount === 1 ? 'transaction' : 'transactions'
+                              }${subSuffix}`,
+                              directItems
+                            );
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`View direct ${cat.label} transactions`}
+                        >
+                          <CategoryIcon
+                            category={cat.category}
+                            iconKey={groupCat.iconKey}
+                            color={cat.color}
+                            bgColor={cat.bgColor}
+                            size={28}
+                          />
+                          <View style={styles.subLabelCol}>
+                            <Text style={styles.subName} numberOfLines={2}>
+                              Direct {cat.label}
+                            </Text>
+                            <Text style={styles.subCount}>
+                              {cat.directCount} {cat.directCount === 1 ? 'expense' : 'expenses'}
+                            </Text>
+                          </View>
+                          <View style={styles.subRightCol}>
+                            <Text style={styles.subAmount}>
+                              {formatCurrency(cat.directAmount, currency)}
+                            </Text>
+                            <Text style={styles.subPct} numberOfLines={1}>
+                              {cat.totalAmount > 0
+                                ? `${((cat.directAmount / cat.totalAmount) * 100).toFixed(0)}% of ${cat.label}`
+                                : '0%'}
+                            </Text>
+                          </View>
+                          <ChevronRight size={15} color={colors.textMuted} />
+                        </TouchableOpacity>
+                      )}
+                      <View style={styles.allCatFooterRow}>
+                        <TouchableOpacity
+                          style={styles.viewDirectBtn}
+                          activeOpacity={0.75}
+                          onPress={() => {
+                            triggerHaptic();
+                            const subSuffix = periodLabel ? ` · ${periodLabel}` : '';
+                            openDrilldown(
+                              cat.label,
+                              `${cat.count} ${cat.count === 1 ? 'transaction' : 'transactions'}${subSuffix}`,
+                              cat.expenses
+                            );
+                          }}
+                        >
+                          <Text style={styles.viewDirectBtnText}>
+                            View all {cat.count} {cat.count === 1 ? 'transaction' : 'transactions'}
+                          </Text>
+                          <ChevronRight size={14} color={colors.primary} />
+                        </TouchableOpacity>
+                      </View>
                     </>
                   ) : (
                     <View style={styles.emptySubBox}>
@@ -604,6 +693,10 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       paddingVertical: 6,
       borderRadius: 14,
       gap: 4,
+    },
+    allCatFooterRow: {
+      paddingTop: 4,
+      paddingBottom: 8,
     },
     viewDirectBtnText: {
       fontSize: 12,

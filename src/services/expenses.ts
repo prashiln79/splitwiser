@@ -16,6 +16,7 @@ import { Expense, ExpenseCreateInput } from '../types';
 import { dispatchNotificationEvent } from './notificationService';
 import { normalizeCurrencyCode, formatCurrency } from '../utils/currency';
 import { parseFirestoreDate, parseOptionalFirestoreDate } from '../utils/firestoreDate';
+import { extractExpenseCategoryMeta } from './categoryDetector/groupTemplates';
 
 // ─── Path helpers ─────────────────────────────────────────────────────────────
 // /splitwiser/data/groups/{groupId}/expenses/{expenseId}
@@ -26,6 +27,12 @@ const expenseDoc = (groupId: string, expenseId: string) =>
 
 function mapExpense(id: string, data: Record<string, any>): Expense {
   const createdAt = parseFirestoreDate(data.createdAt);
+  const tags = data.tags ?? [];
+  const extracted = extractExpenseCategoryMeta({
+    tags,
+    categoryId: data.categoryId,
+    subcategoryId: data.subcategoryId,
+  });
   return {
     id,
     groupId: data.groupId,
@@ -36,7 +43,9 @@ function mapExpense(id: string, data: Record<string, any>): Expense {
     splits: data.splits ?? [],
     splitType: data.splitType ?? 'equal',
     currency: data.currency ?? 'INR',
-    tags: data.tags ?? [],
+    tags,
+    categoryId: data.categoryId ?? extracted.explicitCategoryId ?? undefined,
+    subcategoryId: data.subcategoryId ?? extracted.explicitSubcategoryId ?? undefined,
     createdAt,
     updatedAt: parseFirestoreDate(data.updatedAt, createdAt),
   };
@@ -51,6 +60,13 @@ export async function createExpense(
   const createdAtTimestamp = parseOptionalFirestoreDate(input.createdAt) ?? null;
   const cleanTags = (input.tags ?? []).filter((t: string) => !t.startsWith('receipt:'));
   const resolvedCurrency = normalizeCurrencyCode(input.currency || 'INR');
+  const extracted = extractExpenseCategoryMeta({
+    tags: cleanTags,
+    categoryId: input.categoryId,
+    subcategoryId: input.subcategoryId,
+  });
+  const categoryId = input.categoryId ?? extracted.explicitCategoryId ?? null;
+  const subcategoryId = input.subcategoryId ?? extracted.explicitSubcategoryId ?? null;
   const ref = await addDoc(expensesCol(groupId), {
     groupId,
     createdBy,
@@ -61,6 +77,8 @@ export async function createExpense(
     splitType: input.splitType,
     currency: resolvedCurrency,
     tags: cleanTags,
+    categoryId,
+    subcategoryId,
     createdAt: createdAtTimestamp ?? now,
     updatedAt: now,
   });

@@ -37,8 +37,18 @@ import {
   Shirt,
   BookOpen,
   Tag,
+  Waves,
+  Package,
+  Armchair,
+  Ticket,
+  Briefcase,
 } from 'lucide-react-native';
 import { SUBCATEGORY_DEFINITIONS, MAIN_CATEGORIES_CONFIG } from '../../services/categoryDetector/hierarchy';
+import {
+  extractExpenseCategoryMeta,
+  getCanonicalCategoryEntry,
+  getCanonicalSubcategoryEntry,
+} from '../../services/categoryDetector/groupTemplates';
 
 export type ExpenseCategory =
   | 'Food'
@@ -265,6 +275,65 @@ const SUBCATEGORY_ICONS: Record<string, React.ComponentType<{ size: number; colo
   Education_Tuition: GraduationCap,
   Education_Books: BookOpen,
   Education_Other: GraduationCap,
+  Acc_Hotel: BedDouble,
+  Acc_Resort: BedDouble,
+  Acc_Hostel: BedDouble,
+  Acc_Homestay: Home,
+  Acc_Airbnb: Home,
+  Food_Restaurant: Utensils,
+  Food_Delivery: Utensils,
+  Food_Snacks: Coffee,
+  Food_Groceries: ShoppingCart,
+  Act_Sightseeing: Compass,
+  Act_Adventure: Compass,
+  Act_Museums: GraduationCap,
+  Act_Events: Ticket,
+  Utilities_Water: Droplets,
+  Utilities_Gas: Zap,
+};
+
+export const ICON_KEY_MAP: Record<string, React.ComponentType<{ size: number; color: string; strokeWidth?: number }>> = {
+  Utensils,
+  Car,
+  TrainFront,
+  TramFront,
+  Bus,
+  ShoppingCart,
+  Film,
+  ShoppingBag,
+  Zap,
+  Receipt,
+  Coffee,
+  Plane,
+  Home,
+  Heart,
+  Gift,
+  Beer,
+  Fuel,
+  Dumbbell,
+  Tv,
+  Gamepad2,
+  PawPrint,
+  Sparkles,
+  GraduationCap,
+  Laptop,
+  PartyPopper,
+  Wrench,
+  BedDouble,
+  Compass,
+  Luggage,
+  Wifi,
+  Smartphone,
+  Droplets,
+  Stethoscope,
+  Shirt,
+  BookOpen,
+  Tag,
+  Waves,
+  Package,
+  Armchair,
+  Ticket,
+  Briefcase,
 };
 
 import {
@@ -298,6 +367,9 @@ interface CategoryIconProps {
   category?: string;
   description?: string;
   tags?: string[];
+  iconKey?: string;
+  color?: string;
+  bgColor?: string;
   size?: number;
 }
 
@@ -305,19 +377,63 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
   category,
   description = '',
   tags,
+  iconKey,
+  color,
+  bgColor,
   size = 40,
 }) => {
-  const cat = category || detectCategory(description, tags);
+  const extracted = tags && tags.length > 0 ? extractExpenseCategoryMeta({ tags }) : {};
+  const customMeta = extracted.customMeta;
+  const resolvedTagCat = extracted.explicitSubcategoryId || extracted.explicitCategoryId;
+
+  const cat =
+    category ||
+    resolvedTagCat ||
+    detectCategory(description, tags);
+
   const subDef = SUBCATEGORY_DEFINITIONS.find((s) => s.id === cat);
+  const canonicalSub = getCanonicalSubcategoryEntry(cat);
+  const canonicalCat = getCanonicalCategoryEntry(cat);
   const mainCfg = MAIN_CATEGORIES_CONFIG[cat as keyof typeof MAIN_CATEGORIES_CONFIG];
-  const config =
+
+  const baseConfig =
     CATEGORIES_CONFIG[cat] ||
-    (subDef ? { color: subDef.color, bgColor: subDef.bgColor, icon: SUBCATEGORY_ICONS[cat] || Receipt, label: subDef.label } : undefined) ||
+    (canonicalSub
+      ? {
+          color: canonicalSub.color,
+          bgColor: canonicalSub.bgColor,
+          icon: ICON_KEY_MAP[canonicalSub.iconKey] || SUBCATEGORY_ICONS[cat] || Receipt,
+          label: canonicalSub.label,
+        }
+      : undefined) ||
+    (canonicalCat
+      ? {
+          color: canonicalCat.color,
+          bgColor: canonicalCat.bgColor,
+          icon: ICON_KEY_MAP[canonicalCat.iconKey] || Receipt,
+          label: canonicalCat.label,
+        }
+      : undefined) ||
+    (subDef
+      ? { color: subDef.color, bgColor: subDef.bgColor, icon: SUBCATEGORY_ICONS[cat] || Receipt, label: subDef.label }
+      : undefined) ||
     (mainCfg ? { color: mainCfg.color, bgColor: mainCfg.bgColor, icon: Receipt, label: mainCfg.label } : undefined) ||
+    (customMeta
+      ? {
+          color: customMeta.color || '#0891B2',
+          bgColor: '#E0F2FE',
+          icon: ICON_KEY_MAP[customMeta.iconKey] || Tag,
+          label: customMeta.label,
+        }
+      : undefined) ||
     CATEGORIES_CONFIG.General;
+
+  const finalColor = color || baseConfig.color;
+  const finalBgColor = bgColor || (color ? `${color}1A` : baseConfig.bgColor);
   const IconComp =
+    (iconKey ? ICON_KEY_MAP[iconKey] : undefined) ||
     SUBCATEGORY_ICONS[cat] ||
-    (cat === 'Transport' ? resolveTransportIcon(description, tags) : config.icon);
+    (cat === 'Transport' ? resolveTransportIcon(description, tags) : baseConfig.icon);
   const iconSize = Math.round(size * 0.52);
 
   return (
@@ -328,11 +444,11 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
           width: size,
           height: size,
           borderRadius: size / 2,
-          backgroundColor: config.bgColor,
+          backgroundColor: finalBgColor,
         },
       ]}
     >
-      <IconComp size={iconSize} color={config.color} strokeWidth={2.2} />
+      <IconComp size={iconSize} color={finalColor} strokeWidth={2.2} />
     </View>
   );
 };

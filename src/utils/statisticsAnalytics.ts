@@ -1,4 +1,4 @@
-import { Expense } from '../types';
+import { Expense, Group } from '../types';
 import { ExpenseCategory } from '../services/categoryDetector/types';
 import {
   buildHierarchicalCategoryBreakdown,
@@ -6,9 +6,20 @@ import {
   MainCategoryId,
   SubcategoryBreakdownItem,
 } from '../services/categoryDetector/hierarchy';
+import {
+  buildGroupCategoryBreakdown,
+  GroupCategoryBreakdownItem,
+  isCategoryClassificationTag,
+  isSettlementOrTransferExpense,
+} from '../services/categoryDetector/groupTemplates';
 import { normalizeCurrencyCode } from './currency';
 
-export type { MainCategoryBreakdownItem, MainCategoryId, SubcategoryBreakdownItem };
+export type {
+  MainCategoryBreakdownItem,
+  MainCategoryId,
+  SubcategoryBreakdownItem,
+  GroupCategoryBreakdownItem,
+};
 
 export type StatsScopeFilter = 'all' | 'shared' | 'personal';
 export type TrendTimeframe = 'daily' | 'weekly' | 'monthly';
@@ -20,7 +31,8 @@ export interface ScopedExpense extends Expense {
 }
 
 export interface CategoryTotal {
-  category: ExpenseCategory;
+  category: string;
+  label?: string;
   totalAmount: number;
   yourShare: number;
   count: number;
@@ -100,7 +112,7 @@ export function filterExpensesByScopeAndMonth(
   const targetYear = targetDate.getFullYear();
 
   return expenses.filter((e) => {
-    if (e.isDeleted) return false;
+    if (e.isDeleted || isSettlementOrTransferExpense(e)) return false;
     const d = new Date(e.createdAt);
     if (d.getMonth() !== targetMonth || d.getFullYear() !== targetYear) return false;
     if (scope === 'personal') return Boolean(e.isPersonal);
@@ -122,17 +134,24 @@ export function isolateByCurrency(
 
 export function aggregateMonthlyStats(
   monthlyExpenses: ScopedExpense[],
-  userId: string
+  userId: string,
+  options?: {
+    groupsById?: Map<string, Pick<Group, 'id' | 'name' | 'type' | 'icon' | 'isPersonal' | 'settings'>>;
+    fallbackCurrency?: string;
+  }
 ): {
   totalSpending: number;
   totalYouPaid: number;
   totalYourShare: number;
   categoryBreakdown: CategoryTotal[];
-  hierarchicalCategories: MainCategoryBreakdownItem<ScopedExpense>[];
+  hierarchicalCategories: Array<MainCategoryBreakdownItem<ScopedExpense> | GroupCategoryBreakdownItem<ScopedExpense>>;
   groupBreakdown: GroupSpending[];
   topExpenses: ScopedExpense[];
 } {
-  if (!userId || monthlyExpenses.length === 0) {
+  const validExpenses = monthlyExpenses.filter(
+    (e) => !e.isDeleted && !isSettlementOrTransferExpense(e)
+  );
+  if (!userId || validExpenses.length === 0) {
     return {
       totalSpending: 0,
       totalYouPaid: 0,
@@ -152,7 +171,7 @@ export function aggregateMonthlyStats(
   const catMap = new Map<ExpenseCategory, { total: number; yourShare: number; count: number }>();
   const grpMap = new Map<string, { groupName: string; total: number; yourShare: number }>();
 
-  for (const exp of monthlyExpenses) {
+  for (const exp of validExpenses) {
     totalSpending += exp.amount;
     const paid = getUserPaidForExpense(exp, userId);
     const share = getUserShareForExpense(exp, userId);
@@ -170,7 +189,7 @@ export function aggregateMonthlyStats(
     if (!exp.isPersonal) {
       sharedTotalForGroups += exp.amount;
       const gId = exp.groupId;
-      const gName = exp.groupName || 'Group';
+      const gName = exp.groupName || options?.groupsById?.get(gId)?.name || 'Group';
       const prevGrp = grpMap.get(gId) || { groupName: gName, total: 0, yourShare: 0 };
       grpMap.set(gId, {
         groupName: gName,
@@ -179,16 +198,6 @@ export function aggregateMonthlyStats(
       });
     }
   }
-
-  const categoryBreakdown: CategoryTotal[] = Array.from(catMap.entries())
-    .map(([category, data]) => ({
-      category,
-      totalAmount: data.total,
-      yourShare: data.yourShare,
-      count: data.count,
-      percentage: totalSpending > 0 ? (data.total / totalSpending) * 100 : 0,
-    }))
-    .sort((a, b) => b.totalAmount - a.totalAmount);
 
   const groupBreakdown: GroupSpending[] = Array.from(grpMap.entries())
     .map(([groupId, data]) => ({
@@ -200,14 +209,52 @@ export function aggregateMonthlyStats(
     }))
     .sort((a, b) => b.totalAmount - a.totalAmount);
 
-  const topExpenses = [...monthlyExpenses]
+  const topExpenses = [...validExpenses]
     .sort((a, b) => b.amount - a.amount)
     .slice(0, 5);
 
-  const hierarchicalCategories = buildHierarchicalCategoryBreakdown(monthlyExpenses, {
-    userId,
-    currency: monthlyExpenses[0]?.currency,
-  }).categories;
+  const hasGroupContextOrExplicitIds =
+    Boolean(options?.groupsById && options.groupsById.size > 0) ||
+    validExpenses.some(
+      (e) =>
+        Boolean(e.categoryId) ||
+        Boolean(e.subcategoryId) ||
+        (Array.isArray(e.tags) && e.tags.some((t) => isCategoryClassificationTag(t)))
+    );
+
+  const hierarchicalCategories = hasGroupContextOrExplicitIds
+    ? buildGroupCategoryBreakdown(validExpenses, {
+        userId,
+        currency: validExpenses[0]?.currency,
+        fallbackCurrency: options?.fallbackCurrency,
+        groupsById: options?.groupsById,
+        crossGroupMode: true,
+      }).categories
+    : buildHierarchicalCategoryBreakdown(validExpenses, {
+        userId,
+        currency: validExpenses[0]?.currency,
+        fallbackCurrency: options?.fallbackCurrency,
+      }).categories;
+
+  const categoryBreakdown: CategoryTotal[] = hasGroupContextOrExplicitIds
+    ? hierarchicalCategories.map((c) => ({
+        category: c.category,
+        label: c.label,
+        totalAmount: c.totalAmount,
+        yourShare: c.yourShare,
+        count: c.count,
+        percentage: c.percentage,
+      }))
+    : Array.from(catMap.entries())
+        .map(([category, data]) => ({
+          category,
+          label: category,
+          totalAmount: data.total,
+          yourShare: data.yourShare,
+          count: data.count,
+          percentage: totalSpending > 0 ? (data.total / totalSpending) * 100 : 0,
+        }))
+        .sort((a, b) => b.totalAmount - a.totalAmount);
 
   return {
     totalSpending,
@@ -396,7 +443,7 @@ export function generateFinancialInsights({
     insights.push({
       id: 'top-category',
       title: 'Top Category',
-      value: topCat.category,
+      value: topCat.label || topCat.category,
       detail: `${formatAmount(topCat.totalAmount, currency)} (${topCat.percentage.toFixed(0)}% of spend)`,
       tone: 'neutral',
     });

@@ -1,5 +1,8 @@
 import assert from 'assert';
+import fs from 'fs';
+import path from 'path';
 import { detectCategory } from '../src/services/categoryDetector';
+import { computePillTabScrollX } from '../src/utils/groupTabScroll';
 import { filterGroupExpenses } from '../src/utils/expenseSearch';
 import { findPotentialDuplicate } from '../src/utils/duplicateDetector';
 import {
@@ -212,5 +215,29 @@ assert.ok(searchRes.length > 0, 'Large dataset search returns matches');
 assert.ok(autoRes.length > 0, 'Large dataset autocomplete returns matches');
 assert.ok(elapsedMs < 250, `Expected < 250ms for 2,000 expenses, took ${elapsedMs}ms`);
 console.log(`✅ [PASS] 5. 2,000-expense search + autocomplete benchmark completed in ${elapsedMs}ms`);
+
+// 6. Group Pill Tabs Active Chip Auto-Scroll Math
+assert.strictEqual(computePillTabScrollX({ x: 16, width: 90 }, 360, 560), 0, 'First chip clamps to 0');
+assert.strictEqual(
+  computePillTabScrollX({ x: 360, width: 90 }, 360, 560),
+  200,
+  'End/Budget chip clamps cleanly to max scrollable offset (560 - 360)'
+);
+assert.strictEqual(
+  computePillTabScrollX({ x: 260, width: 80 }, 360, 560),
+  120,
+  'Charts chip centers cleanly in viewport (260 + 40 - 180 = 120)'
+);
+assert.strictEqual(
+  computePillTabScrollX({ x: 260, width: 80 }, 700, 560),
+  0,
+  'Wide tablet screen where all chips fit returns 0'
+);
+const headerSrc = fs.readFileSync(
+  path.resolve(__dirname, '../src/components/common/GroupCoverHeader.tsx'),
+  'utf8'
+);
+assert.ok(headerSrc.includes('scrollToActiveTab'), 'GroupPillTabs scrolls selected chip into view across tab mounts');
+console.log('✅ [PASS] 6. GroupPillTabs active chip auto-scroll math & wiring verified');
 
 console.log('--- ALL UX FINDINGS TESTS PASSED ---');

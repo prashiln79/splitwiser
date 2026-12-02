@@ -31,11 +31,35 @@ export type MemberRole = 'admin' | 'member';
 
 export type GroupType = 'home' | 'trip' | 'couple' | 'family' | 'friends' | 'office' | 'other' | 'personal';
 
+export interface GroupCustomCategory {
+  id: string;
+  label: string;
+  iconKey: string;
+  color: string;
+  bgColor?: string;
+  canonicalReportingGroup?: string;
+  isArchived?: boolean;
+  createdAt?: number;
+  createdBy?: string;
+}
+
+export interface GroupCategoryProfile {
+  templateGroupType?: GroupType;
+  enabledCategoryIds?: string[];
+  categoryOrder?: string[];
+  preferredCategoryIds?: string[];
+  customCategories?: GroupCustomCategory[];
+  archivedCategoryIds?: string[];
+  labelOverrides?: Record<string, string>;
+  updatedAt?: number;
+}
+
 export interface GroupSettings {
   simplifyDebts?: boolean;
   defaultSplitType?: SplitType;
   defaultParticipants?: 'all' | 'custom' | 'last';
   memberPermissions?: 'anyone' | 'admin_only';
+  categoryProfile?: GroupCategoryProfile;
 }
 
 export interface GroupUserPreferences {
@@ -135,6 +159,8 @@ export interface Expense {
   splitType: SplitType;
   currency: string;
   tags: string[];
+  categoryId?: string;
+  subcategoryId?: string;
   createdAt: Date;
   updatedAt: Date;
   syncStatus?: SyncStatus;
@@ -149,6 +175,8 @@ export interface ExpenseCreateInput {
   splits: ExpenseSplit[];
   currency?: string;
   tags?: string[];
+  categoryId?: string;
+  subcategoryId?: string;
   createdAt?: Date | number;
 }
 

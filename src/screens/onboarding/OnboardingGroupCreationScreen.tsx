@@ -16,6 +16,9 @@ import {
   Plane,
   Home,
   Heart,
+  Users,
+  Smile,
+  Briefcase,
   Grid,
   Wallet,
   Camera,
@@ -33,17 +36,22 @@ import { createGroup } from '../../services/groups';
 import { createGroupLocal, getLocalGroups } from '../../repositories/groupRepository';
 import { networkMonitor } from '../../sync/networkMonitor';
 import { compressAvatarPhoto } from '../../utils/imageCompressor';
-import { GroupCoverPhoto } from '../../types';
+import { GroupCoverPhoto, GroupType } from '../../types';
 import { getDefaultCurrency, normalizeCurrencyCode, getCurrencySymbol, getCurrencyName } from '../../utils/currency';
 import { CurrencySelectorModal } from '../../components/groupSettings/CurrencySelectorModal';
 import { resolveProfilePicture } from '../../utils/profilePhotoHelper';
-
-type GroupType = 'trip' | 'home' | 'couple' | 'other' | 'personal';
+import {
+  getGroupCategoryTemplate,
+  mergeInitialCategorySettings,
+} from '../../services/categoryDetector';
 
 const GROUP_TYPES: { id: GroupType; label: string; icon: any }[] = [
   { id: 'home', label: 'Home / Flat', icon: Home },
   { id: 'trip', label: 'Trip', icon: Plane },
   { id: 'couple', label: 'Couple', icon: Heart },
+  { id: 'family', label: 'Family', icon: Users },
+  { id: 'friends', label: 'Friends', icon: Smile },
+  { id: 'office', label: 'Work / Team', icon: Briefcase },
   { id: 'personal', label: 'Personal', icon: Wallet },
   { id: 'other', label: 'Other', icon: Grid },
 ];
@@ -53,9 +61,15 @@ const getGroupPlaceholder = (type: GroupType): string => {
     case 'home':
       return 'e.g. Apartment, Flatmates, Household';
     case 'trip':
-      return 'e.g. Annual Retreat, Weekend Trip';
+      return 'e.g. Goa Trip, Weekend Getaway';
     case 'couple':
-      return 'e.g. Household & Shared Expenses';
+      return 'e.g. Shared Home & Dates';
+    case 'family':
+      return 'e.g. Family Expenses, Home & Kids';
+    case 'friends':
+      return 'e.g. Squad Outings, Hangouts';
+    case 'office':
+      return 'e.g. Work Team, Office Travel';
     case 'personal':
       return 'e.g. My Personal Expenses, Daily Budget';
     case 'other':
@@ -160,6 +174,7 @@ export const OnboardingGroupCreationScreen: React.FC<OnboardingGroupCreationScre
 
       let createdGroupId = '';
       const isPersonal = selectedType === 'personal';
+      const initialSettings = mergeInitialCategorySettings(undefined, selectedType);
       if (networkMonitor.isCurrentlyOnline()) {
         const created = await createGroup(
           trimmed,
@@ -170,7 +185,8 @@ export const OnboardingGroupCreationScreen: React.FC<OnboardingGroupCreationScre
           selectedType,
           pickedCover || undefined,
           creatorPhoto || undefined,
-          isPersonal
+          isPersonal,
+          initialSettings
         );
         createdGroupId = created.id;
       } else {
@@ -183,7 +199,8 @@ export const OnboardingGroupCreationScreen: React.FC<OnboardingGroupCreationScre
           selectedType,
           pickedCover || undefined,
           creatorPhoto || undefined,
-          isPersonal
+          isPersonal,
+          initialSettings
         );
         createdGroupId = created.id;
         await getLocalGroups(user.uid);
@@ -310,6 +327,20 @@ export const OnboardingGroupCreationScreen: React.FC<OnboardingGroupCreationScre
                 </TouchableOpacity>
               );
             })}
+          </View>
+        </View>
+
+        {/* Category Template Preview */}
+        <View style={styles.section}>
+          <Text style={styles.inputLabel}>
+            INCLUDED CATEGORIES ({getGroupCategoryTemplate(selectedType).title.toUpperCase()})
+          </Text>
+          <View style={styles.typeGrid}>
+            {getGroupCategoryTemplate(selectedType).categories.slice(0, 6).map((cat) => (
+              <View key={cat.categoryId} style={styles.templatePreviewChip}>
+                <Text style={styles.templatePreviewText}>{cat.displayName}</Text>
+              </View>
+            ))}
           </View>
         </View>
 
@@ -550,6 +581,19 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     typeLabelSelected: {
       color: '#34D399',
       fontWeight: '700',
+    },
+    templatePreviewChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 16,
+      backgroundColor: 'rgba(255, 255, 255, 0.08)',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.14)',
+    },
+    templatePreviewText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: 'rgba(255, 255, 255, 0.85)',
     },
     currencyRow: {
       flexDirection: 'row',

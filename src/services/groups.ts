@@ -18,7 +18,8 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
-import { Group, GroupMember, MemberRole, GroupCoverPhoto } from '../types';
+import { Group, GroupMember, MemberRole, GroupCoverPhoto, GroupSettings } from '../types';
+import { mergeInitialCategorySettings } from './categoryDetector/groupTemplates';
 
 import {
   updateGroupLocal,
@@ -103,11 +104,13 @@ export async function createGroup(
   icon?: string,
   coverPhoto?: GroupCoverPhoto,
   creatorPhotoUrl?: string,
-  isPersonal?: boolean
+  isPersonal?: boolean,
+  settings?: GroupSettings
 ): Promise<Group> {
   const joinCode = generateJoinCode();
   const personalFlag = Boolean(isPersonal || icon === 'personal');
   const groupType = icon || (personalFlag ? 'personal' : 'home');
+  const resolvedSettings = mergeInitialCategorySettings(settings, groupType);
 
   const groupRef = await addDoc(groupsCol(), {
     name: name.trim(),
@@ -122,6 +125,7 @@ export async function createGroup(
     bannerUrl: coverPhoto?.imageUrl || null,
     coverPhoto: coverPhoto || null,
     icon: icon || null,
+    settings: resolvedSettings,
   });
 
   await setDoc(memberDoc(groupRef.id, creatorUid), {
@@ -158,7 +162,7 @@ export async function updateGroup(
   // 1. Immediately update SQLite so local UI updates with zero latency
   await updateGroupLocal(groupId, updates);
 
-  // 2. Persist to Firestore if online
+  // 2. Persist to Firestore if online, otherwise enqueue durable offline update
   if (networkMonitor.isCurrentlyOnline()) {
     try {
       const firestoreUpdates: Record<string, any> = {};
@@ -170,10 +174,16 @@ export async function updateGroup(
         }
       }
       await updateDoc(groupDoc(groupId), firestoreUpdates);
+      return;
     } catch (e: any) {
-      console.warn('[updateGroup] remote update skipped/failed:', e?.message);
+      console.warn('[updateGroup] remote update failed, queuing for sync:', e?.message);
     }
   }
+
+  await syncQueue.enqueue('group', groupId, 'UPDATE_GROUP', {
+    groupId,
+    updates,
+  });
 }
 
 export async function archiveGroup(groupId: string): Promise<void> {

@@ -79,7 +79,7 @@ export const StatisticsScreen = ({ navigation }: any) => {
   const [filterType, setFilterType] = useState<StatsScopeFilter>('all');
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
   const [trendTimeframe, setTrendTimeframe] = useState<TrendTimeframe>('daily');
-  const [selectedCategory, setSelectedCategory] = useState<MainCategoryId | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
   // Drill-down modal state (for inspecting a trend date or category transactions)
   const [drilldownModal, setDrilldownModal] = useState<{
@@ -113,12 +113,18 @@ export const StatisticsScreen = ({ navigation }: any) => {
         getLocalGroups(user.uid).catch(() => [] as Group[]),
         getAllActiveGroupBudgetsLocal().catch(() => [] as GroupBudget[]),
       ]);
-      const withCategory: ScopedExpense[] = rows.map((e) => ({
-        ...e,
-        category: detectCategory(e.description, e.tags),
-      }));
+      const gMap = new Map(localGroups.map((g) => [g.id, g]));
+      const withCategory: ScopedExpense[] = rows.map((e) => {
+        const grp = gMap.get(e.groupId);
+        return {
+          ...e,
+          groupName: grp?.name,
+          isPersonal: Boolean(grp?.isPersonal || grp?.type === 'personal'),
+          category: detectCategory(e.description, e.tags),
+        };
+      });
       setExpenses(withCategory);
-      setGroupMap(new Map(localGroups.map((g) => [g.id, g])));
+      setGroupMap(gMap);
       setGroupBudgets(localBudgets);
     } catch (err) {
       console.warn('Failed to load statistics expenses:', err);
@@ -249,8 +255,12 @@ export const StatisticsScreen = ({ navigation }: any) => {
     groupBreakdown,
     topExpenses,
   } = useMemo(
-    () => aggregateMonthlyStats(monthlyExpenses, user?.uid || ''),
-    [monthlyExpenses, user?.uid]
+    () =>
+      aggregateMonthlyStats(monthlyExpenses, user?.uid || '', {
+        groupsById: groupMap,
+        fallbackCurrency,
+      }),
+    [monthlyExpenses, user?.uid, groupMap, fallbackCurrency]
   );
 
   // 5. Trend chart points (Daily / Weekly / 6M)

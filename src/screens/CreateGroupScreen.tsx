@@ -18,9 +18,13 @@ import {
   Plane,
   Home,
   Heart,
+  Users,
+  Smile,
+  Briefcase,
   Grid,
   Wallet,
   ChevronRight,
+  Sliders,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -33,18 +37,25 @@ import { networkMonitor } from '../sync/networkMonitor';
 import { GroupCoverPhotoModal } from '../components/common/GroupCoverPhotoModal';
 import { compressAvatarPhoto } from '../utils/imageCompressor';
 import { getDefaultCoverPhoto } from '../constants/presetCovers';
-import { GroupCoverPhoto } from '../types';
+import { GroupCategoryProfile, GroupCoverPhoto, GroupType } from '../types';
 import { APP_LIMITS } from '../constants/limits';
 import { getDefaultCurrency, normalizeCurrencyCode, getCurrencySymbol, getCurrencyName } from '../utils/currency';
 import { CurrencySelectorModal } from '../components/groupSettings/CurrencySelectorModal';
+import { GroupCategoriesModal } from '../components/groupSettings/GroupCategoriesModal';
 import { resolveProfilePicture } from '../utils/profilePhotoHelper';
-
-type GroupType = 'trip' | 'home' | 'couple' | 'other' | 'personal';
+import {
+  buildDefaultCategoryProfileForGroupType,
+  mergeInitialCategorySettings,
+  resolveEffectiveGroupCategoryProfile,
+} from '../services/categoryDetector';
 
 const GROUP_TYPES: { id: GroupType; label: string; icon: any }[] = [
   { id: 'trip', label: 'Trip', icon: Plane },
   { id: 'home', label: 'Home', icon: Home },
   { id: 'couple', label: 'Couple', icon: Heart },
+  { id: 'family', label: 'Family', icon: Users },
+  { id: 'friends', label: 'Friends', icon: Smile },
+  { id: 'office', label: 'Work / Team', icon: Briefcase },
   { id: 'personal', label: 'Personal', icon: Wallet },
   { id: 'other', label: 'Other', icon: Grid },
 ];
@@ -54,9 +65,15 @@ const getGroupPlaceholder = (type: GroupType): string => {
     case 'home':
       return 'e.g. Apartment, Flatmates, Household';
     case 'trip':
-      return 'e.g. Annual Retreat, Weekend Trip';
+      return 'e.g. Goa Trip, Europe Backpacking';
     case 'couple':
-      return 'e.g. Household & Shared Expenses';
+      return 'e.g. Date Nights & Shared Home';
+    case 'family':
+      return 'e.g. Family Expenses, Kids & Home';
+    case 'friends':
+      return 'e.g. Weekend Hangouts, Squad';
+    case 'office':
+      return 'e.g. Engineering Team, Client Travel';
     case 'personal':
       return 'e.g. My Personal Expenses, Daily Budget';
     case 'other':
@@ -73,8 +90,16 @@ export const CreateGroupScreen = ({ navigation }: any) => {
 
   const [name, setName] = useState('');
   const [selectedType, setSelectedType] = useState<GroupType>('home');
+  const [draftCategoryProfile, setDraftCategoryProfile] = useState<GroupCategoryProfile>(() =>
+    buildDefaultCategoryProfileForGroupType('home')
+  );
+  const [categoriesModalVisible, setCategoriesModalVisible] = useState(false);
+
   const selectGroupType = (type: GroupType) => {
     setSelectedType(type);
+    setDraftCategoryProfile((prev) =>
+      buildDefaultCategoryProfileForGroupType(type, prev?.customCategories || [])
+    );
     if (type === 'personal') {
       if (!name.trim() || name === 'My Personal Expenses') {
         setName('My Personal Expenses');
@@ -83,6 +108,16 @@ export const CreateGroupScreen = ({ navigation }: any) => {
       setName('');
     }
   };
+
+  const effectiveDraftTemplate = useMemo(
+    () =>
+      resolveEffectiveGroupCategoryProfile({
+        id: 'draft_group',
+        type: selectedType,
+        settings: { categoryProfile: draftCategoryProfile },
+      }),
+    [selectedType, draftCategoryProfile]
+  );
   const [currency, setCurrency] = useState(
     user?.currency ? normalizeCurrencyCode(user.currency) : getDefaultCurrency() || 'INR'
   );
@@ -134,6 +169,11 @@ export const CreateGroupScreen = ({ navigation }: any) => {
 
       let createdGroupId = '';
       const isPersonal = selectedType === 'personal';
+      const initialSettings = mergeInitialCategorySettings(
+        undefined,
+        selectedType,
+        draftCategoryProfile
+      );
       if (networkMonitor.isCurrentlyOnline()) {
         const created = await createGroup(
           trimmed,
@@ -144,7 +184,8 @@ export const CreateGroupScreen = ({ navigation }: any) => {
           selectedType,
           pickedCover || undefined,
           creatorPhoto || undefined,
-          isPersonal
+          isPersonal,
+          initialSettings
         );
         createdGroupId = created.id;
       } else {
@@ -157,7 +198,8 @@ export const CreateGroupScreen = ({ navigation }: any) => {
           selectedType,
           pickedCover || undefined,
           creatorPhoto || undefined,
-          isPersonal
+          isPersonal,
+          initialSettings
         );
         createdGroupId = created.id;
         await getLocalGroups(user.uid);
@@ -299,6 +341,42 @@ export const CreateGroupScreen = ({ navigation }: any) => {
             </View>
           </View>
 
+          {/* Category Template Preview */}
+          <View style={styles.typeSection}>
+            <View style={styles.templateHeaderRow}>
+              <Text style={[styles.typeSectionTitle, { marginBottom: 0 }]}>
+                Expense Categories ({effectiveDraftTemplate.template.title})
+              </Text>
+              <TouchableOpacity
+                style={styles.customizePillBtn}
+                onPress={() => setCategoriesModalVisible(true)}
+                activeOpacity={0.7}
+              >
+                <Sliders size={13} color={colors.primary} />
+                <Text style={styles.customizePillText}>Customize</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.templateDescText}>
+              {effectiveDraftTemplate.template.description}
+            </Text>
+            <View style={styles.templatePreviewWrap}>
+              {effectiveDraftTemplate.enabledItems.slice(0, 8).map((cat) => (
+                <View key={cat.id} style={styles.templatePreviewChip}>
+                  <Text style={styles.templatePreviewChipText} numberOfLines={1}>
+                    {cat.label}
+                  </Text>
+                </View>
+              ))}
+              {effectiveDraftTemplate.enabledItems.length > 8 && (
+                <View style={styles.templatePreviewChip}>
+                  <Text style={styles.templatePreviewChipText}>
+                    +{effectiveDraftTemplate.enabledItems.length - 8} more
+                  </Text>
+                </View>
+              )}
+            </View>
+          </View>
+
           {/* Currency Selection */}
           <View style={styles.typeSection}>
             <Text style={styles.typeSectionTitle}>Group Currency</Text>
@@ -392,6 +470,20 @@ export const CreateGroupScreen = ({ navigation }: any) => {
         onClose={() => setCurrencyModalVisible(false)}
         onSelect={(newCode) => {
           setCurrency(newCode);
+        }}
+      />
+
+      <GroupCategoriesModal
+        visible={categoriesModalVisible}
+        groupId="draft_group"
+        groupType={selectedType}
+        groupName={name.trim() || effectiveDraftTemplate.template.title}
+        profile={draftCategoryProfile}
+        canEdit
+        currentUserId={user?.uid}
+        onClose={() => setCategoriesModalVisible(false)}
+        onSaveProfile={async (nextProfile) => {
+          setDraftCategoryProfile(nextProfile);
         }}
       />
     </View>
@@ -521,6 +613,49 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   },
   typeChipTextSelected: {
     color: colors.primary,
+  },
+  templateHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  customizePillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 16,
+    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.16)' : '#ECFDF5',
+  },
+  customizePillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  templateDescText: {
+    fontSize: 12,
+    color: colors.textMuted,
+    marginBottom: 8,
+  },
+  templatePreviewWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  templatePreviewChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  templatePreviewChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
   },
   currencyCard: {
     width: '100%',

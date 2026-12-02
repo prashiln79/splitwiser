@@ -70,6 +70,8 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
           splits_json TEXT NOT NULL,
           currency TEXT NOT NULL DEFAULT 'INR',
           tags_json TEXT NOT NULL DEFAULT '[]',
+          category_id TEXT,
+          subcategory_id TEXT,
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL,
           sync_status TEXT NOT NULL DEFAULT 'synced',
@@ -258,6 +260,12 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       } catch (_) {}
       try {
         await db.execAsync(`ALTER TABLE local_groups ADD COLUMN settings_json TEXT;`);
+      } catch (_) {}
+      try {
+        await db.execAsync(`ALTER TABLE local_expenses ADD COLUMN category_id TEXT;`);
+      } catch (_) {}
+      try {
+        await db.execAsync(`ALTER TABLE local_expenses ADD COLUMN subcategory_id TEXT;`);
       } catch (_) {}
 
       // Group budgets & deduplicated threshold alert states tables

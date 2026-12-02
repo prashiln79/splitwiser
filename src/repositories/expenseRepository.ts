@@ -5,6 +5,7 @@ import { syncQueue } from '../sync/syncQueue';
 import { dispatchNotificationEvent } from '../services/notificationService';
 import { normalizeCurrencyCode, formatCurrency } from '../utils/currency';
 import { parseFirestoreDate } from '../utils/firestoreDate';
+import { extractExpenseCategoryMeta } from '../services/categoryDetector/groupTemplates';
 
 export interface LocalExpenseRow {
   id: string;
@@ -17,6 +18,8 @@ export interface LocalExpenseRow {
   splits_json: string;
   currency: string;
   tags_json: string;
+  category_id?: string | null;
+  subcategory_id?: string | null;
   created_at: number;
   updated_at: number;
   sync_status: SyncStatus;
@@ -39,6 +42,12 @@ function rowToExpense(row: LocalExpenseRow): Expense {
     tags = [];
   }
 
+  const extracted = extractExpenseCategoryMeta({
+    tags,
+    categoryId: row.category_id,
+    subcategoryId: row.subcategory_id,
+  });
+
   return {
     id: row.id,
     groupId: row.group_id,
@@ -50,6 +59,8 @@ function rowToExpense(row: LocalExpenseRow): Expense {
     splitType: row.split_type,
     currency: row.currency || 'INR',
     tags,
+    categoryId: row.category_id || extracted.explicitCategoryId || undefined,
+    subcategoryId: row.subcategory_id || extracted.explicitSubcategoryId || undefined,
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),
     syncStatus: row.sync_status,
@@ -90,6 +101,14 @@ export async function createExpenseLocal(
     resolvedCurrency = normalizeCurrencyCode(null);
   }
 
+  const extracted = extractExpenseCategoryMeta({
+    tags: input.tags ?? [],
+    categoryId: input.categoryId,
+    subcategoryId: input.subcategoryId,
+  });
+  const resolvedCategoryId = input.categoryId ?? extracted.explicitCategoryId;
+  const resolvedSubcategoryId = input.subcategoryId ?? extracted.explicitSubcategoryId;
+
   const expense: Expense = {
     id,
     groupId,
@@ -101,6 +120,8 @@ export async function createExpenseLocal(
     splitType: input.splitType,
     currency: resolvedCurrency,
     tags: input.tags ?? [],
+    categoryId: resolvedCategoryId,
+    subcategoryId: resolvedSubcategoryId,
     createdAt: new Date(createdAtMs),
     updatedAt: new Date(now),
     syncStatus: 'pending',
@@ -109,8 +130,8 @@ export async function createExpenseLocal(
 
   await database.runAsync(
     `INSERT INTO local_expenses (
-      id, group_id, created_by, paid_by, description, amount, split_type, splits_json, currency, tags_json, created_at, updated_at, sync_status, is_deleted
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
+      id, group_id, created_by, paid_by, description, amount, split_type, splits_json, currency, tags_json, category_id, subcategory_id, created_at, updated_at, sync_status, is_deleted
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
     [
       id,
       groupId,
@@ -122,6 +143,8 @@ export async function createExpenseLocal(
       JSON.stringify(input.splits),
       resolvedCurrency,
       JSON.stringify(input.tags ?? []),
+      resolvedCategoryId ?? null,
+      resolvedSubcategoryId ?? null,
       createdAtMs,
       now,
     ]
@@ -140,6 +163,8 @@ export async function createExpenseLocal(
     splitType: input.splitType,
     currency: resolvedCurrency,
     tags: cloudTags,
+    categoryId: resolvedCategoryId ?? null,
+    subcategoryId: resolvedSubcategoryId ?? null,
     createdAt: createdAtMs,
     updatedAt: now,
   });
@@ -225,6 +250,23 @@ export async function updateExpenseLocal(
   const updatedSplits = updates.splits ?? currentExpense.splits;
   const updatedCurrency = updates.currency ? normalizeCurrencyCode(updates.currency) : currentExpense.currency;
   const updatedTags = updates.tags ?? currentExpense.tags;
+  const extracted = extractExpenseCategoryMeta({
+    tags: updatedTags,
+    categoryId: updates.categoryId,
+    subcategoryId: updates.subcategoryId,
+  });
+  const updatedCategoryId =
+    updates.categoryId !== undefined
+      ? updates.categoryId
+      : updates.tags !== undefined
+      ? extracted.explicitCategoryId
+      : currentExpense.categoryId;
+  const updatedSubcategoryId =
+    updates.subcategoryId !== undefined
+      ? updates.subcategoryId
+      : updates.tags !== undefined
+      ? extracted.explicitSubcategoryId
+      : currentExpense.subcategoryId;
   const updatedCreatedAt = updates.createdAt
     ? (updates.createdAt instanceof Date ? updates.createdAt.getTime() : Number(updates.createdAt))
     : existing.created_at;
@@ -238,6 +280,8 @@ export async function updateExpenseLocal(
       splits_json = ?,
       currency = ?,
       tags_json = ?,
+      category_id = ?,
+      subcategory_id = ?,
       created_at = ?,
       updated_at = ?,
       sync_status = 'pending'
@@ -250,6 +294,8 @@ export async function updateExpenseLocal(
       JSON.stringify(updatedSplits),
       updatedCurrency,
       JSON.stringify(updatedTags),
+      updatedCategoryId ?? null,
+      updatedSubcategoryId ?? null,
       updatedCreatedAt,
       now,
       expenseId,
@@ -267,6 +313,8 @@ export async function updateExpenseLocal(
     splits: updatedSplits,
     currency: updatedCurrency,
     tags: cloudTags,
+    categoryId: updatedCategoryId ?? null,
+    subcategoryId: updatedSubcategoryId ?? null,
     createdAt: updatedCreatedAt,
     updatedAt: now,
   });
@@ -444,6 +492,13 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
     const splitsJson = JSON.stringify(remote.splits);
     const tagsJson = JSON.stringify(mergedTags);
     const remoteCurrency = remote.currency || 'INR';
+    const extractedRemote = extractExpenseCategoryMeta({
+      tags: mergedTags,
+      categoryId: remote.categoryId,
+      subcategoryId: remote.subcategoryId,
+    });
+    const remoteCategoryId = remote.categoryId ?? extractedRemote.explicitCategoryId ?? null;
+    const remoteSubcategoryId = remote.subcategoryId ?? extractedRemote.explicitSubcategoryId ?? null;
 
     // Content-change check: skip SQLite write if all values are already identical
     if (
@@ -458,15 +513,17 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
       local.split_type === remote.splitType &&
       (local.currency || 'INR') === remoteCurrency &&
       local.splits_json === splitsJson &&
-      local.tags_json === tagsJson
+      local.tags_json === tagsJson &&
+      (local.category_id ?? null) === remoteCategoryId &&
+      (local.subcategory_id ?? null) === remoteSubcategoryId
     ) {
       continue;
     }
 
     await database.runAsync(
       `INSERT INTO local_expenses (
-        id, group_id, created_by, paid_by, description, amount, split_type, splits_json, currency, tags_json, created_at, updated_at, sync_status, is_deleted
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
+        id, group_id, created_by, paid_by, description, amount, split_type, splits_json, currency, tags_json, category_id, subcategory_id, created_at, updated_at, sync_status, is_deleted
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
       ON CONFLICT(id) DO UPDATE SET
         description = excluded.description,
         amount = excluded.amount,
@@ -475,6 +532,8 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
         splits_json = excluded.splits_json,
         currency = excluded.currency,
         tags_json = excluded.tags_json,
+        category_id = excluded.category_id,
+        subcategory_id = excluded.subcategory_id,
         created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         sync_status = 'synced',
@@ -492,6 +551,8 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
         splitsJson,
         remoteCurrency,
         tagsJson,
+        remoteCategoryId,
+        remoteSubcategoryId,
         createdAtMs,
         updatedAtMs,
       ]

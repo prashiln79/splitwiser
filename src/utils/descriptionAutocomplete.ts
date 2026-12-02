@@ -1,5 +1,6 @@
 import { Expense } from '../types';
 import { detectCategory } from '../services/categoryDetector';
+import { extractExpenseCategoryMeta } from '../services/categoryDetector/groupTemplates';
 import { ExpenseCategory } from '../services/categoryDetector/types';
 
 export interface DescriptionSuggestion {
@@ -9,6 +10,9 @@ export interface DescriptionSuggestion {
   lastUsedAt: number;
   isCurrentGroup: boolean;
   category: ExpenseCategory;
+  categoryId?: string;
+  subcategoryId?: string;
+  tags?: string[];
 }
 
 /**
@@ -30,6 +34,11 @@ export function buildDescriptionHistory(
     const ts = new Date(exp.createdAt).getTime() || 0;
     const inCurrentGroup = forceCurrentGroup || (Boolean(currentGroupId) && exp.groupId === currentGroupId);
 
+    const extracted = extractExpenseCategoryMeta({
+      tags: exp.tags,
+      categoryId: exp.categoryId,
+      subcategoryId: exp.subcategoryId,
+    });
     const existing = map.get(norm);
     if (existing) {
       existing.count += 1;
@@ -38,6 +47,9 @@ export function buildDescriptionHistory(
         existing.lastUsedAt = ts;
         existing.description = raw;
         existing.category = detectCategory(raw, exp.tags);
+        existing.categoryId = extracted.explicitCategoryId;
+        existing.subcategoryId = extracted.explicitSubcategoryId;
+        existing.tags = exp.tags;
       }
     } else {
       map.set(norm, {
@@ -47,6 +59,9 @@ export function buildDescriptionHistory(
         lastUsedAt: ts,
         isCurrentGroup: inCurrentGroup,
         category: detectCategory(raw, exp.tags),
+        categoryId: extracted.explicitCategoryId,
+        subcategoryId: extracted.explicitSubcategoryId,
+        tags: exp.tags,
       });
     }
   };

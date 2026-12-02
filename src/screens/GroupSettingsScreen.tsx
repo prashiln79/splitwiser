@@ -34,6 +34,7 @@ import {
   Sliders,
   Check,
   Target,
+  Tag,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -75,7 +76,11 @@ import {
   getGroupUserPreferences,
   updateGroupUserPreferences,
 } from '../services/groupPreferencesService';
-import { AppUser, Group, GroupBudget, GroupMember, GroupSettings, GroupType, Expense, Settlement, OptimizedSettlement } from '../types';
+import { AppUser, Group, GroupBudget, GroupCategoryProfile, GroupMember, GroupSettings, GroupType, Expense, Settlement, OptimizedSettlement } from '../types';
+import {
+  resolveEffectiveGroupCategoryProfile,
+  switchGroupTemplateType,
+} from '../services/categoryDetector';
 
 // Modular Settings Modals
 import { EditGroupInfoModal, GROUP_TYPES } from '../components/groupSettings/EditGroupInfoModal';
@@ -88,6 +93,7 @@ import { BalanceRemindersModal } from '../components/groupSettings/BalanceRemind
 import { GroupExportModal } from '../components/groupSettings/GroupExportModal';
 import { RecentActivityModal } from '../components/groupSettings/RecentActivityModal';
 import { ExpensePreferencesModal } from '../components/groupSettings/ExpensePreferencesModal';
+import { GroupCategoriesModal } from '../components/groupSettings/GroupCategoriesModal';
 
 const GroupSettingsScreen = ({ route, navigation }: any) => {
   const { groupId } = route.params;
@@ -118,6 +124,7 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
   const [notificationsVisible, setNotificationsVisible] = useState(false);
   const [remindersVisible, setRemindersVisible] = useState(false);
   const [exportVisible, setExportVisible] = useState(false);
+  const [categoriesModalVisible, setCategoriesModalVisible] = useState(false);
   const [activityVisible, setActivityVisible] = useState(false);
 
   // Destructive confirmation dialogs
@@ -135,6 +142,16 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
   const canManageBudget = useMemo(
     () => canUserManageGroupBudget(group, members, user?.uid),
     [group, members, user?.uid]
+  );
+
+  const canEditCategories = useMemo(
+    () => isAdmin || (group?.settings?.memberPermissions ?? 'anyone') !== 'admin_only',
+    [isAdmin, group?.settings?.memberPermissions]
+  );
+
+  const effectiveCategoryProfile = useMemo(
+    () => resolveEffectiveGroupCategoryProfile(group),
+    [group]
   );
 
   const loadData = useCallback(async () => {
@@ -278,14 +295,46 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
     });
   };
 
-  // Save info updates (Name, Type, Description)
+  // Save info updates (Name, Type, Description) without mutating historical expenses
   const handleSaveInfo = async (updates: { name: string; type: GroupType; description: string }) => {
-    await updateGroup(groupId, { ...updates, icon: updates.type });
+    const typeChanged = Boolean(updates.type && updates.type !== group?.type);
+    const nextSettings: GroupSettings | undefined = typeChanged
+      ? {
+          ...(group?.settings || {}),
+          categoryProfile: switchGroupTemplateType(
+            group?.settings?.categoryProfile,
+            updates.type,
+            'apply_template'
+          ),
+        }
+      : group?.settings;
+
+    await updateGroup(groupId, {
+      ...updates,
+      icon: updates.type,
+      ...(nextSettings ? { settings: nextSettings } : {}),
+    });
     await logGroupActivity(
       groupId,
       { id: user?.uid || '', name: user?.name || 'Admin' },
       'info_updated',
       `${user?.name || 'Admin'} updated group details: "${updates.name}"`
+    );
+    await loadData();
+  };
+
+  const handleSaveCategoryProfile = async (nextProfile: GroupCategoryProfile) => {
+    const newSettings: GroupSettings = {
+      ...(group?.settings || {}),
+      categoryProfile: nextProfile,
+    };
+    setGroup((prev) => (prev ? { ...prev, settings: newSettings } : prev));
+    await updateGroup(groupId, { settings: newSettings });
+    await logGroupActivity(
+      groupId,
+      { id: user?.uid || '', name: user?.name || 'Member' },
+      'settings_updated',
+      `${user?.name || 'Member'} updated expense category settings`
     );
     await loadData();
   };
@@ -800,7 +849,7 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
             )}
 
             <TouchableOpacity
-              style={[styles.settingRow, isPersonal && styles.lastRow]}
+              style={styles.settingRow}
               onPress={() => setCurrencyModalVisible(true)}
               activeOpacity={0.7}
             >
@@ -810,6 +859,31 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
               <View style={styles.rowMeta}>
                 <Text style={styles.rowTitle}>Group Currency</Text>
                 <Text style={styles.rowSubtitle}>{group?.currency || 'INR'}</Text>
+              </View>
+              <ChevronRight size={18} color="#D1D5DB" />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.settingRow, isPersonal && styles.lastRow]}
+              onPress={() => {
+                if (Platform.OS !== 'web') {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                }
+                setCategoriesModalVisible(true);
+              }}
+              activeOpacity={0.7}
+            >
+              <View style={styles.rowIcon}>
+                <Tag size={16} color="#0891B2" />
+              </View>
+              <View style={styles.rowMeta}>
+                <Text style={styles.rowTitle}>Expense Categories</Text>
+                <Text style={styles.rowSubtitle} numberOfLines={1}>
+                  {effectiveCategoryProfile.template.title} · {effectiveCategoryProfile.enabledItems.length} active
+                  {effectiveCategoryProfile.customCategories.filter((c) => !c.isArchived).length > 0
+                    ? ` · ${effectiveCategoryProfile.customCategories.filter((c) => !c.isArchived).length} custom`
+                    : ''}
+                </Text>
               </View>
               <ChevronRight size={18} color="#D1D5DB" />
             </TouchableOpacity>
@@ -1139,6 +1213,20 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
         groupId={groupId}
         groupName={group?.name || 'Group'}
         onClose={() => setActivityVisible(false)}
+      />
+
+      {/* Group Categories Modal */}
+      <GroupCategoriesModal
+        visible={categoriesModalVisible}
+        groupId={groupId}
+        groupType={group?.type || 'other'}
+        groupName={group?.name || 'Group'}
+        profile={group?.settings?.categoryProfile}
+        expenses={expenses}
+        canEdit={canEditCategories}
+        currentUserId={user?.uid}
+        onClose={() => setCategoriesModalVisible(false)}
+        onSaveProfile={handleSaveCategoryProfile}
       />
 
       {/* Remove Member Confirmation */}
