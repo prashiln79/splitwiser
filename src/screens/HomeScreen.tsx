@@ -38,7 +38,6 @@ import {
   getLocalGroups,
   getAllLocalGroupMembersGrouped,
   upsertRemoteMembers,
-  getOrCreatePersonalGroup,
 } from '../repositories/groupRepository';
 import {
   getAllGroupExpensesGroupedLocal,
@@ -418,24 +417,6 @@ const HomeScreen = ({ navigation }: any) => {
     setIsRefreshing(false);
   };
 
-  const handleAddPersonalExpense = async () => {
-    if (!user) return;
-    try {
-      const personalGroup = await getOrCreatePersonalGroup(
-        user.uid,
-        user.name || 'User',
-        user.currency || 'INR'
-      );
-      loadGroups();
-      navigation.navigate('AddExpense', {
-        groupId: personalGroup.id,
-        isPersonal: true,
-      });
-    } catch (err: any) {
-      Alert.alert('Error', err?.message || 'Could not open personal expense tracker');
-    }
-  };
-
   const handleJoinGroup = async () => {
     const code = joinCode.trim().toUpperCase();
     if (!code) {
@@ -546,8 +527,6 @@ const HomeScreen = ({ navigation }: any) => {
 
         {/* Quick Actions Bar */}
         <QuickActions
-          onAddPersonalExpense={handleAddPersonalExpense}
-          onAddGroupExpense={handleAddExpenseClick}
           onCreateGroup={() => navigation.navigate('CreateGroup')}
           onJoinGroup={() => setIsJoinModalVisible(true)}
         />
@@ -750,7 +729,7 @@ const HomeScreen = ({ navigation }: any) => {
         </Text>
 
         <Text style={[styles.emptyDescription, { color: colors.textSecondary }]}>
-          Create a group to split expenses with friends, family, and roommates, or use + Personal above to track solo expenses.
+          Create a group to split expenses with friends, family, and roommates, or join an existing group with a code.
         </Text>
 
         <TouchableOpacity

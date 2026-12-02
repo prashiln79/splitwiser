@@ -3255,6 +3255,7 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   activeCategoryBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: 20,
     marginTop: -4,
     marginBottom: 14,
     gap: 8,
@@ -3268,16 +3269,18 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     backgroundColor: isDark ? 'rgba(5, 150, 105, 0.18)' : '#ECFDF5',
     borderWidth: 1,
     borderColor: isDark ? 'rgba(5, 150, 105, 0.35)' : '#A7F3D0',
-    maxWidth: '58%',
+    maxWidth: '62%',
+    flexShrink: 1,
   },
   activeCategoryPillText: {
     fontSize: 12,
     fontWeight: '600',
     color: colors.primary,
+    flexShrink: 1,
   },
   quickSubScrollContent: {
     gap: 6,
-    paddingRight: 8,
+    paddingRight: 4,
   },
   quickSubChip: {
     paddingHorizontal: 10,

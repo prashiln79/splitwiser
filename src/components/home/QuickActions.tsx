@@ -7,20 +7,16 @@ import {
   Platform,
   View,
 } from 'react-native';
-import { Wallet, Receipt, UserPlus, Hash } from 'lucide-react-native';
+import { UserPlus, Hash } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useAppTheme } from '../../theme';
 
 interface QuickActionsProps {
-  onAddPersonalExpense: () => void;
-  onAddGroupExpense: () => void;
   onCreateGroup: () => void;
   onJoinGroup: () => void;
 }
 
 export const QuickActions: React.FC<QuickActionsProps> = ({
-  onAddPersonalExpense,
-  onAddGroupExpense,
   onCreateGroup,
   onJoinGroup,
 }) => {
@@ -40,46 +36,6 @@ export const QuickActions: React.FC<QuickActionsProps> = ({
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        {/* Personal Expense Chip */}
-        <TouchableOpacity
-          style={[
-            styles.actionChip,
-            {
-              backgroundColor: isDark ? 'rgba(16, 185, 129, 0.15)' : colors.brandAccentLight,
-              borderColor: isDark ? 'rgba(16, 185, 129, 0.3)' : 'rgba(5, 150, 105, 0.25)',
-            },
-          ]}
-          onPress={() => handlePress(onAddPersonalExpense)}
-          activeOpacity={0.75}
-          accessibilityRole="button"
-          accessibilityLabel="Add personal expense"
-        >
-          <Wallet size={15} color={colors.primary} strokeWidth={2.4} style={styles.chipIcon} />
-          <Text style={[styles.actionChipText, { color: colors.primary }]}>
-            + Personal
-          </Text>
-        </TouchableOpacity>
-
-        {/* Group Expense Chip */}
-        <TouchableOpacity
-          style={[
-            styles.actionChip,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
-            },
-          ]}
-          onPress={() => handlePress(onAddGroupExpense)}
-          activeOpacity={0.75}
-          accessibilityRole="button"
-          accessibilityLabel="Add group expense"
-        >
-          <Receipt size={15} color={colors.textPrimary} strokeWidth={2.2} style={styles.chipIcon} />
-          <Text style={[styles.actionChipText, { color: colors.textPrimary }]}>
-            + Group Expense
-          </Text>
-        </TouchableOpacity>
-
         {/* Start Group Chip */}
         <TouchableOpacity
           style={[

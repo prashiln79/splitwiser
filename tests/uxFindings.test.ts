@@ -2,7 +2,7 @@ import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
 import { detectCategory } from '../src/services/categoryDetector';
-import { computePillTabScrollX } from '../src/utils/groupTabScroll';
+import { computePillTabScrollX, computeMinimalPillTabScrollX } from '../src/utils/groupTabScroll';
 import { filterGroupExpenses } from '../src/utils/expenseSearch';
 import { findPotentialDuplicate } from '../src/utils/duplicateDetector';
 import {
@@ -238,6 +238,34 @@ const headerSrc = fs.readFileSync(
   'utf8'
 );
 assert.ok(headerSrc.includes('scrollToActiveTab'), 'GroupPillTabs scrolls selected chip into view across tab mounts');
-console.log('✅ [PASS] 6. GroupPillTabs active chip auto-scroll math & wiring verified');
+
+// 7. Minimal Pill Tab Scroll-Into-View (no jitter when tapping visible Totals/Charts/Budget chips)
+assert.strictEqual(
+  computeMinimalPillTabScrollX({ x: 290, width: 75 }, 360, 560, 200),
+  200,
+  'Totals chip already comfortably visible stays stationary at scrollX=200'
+);
+assert.strictEqual(
+  computeMinimalPillTabScrollX({ x: 375, width: 85 }, 360, 560, 200),
+  200,
+  'Charts chip already visible near right stays stationary at maxScrollX=200'
+);
+assert.strictEqual(
+  computeMinimalPillTabScrollX({ x: 468, width: 76 }, 360, 560, 200),
+  200,
+  'Last (Budget) chip already visible at end of bar stays stationary with zero twitch'
+);
+assert.strictEqual(
+  computeMinimalPillTabScrollX({ x: 468, width: 76 }, 360, 560, 0),
+  200,
+  'Off-screen Budget chip tapped while at x=0 scrolls cleanly into view at maxScrollX=200'
+);
+assert.strictEqual(
+  computeMinimalPillTabScrollX({ x: 16, width: 90 }, 360, 560, 120),
+  0,
+  'Clipped left Expenses chip scrolls cleanly back to 0'
+);
+
+console.log('✅ [PASS] 6. GroupPillTabs active chip auto-scroll & zero-jitter minimal scroll verified');
 
 console.log('--- ALL UX FINDINGS TESTS PASSED ---');

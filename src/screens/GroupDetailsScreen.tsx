@@ -108,6 +108,8 @@ import {
 } from '../utils/currency';
 import { useIsFocused } from '@react-navigation/native';
 
+const EMPTY_EXPENSE_LIST: any[] = [];
+
 export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const { groupId, groupName: initialGroupName, initialExpenseId } = route?.params || {};
   const consumedInitialExpenseRef = useRef(false);
@@ -118,6 +120,9 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const { width: screenWidth } = useWindowDimensions();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
+  const mainListRef = useRef<FlatList<any>>(null);
+  const currentScrollYRef = useRef<number>(0);
+  const sharedPillScrollXRef = useRef<number>(0);
   const scrollY = useRef(new Animated.Value(0)).current;
   const useNativeDriver = false;
   const [activeTabIndex, setActiveTabIndex] = useState<number>(0);
@@ -129,6 +134,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
 
   useEffect(() => {
     const listenerId = scrollY.addListener(({ value }) => {
+      currentScrollYRef.current = value;
       const shouldBeSticky = value >= COVER_SCROLL_DISTANCE;
       setIsStickyActive((prev) => (prev !== shouldBeSticky ? shouldBeSticky : prev));
     });
@@ -410,7 +416,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     setIsRefreshing(false);
   };
 
-  const handleShareCode = async () => {
+  const handleShareCode = useCallback(async () => {
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     }
@@ -426,7 +432,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       title: `Join ${group.name}`,
       dialogTitle: 'Share Group Invitation',
     });
-  };
+  }, [group, members.length]);
 
   const handleEditExpense = useCallback(
     (exp: Expense) => {
@@ -934,40 +940,18 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     });
   }, [group, isPersonal, groupBudget, expenses, recordedConversions]);
 
-  // Shared scrollable cover header with inline navigation pill tabs
-  const renderSharedHeader = () => (
-    <GroupCoverHeader
-      group={group}
-      initialGroupName={initialGroupName}
-      memberCount={members.length}
-      expenseCount={expenses.length}
-      netBalance={netBalance}
-      settlements={settlements}
-      currentUserId={user?.uid || ''}
-      onShareCode={isPersonal ? undefined : handleShareCode}
-      currencyBalances={myCurrencyBalances}
-      isPersonal={isPersonal}
-      budgetSummary={headerBudgetSummary}
-      onPressBudget={
-        !isPersonal && headerBudgetSummary ? () => handleTabPress(5) : undefined
-      }
-    >
-      <GroupPillTabs
-        activeTabIndex={activeTabIndex}
-        onTabPress={handleTabPress}
-        hasCover={hasCover}
-        tabs={isPersonal ? PERSONAL_TABS : TABS}
-      />
-    </GroupCoverHeader>
-  );
-
   const handleOpenSearch = useCallback(() => {
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
     if (activeTabIndex !== 0) {
       setActiveTabIndex(0);
-      scrollY.setValue(0);
+      if (currentScrollYRef.current > 1) {
+        setIsStickyActive(false);
+        scrollY.setValue(0);
+        currentScrollYRef.current = 0;
+        mainListRef.current?.scrollToOffset({ offset: 0, animated: false });
+      }
     }
     setIsSearchActive(true);
   }, [activeTabIndex, scrollY]);
@@ -986,17 +970,74 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     return () => sub.remove();
   }, [isSearchActive, handleCloseSearch]);
 
-  // Page navigation handling
+  // Page navigation handling (switches tab content while keeping cover + chip bar mounted)
   const handleTabPress = useCallback(
     (index: number) => {
       if (Platform.OS !== 'web') {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       }
+      if (index === activeTabIndex) {
+        return;
+      }
       setActiveTabIndex(index);
-      setIsStickyActive(false);
-      scrollY.setValue(0);
+      if (currentScrollYRef.current > 1) {
+        setIsStickyActive(false);
+        scrollY.setValue(0);
+        currentScrollYRef.current = 0;
+        mainListRef.current?.scrollToOffset({ offset: 0, animated: false });
+      }
     },
-    [scrollY]
+    [activeTabIndex, scrollY]
+  );
+
+  const handleOpenBudgetTab = useCallback(() => {
+    handleTabPress(5);
+  }, [handleTabPress]);
+
+  // Persistent memoized header element so switching tabs updates props in-place
+  // instead of unmounting/remounting GroupCoverHeader or resetting GroupPillTabs scroll.
+  const sharedHeaderElement = useMemo(
+    () => (
+      <GroupCoverHeader
+        group={group}
+        initialGroupName={initialGroupName}
+        memberCount={members.length}
+        expenseCount={expenses.length}
+        netBalance={netBalance}
+        settlements={settlements}
+        currentUserId={user?.uid || ''}
+        onShareCode={isPersonal ? undefined : handleShareCode}
+        currencyBalances={myCurrencyBalances}
+        isPersonal={isPersonal}
+        budgetSummary={headerBudgetSummary}
+        onPressBudget={!isPersonal && headerBudgetSummary ? handleOpenBudgetTab : undefined}
+      >
+        <GroupPillTabs
+          activeTabIndex={activeTabIndex}
+          onTabPress={handleTabPress}
+          hasCover={hasCover}
+          tabs={isPersonal ? PERSONAL_TABS : TABS}
+          sharedScrollXRef={sharedPillScrollXRef}
+        />
+      </GroupCoverHeader>
+    ),
+    [
+      group,
+      initialGroupName,
+      members.length,
+      expenses.length,
+      netBalance,
+      settlements,
+      user?.uid,
+      isPersonal,
+      handleShareCode,
+      myCurrencyBalances,
+      headerBudgetSummary,
+      handleOpenBudgetTab,
+      activeTabIndex,
+      handleTabPress,
+      hasCover,
+    ]
   );
 
   const handleViewCharts = useCallback(() => {
@@ -1034,61 +1075,26 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     [styles.monthHeaderContainer, styles.monthHeaderText, user?.uid, handleSelectExpense]
   );
 
-  // Section 0: Expenses (Default)
-  const renderExpensesSection = () => {
-    const isSearching = expenseSearchQuery.trim().length > 0;
+  const expenseKeyExtractor = useCallback((item: { expense: Expense }) => item.expense.id, []);
 
-    return (
-      <FlatList
-        style={{ flex: 1 }}
-        data={filteredExpenseEntries}
-        keyExtractor={(item) => item.expense.id}
-        ListHeaderComponent={renderSharedHeader}
-        keyboardShouldPersistTaps="handled"
-        initialNumToRender={12}
-        maxToRenderPerBatch={10}
-        windowSize={7}
-        removeClippedSubviews={Platform.OS === 'android'}
-        contentContainerStyle={[
-          styles.pageScrollContent,
-          {
-            paddingBottom: Math.max(insets.bottom + 90, 110),
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          { useNativeDriver }
-        )}
-        scrollEventThrottle={16}
-        renderItem={renderExpenseRow}
-        ListEmptyComponent={
-          isSearching ? (
-            <EmptyState
-              icon={Search}
-              title="No matching expenses"
-              description={`No expenses matched "${expenseSearchQuery.trim()}". Try a different description, amount, category, or member.`}
-              actionLabel="Clear search"
-              onAction={() => setExpenseSearchQuery('')}
-            />
-          ) : (
-            <EmptyState
-              icon={Receipt}
-              title="No expenses yet"
-              description="Keep track of meals, bills, or trips by adding the first expense to this group."
-              actionLabel="Add Expense"
-              onAction={handleAddExpenseClick}
-            />
-          )
-        }
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={onRefresh}
-            colors={['#059669']}
-            tintColor="#059669"
-          />
-        }
+  // Section 0 Empty State (Expenses)
+  const renderExpensesEmptyState = () => {
+    const isSearching = expenseSearchQuery.trim().length > 0;
+    return isSearching ? (
+      <EmptyState
+        icon={Search}
+        title="No matching expenses"
+        description={`No expenses matched "${expenseSearchQuery.trim()}". Try a different description, amount, category, or member.`}
+        actionLabel="Clear search"
+        onAction={() => setExpenseSearchQuery('')}
+      />
+    ) : (
+      <EmptyState
+        icon={Receipt}
+        title="No expenses yet"
+        description="Keep track of meals, bills, or trips by adding the first expense to this group."
+        actionLabel="Add Expense"
+        onAction={handleAddExpenseClick}
       />
     );
   };
@@ -1100,31 +1106,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     const hasMySettlements = myPendingDebts.length > 0 || myPendingCredits.length > 0;
 
     return (
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={[
-          styles.pageScrollContent,
-          {
-            paddingBottom: Math.max(insets.bottom + 90, 110),
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          { useNativeDriver }
-        )}
-        scrollEventThrottle={16}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={onRefresh}
-            colors={['#059669']}
-            tintColor="#059669"
-          />
-        }
-      >
-        {renderSharedHeader()}
-        <View style={styles.tabBodyContent}>
+      <View style={styles.tabBodyContent}>
           {isSettled ? (
           <View style={styles.settledCelebrationCard}>
             <Text style={styles.settledTitle}>You are all settled up</Text>
@@ -1289,39 +1271,14 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
             )}
           </View>
         )}
-        </View>
-      </ScrollView>
+      </View>
     );
   };
 
   // Section 2: Charts
   const renderChartsSection = () => {
     return (
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={[
-          styles.pageScrollContent,
-          {
-            paddingBottom: Math.max(insets.bottom + 90, 110),
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          { useNativeDriver }
-        )}
-        scrollEventThrottle={16}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={onRefresh}
-            colors={['#059669']}
-            tintColor="#059669"
-          />
-        }
-      >
-        {renderSharedHeader()}
-        <View style={styles.tabBodyContent}>
+      <View style={styles.tabBodyContent}>
           {/* Timeframe Filter Selector */}
         <View style={styles.chartFilterPillsRow}>
           {(['1M', '3M', 'ALL'] as const).map((tf) => {
@@ -1518,85 +1475,35 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
             );
           })}
         </View>
-        </View>
-      </ScrollView>
+      </View>
     );
   };
 
   // Section 5: Budget (Shared group budget dashboard & setup)
   const renderBudgetSection = () => {
     return (
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={[
-          styles.pageScrollContent,
-          {
-            paddingBottom: Math.max(insets.bottom + 90, 110),
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          { useNativeDriver }
-        )}
-        scrollEventThrottle={16}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={onRefresh}
-            colors={['#059669']}
-            tintColor="#059669"
-          />
-        }
-      >
-        {renderSharedHeader()}
-        <View style={styles.tabBodyContent}>
-          <GroupBudgetPanel
-            groupId={groupId}
-            group={group}
-            members={members}
-            expenses={expenses}
-            conversions={recordedConversions}
-            budget={groupBudget}
-            setupVisible={budgetSetupVisible}
-            onOpenSetup={() => setBudgetSetupVisible(true)}
-            onCloseSetup={() => setBudgetSetupVisible(false)}
-            onBudgetChanged={loadLocalData}
-            onSelectExpense={(exp) => setSelectedExpense(exp)}
-          />
-        </View>
-      </ScrollView>
+      <View style={styles.tabBodyContent}>
+        <GroupBudgetPanel
+          groupId={groupId}
+          group={group}
+          members={members}
+          expenses={expenses}
+          conversions={recordedConversions}
+          budget={groupBudget}
+          setupVisible={budgetSetupVisible}
+          onOpenSetup={() => setBudgetSetupVisible(true)}
+          onCloseSetup={() => setBudgetSetupVisible(false)}
+          onBudgetChanged={loadLocalData}
+          onSelectExpense={(exp) => setSelectedExpense(exp)}
+        />
+      </View>
     );
   };
 
   // Section 3: Balances
   const renderBalancesSection = () => {
     return (
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={[
-          styles.pageScrollContent,
-          {
-            paddingBottom: Math.max(insets.bottom + 90, 110),
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          { useNativeDriver }
-        )}
-        scrollEventThrottle={16}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={onRefresh}
-            colors={['#059669']}
-            tintColor="#059669"
-          />
-        }
-      >
-        {renderSharedHeader()}
-        <View style={styles.tabBodyContent}>
+      <View style={styles.tabBodyContent}>
           {/* Multi-Currency Conversion Action Banner */}
           <View style={styles.currencyConvertBanner}>
             <View style={{ flex: 1, paddingRight: 8 }}>
@@ -1723,39 +1630,14 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
               })
             )}
           </View>
-        </View>
-      </ScrollView>
+      </View>
     );
   };
 
   // Section 4: Total & Overview
   const renderTotalSection = () => {
     return (
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={[
-          styles.pageScrollContent,
-          {
-            paddingBottom: Math.max(insets.bottom + 90, 110),
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-          { useNativeDriver }
-        )}
-        scrollEventThrottle={16}
-        refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={onRefresh}
-            colors={['#059669']}
-            tintColor="#059669"
-          />
-        }
-      >
-        {renderSharedHeader()}
-        <View style={styles.tabBodyContent}>
+      <View style={styles.tabBodyContent}>
           {/* Multi-Currency Totals Breakdown Card */}
           {totalsByCurrency.length > 1 ? (
             <View style={styles.chartBlockCard}>
@@ -1857,35 +1739,64 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
               </View>
             ))}
           </View>
-        </View>
-      </ScrollView>
+      </View>
     );
+  };
+
+  const renderActiveTabBody = () => {
+    if (isPersonal) {
+      if (activeTabIndex === 1) return renderTotalSection();
+      if (activeTabIndex === 2) return renderChartsSection();
+      return renderExpensesEmptyState();
+    }
+    if (activeTabIndex === 1) return renderSettleUpSection();
+    if (activeTabIndex === 2) return renderBalancesSection();
+    if (activeTabIndex === 3) return renderTotalSection();
+    if (activeTabIndex === 4) return renderChartsSection();
+    if (activeTabIndex === 5) return renderBudgetSection();
+    return renderExpensesEmptyState();
   };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Active Tab Scroll Content */}
+      {/* Persistent Scroll Container: header & chip bar remain mounted across all tabs */}
       {isLoading ? (
         <GroupDetailsSkeleton />
       ) : (
-        <View style={{ flex: 1 }}>
-          {isPersonal ? (
-            <>
-              {activeTabIndex === 0 && renderExpensesSection()}
-              {activeTabIndex === 1 && renderTotalSection()}
-              {activeTabIndex === 2 && renderChartsSection()}
-            </>
-          ) : (
-            <>
-              {activeTabIndex === 0 && renderExpensesSection()}
-              {activeTabIndex === 1 && renderSettleUpSection()}
-              {activeTabIndex === 2 && renderBalancesSection()}
-              {activeTabIndex === 3 && renderTotalSection()}
-              {activeTabIndex === 4 && renderChartsSection()}
-              {activeTabIndex === 5 && renderBudgetSection()}
-            </>
+        <FlatList
+          ref={mainListRef}
+          style={{ flex: 1 }}
+          data={activeTabIndex === 0 ? filteredExpenseEntries : EMPTY_EXPENSE_LIST}
+          keyExtractor={expenseKeyExtractor}
+          ListHeaderComponent={sharedHeaderElement}
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android' && activeTabIndex === 0}
+          contentContainerStyle={[
+            styles.pageScrollContent,
+            {
+              paddingBottom: Math.max(insets.bottom + 90, 110),
+            },
+          ]}
+          showsVerticalScrollIndicator={false}
+          onScroll={Animated.event(
+            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+            { useNativeDriver }
           )}
-        </View>
+          scrollEventThrottle={16}
+          renderItem={renderExpenseRow}
+          ListEmptyComponent={renderActiveTabBody()}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={onRefresh}
+              colors={['#059669']}
+              tintColor="#059669"
+            />
+          }
+        />
       )}
 
       {/* Pinned Top Navigation Bar (Back, Mini Title, Search, Settings) */}
@@ -1922,6 +1833,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           hasCover={hasCover}
           isSticky
           tabs={isPersonal ? PERSONAL_TABS : TABS}
+          sharedScrollXRef={sharedPillScrollXRef}
         />
       </Animated.View>
 

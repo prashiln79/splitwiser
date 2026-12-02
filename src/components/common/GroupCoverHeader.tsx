@@ -18,7 +18,11 @@ import { useAppTheme } from '../../theme';
 import { Group, GroupBudgetStatusSummary, OptimizedSettlement } from '../../types';
 import { formatCurrency } from '../../utils/currency';
 import { formatGroupBudgetLine } from '../../utils/budgetCalculator';
-import { computePillTabScrollX, PillTabFrame } from '../../utils/groupTabScroll';
+import {
+  computePillTabScrollX,
+  computeMinimalPillTabScrollX,
+  PillTabFrame,
+} from '../../utils/groupTabScroll';
 import { shareService } from '../../services/shareService';
 
 export const COVER_SCROLL_DISTANCE = 140; // Scroll distance after which the cover body completely collapses
@@ -798,7 +802,7 @@ export const GroupTopBar: React.FC<GroupTopBarProps> = ({
   );
 };
 
-export { computePillTabScrollX, PillTabFrame };
+export { computePillTabScrollX, computeMinimalPillTabScrollX, PillTabFrame };
 
 export interface GroupPillTabsProps {
   activeTabIndex: number;
@@ -806,6 +810,7 @@ export interface GroupPillTabsProps {
   hasCover?: boolean;
   isSticky?: boolean;
   tabs?: TabItem[];
+  sharedScrollXRef?: React.MutableRefObject<number>;
 }
 
 export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
@@ -814,6 +819,7 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
   hasCover = false,
   isSticky = false,
   tabs,
+  sharedScrollXRef,
 }) => {
   const { colors, isDark } = useAppTheme();
   const tabList = tabs || TABS;
@@ -821,8 +827,27 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
   const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const containerWidthRef = useRef<number>(0);
   const contentWidthRef = useRef<number>(0);
+  const scrollXRef = useRef<number>(sharedScrollXRef?.current ?? 0);
   const tabLayoutsRef = useRef<Record<number, PillTabFrame>>({});
   const hasPositionedRef = useRef<boolean>(false);
+
+  const syncScrollOffset = useCallback(
+    (x: number, animated: boolean) => {
+      if (!scrollViewRef.current) return;
+      scrollXRef.current = x;
+      if (sharedScrollXRef) {
+        sharedScrollXRef.current = x;
+      }
+      if (animated) {
+        requestAnimationFrame(() => {
+          scrollViewRef.current?.scrollTo({ x, animated: true });
+        });
+      } else {
+        scrollViewRef.current.scrollTo({ x, animated: false });
+      }
+    },
+    [sharedScrollXRef]
+  );
 
   const scrollToActiveTab = useCallback(
     (animated: boolean) => {
@@ -833,18 +858,43 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
         return;
       }
 
-      const clampedX = computePillTabScrollX(frame, containerW, contentW);
-      requestAnimationFrame(() => {
-        scrollViewRef.current?.scrollTo({ x: clampedX, animated });
-      });
+      const baselineX =
+        !hasPositionedRef.current && sharedScrollXRef
+          ? sharedScrollXRef.current
+          : scrollXRef.current;
+
+      const targetX = computeMinimalPillTabScrollX(frame, containerW, contentW, baselineX, 16);
+      const needsScroll =
+        !hasPositionedRef.current && sharedScrollXRef && Math.abs(targetX - scrollXRef.current) > 1.5
+          ? true
+          : Math.abs(targetX - baselineX) > 1.5;
+
+      if (needsScroll) {
+        syncScrollOffset(targetX, animated);
+      } else if (!hasPositionedRef.current && sharedScrollXRef && Math.abs(baselineX - scrollXRef.current) > 1.5) {
+        syncScrollOffset(baselineX, false);
+      }
       hasPositionedRef.current = true;
     },
-    [activeTabIndex]
+    [activeTabIndex, sharedScrollXRef, syncScrollOffset]
   );
 
   useEffect(() => {
     scrollToActiveTab(hasPositionedRef.current);
   }, [scrollToActiveTab]);
+
+  // Keep sticky bar synced if external bar was scrolled while sticky overlay was hidden
+  useEffect(() => {
+    if (!sharedScrollXRef) return;
+    if (
+      containerWidthRef.current > 0 &&
+      contentWidthRef.current > 0 &&
+      Math.abs(sharedScrollXRef.current - scrollXRef.current) > 1.5
+    ) {
+      scrollViewRef.current?.scrollTo({ x: sharedScrollXRef.current, animated: false });
+      scrollXRef.current = sharedScrollXRef.current;
+    }
+  });
 
   return (
     <View
@@ -857,6 +907,14 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
         ref={scrollViewRef}
         horizontal
         showsHorizontalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const x = e.nativeEvent.contentOffset.x;
+          scrollXRef.current = x;
+          if (sharedScrollXRef) {
+            sharedScrollXRef.current = x;
+          }
+        }}
         contentContainerStyle={styles.pillTabsScrollContent}
         onLayout={(e) => {
           containerWidthRef.current = e.nativeEvent.layout.width;
@@ -1243,6 +1301,8 @@ const styles = StyleSheet.create({
   },
   pillActive: {
     backgroundColor: '#059669', // Emerald
+    borderWidth: 1,
+    borderColor: 'transparent',
     shadowColor: '#059669',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
