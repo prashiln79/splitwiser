@@ -94,6 +94,17 @@ export interface BudgetLineSummary {
   status: BudgetHealthStatus;
 }
 
+export function isBudgetAboutToBreach(
+  summary?: GroupBudgetStatusSummary | null
+): boolean {
+  if (!summary) return false;
+  return (
+    summary.status === 'approaching' ||
+    summary.status === 'reached' ||
+    summary.status === 'over'
+  );
+}
+
 /**
  * Formats a compact single-line budget status summary (remaining-first)
  * shared across Home screen cards and Group Details header.

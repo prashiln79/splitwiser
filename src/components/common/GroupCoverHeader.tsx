@@ -17,7 +17,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../theme';
 import { Group, GroupBudgetStatusSummary, OptimizedSettlement } from '../../types';
 import { formatCurrency } from '../../utils/currency';
-import { formatGroupBudgetLine } from '../../utils/budgetCalculator';
+import {
+  formatGroupBudgetLine,
+  isBudgetAboutToBreach,
+} from '../../utils/budgetCalculator';
 import {
   computePillTabScrollX,
   computeMinimalPillTabScrollX,
@@ -179,7 +182,10 @@ export const GroupCoverHeader: React.FC<GroupCoverHeaderProps> = ({
   const [headerHeight, setHeaderHeight] = useState<number>(0);
 
   const budgetLine = useMemo(
-    () => (isPersonalGroup ? null : formatGroupBudgetLine(budgetSummary)),
+    () =>
+      !isPersonalGroup && isBudgetAboutToBreach(budgetSummary)
+        ? formatGroupBudgetLine(budgetSummary)
+        : null,
     [isPersonalGroup, budgetSummary]
   );
 

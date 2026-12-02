@@ -8,6 +8,7 @@ import {
   formatGroupBudgetLine,
   getBudgetPeriodWindow,
   getCompletedBudgetPeriods,
+  isBudgetAboutToBreach,
   validateBudgetInput,
 } from '../src/utils/budgetCalculator';
 import {
@@ -587,6 +588,19 @@ test('17. formatGroupBudgetLine formats remaining, reached, and over-budget text
   const headerSrc = fs.readFileSync(path.join(root, 'src/components/common/GroupCoverHeader.tsx'), 'utf8');
   assert.ok(cardSrc.includes('formatGroupBudgetLine'), 'GroupCard renders shared budget line');
   assert.ok(headerSrc.includes('formatGroupBudgetLine'), 'GroupCoverHeader renders shared budget line');
+  assert.ok(headerSrc.includes('isBudgetAboutToBreach'), 'GroupCoverHeader gates budget badge to near-breach or breached limits');
+
+  const safeBelowThreshold = calculateGroupBudgetStatus(
+    budget,
+    [makeExpense({ id: 'b4', amount: 25000 })], // 50% < 75% threshold
+    APRIL_REF
+  );
+  assert.strictEqual(safeBelowThreshold.status, 'within');
+  assert.strictEqual(isBudgetAboutToBreach(null), false);
+  assert.strictEqual(isBudgetAboutToBreach(safeBelowThreshold), false);
+  assert.strictEqual(isBudgetAboutToBreach(calculateGroupBudgetStatus(budget, [makeExpense({ id: 'b5', amount: 40000 })], APRIL_REF)), true);
+  assert.strictEqual(isBudgetAboutToBreach(reached), true);
+  assert.strictEqual(isBudgetAboutToBreach(over), true);
 });
 
 console.log(`\n📊 Group Budget Tests: ${passed} passed, ${failed} failed\n`);

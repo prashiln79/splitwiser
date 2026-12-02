@@ -61,7 +61,10 @@ import {
 import { filterGroupExpenses } from '../utils/expenseSearch';
 import { getGroupConversionsLocal } from '../repositories/conversionRepository';
 import { getGroupBudgetLocal } from '../repositories/budgetRepository';
-import { calculateGroupBudgetStatus } from '../utils/budgetCalculator';
+import {
+  calculateGroupBudgetStatus,
+  isBudgetAboutToBreach,
+} from '../utils/budgetCalculator';
 import { GroupBudgetPanel } from '../components/budget/GroupBudgetPanel';
 import { CurrencyConversionModal } from '../components/currency/CurrencyConversionModal';
 import { useAuth } from '../context/AuthContext';
@@ -1010,7 +1013,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         currencyBalances={myCurrencyBalances}
         isPersonal={isPersonal}
         budgetSummary={headerBudgetSummary}
-        onPressBudget={!isPersonal && headerBudgetSummary ? handleOpenBudgetTab : undefined}
+        onPressBudget={
+          !isPersonal && isBudgetAboutToBreach(headerBudgetSummary)
+            ? handleOpenBudgetTab
+            : undefined
+        }
       >
         <GroupPillTabs
           activeTabIndex={activeTabIndex}
