@@ -1,4 +1,4 @@
-import { getDatabase } from '../db/sqlite';
+import { getDatabase, runInTransaction } from '../db/sqlite';
 import {
   BudgetPeriodType,
   CategoryBudgetAllocation,
@@ -369,9 +369,9 @@ export async function upsertRemoteBudgets(
 
   if (pendingParams.length === 0) return;
 
-  await database.withTransactionAsync(async () => {
+  await runInTransaction(async (txDb) => {
     for (const params of pendingParams) {
-      await database.runAsync(
+      await txDb.runAsync(
         `INSERT INTO local_group_budgets (
           id, group_id, amount, currency, period_type, start_date, end_date,
           category_budgets_json, warning_thresholds_json, created_by, updated_by,

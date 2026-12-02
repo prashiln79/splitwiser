@@ -953,7 +953,9 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         setIsStickyActive(false);
         scrollY.setValue(0);
         currentScrollYRef.current = 0;
-        mainListRef.current?.scrollToOffset({ offset: 0, animated: false });
+        requestAnimationFrame(() => {
+          mainListRef.current?.scrollToOffset({ offset: 0, animated: false });
+        });
       }
     }
     setIsSearchActive(true);
@@ -987,7 +989,9 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         setIsStickyActive(false);
         scrollY.setValue(0);
         currentScrollYRef.current = 0;
-        mainListRef.current?.scrollToOffset({ offset: 0, animated: false });
+        requestAnimationFrame(() => {
+          mainListRef.current?.scrollToOffset({ offset: 0, animated: false });
+        });
       }
     },
     [activeTabIndex, scrollY]
@@ -1450,7 +1454,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                       style={[
                         styles.progressBarFill,
                         {
-                          width: `${Math.min(100, Math.max(3, m.percentage))}%`,
+                          width: `${Math.min(100, Math.max(3, Number.isFinite(m.percentage) ? m.percentage : 0))}%`,
                           backgroundColor: m.isMe ? '#059669' : '#3B82F6',
                         },
                       ]}
@@ -1780,7 +1784,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           initialNumToRender={12}
           maxToRenderPerBatch={10}
           windowSize={7}
-          removeClippedSubviews={Platform.OS === 'android' && activeTabIndex === 0}
+          removeClippedSubviews={false}
           contentContainerStyle={[
             styles.pageScrollContent,
             {
@@ -1794,7 +1798,8 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           )}
           scrollEventThrottle={16}
           renderItem={renderExpenseRow}
-          ListEmptyComponent={renderActiveTabBody()}
+          ListEmptyComponent={activeTabIndex === 0 ? renderExpensesEmptyState() : undefined}
+          ListFooterComponent={activeTabIndex !== 0 ? renderActiveTabBody() : undefined}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}

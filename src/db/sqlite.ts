@@ -1,7 +1,9 @@
 import * as SQLite from 'expo-sqlite';
+import { createAsyncMutex } from './transactionQueue';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let initPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+const dbWriteMutex = createAsyncMutex();
 
 const DB_NAME = 'splitwiser_offline.db';
 
@@ -15,6 +17,7 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       await db.execAsync(`
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
+        PRAGMA busy_timeout = 5000;
         PRAGMA foreign_keys = ON;
 
         -- Users Table
@@ -345,25 +348,44 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
 }
 
 /**
+ * Serializes SQLite write transactions through an exclusive FIFO async mutex so
+ * overlapping sync listeners or repositories never issue nested BEGIN/COMMIT calls.
+ */
+export async function runInTransaction<T>(
+  task: (db: SQLite.SQLiteDatabase) => Promise<T>
+): Promise<T> {
+  return dbWriteMutex.runExclusive(async () => {
+    const db = await getDatabase();
+    let result!: T;
+    await db.withTransactionAsync(async () => {
+      result = await task(db);
+    });
+    return result;
+  });
+}
+
+/**
  * Resets local data for testing or account logout isolation if needed.
  */
 export async function clearLocalData(): Promise<void> {
-  const db = await getDatabase();
-  await db.execAsync(`
-    DELETE FROM local_users;
-    DELETE FROM local_groups;
-    DELETE FROM local_group_members;
-    DELETE FROM local_expenses;
-    DELETE FROM local_settlements;
-    DELETE FROM local_currency_conversions;
-    DELETE FROM local_friendships;
-    DELETE FROM local_expense_comments;
-    DELETE FROM local_group_budgets;
-    DELETE FROM local_budget_alert_states;
-    DELETE FROM local_category_learning;
-    DELETE FROM sync_queue;
-    DELETE FROM sync_metadata;
-    VACUUM;
-  `);
+  await dbWriteMutex.runExclusive(async () => {
+    const db = await getDatabase();
+    await db.execAsync(`
+      DELETE FROM local_users;
+      DELETE FROM local_groups;
+      DELETE FROM local_group_members;
+      DELETE FROM local_expenses;
+      DELETE FROM local_settlements;
+      DELETE FROM local_currency_conversions;
+      DELETE FROM local_friendships;
+      DELETE FROM local_expense_comments;
+      DELETE FROM local_group_budgets;
+      DELETE FROM local_budget_alert_states;
+      DELETE FROM local_category_learning;
+      DELETE FROM sync_queue;
+      DELETE FROM sync_metadata;
+      VACUUM;
+    `);
+  });
 }
 

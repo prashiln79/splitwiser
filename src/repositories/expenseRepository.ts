@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import { getDatabase } from '../db/sqlite';
+import { getDatabase, runInTransaction } from '../db/sqlite';
 import { Expense, ExpenseCreateInput, ExpenseSplit, SplitType, SyncStatus } from '../types';
 import { syncQueue } from '../sync/syncQueue';
 import { dispatchNotificationEvent } from '../services/notificationService';
@@ -551,9 +551,9 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
     return;
   }
 
-  await database.withTransactionAsync(async () => {
+  await runInTransaction(async (txDb) => {
     for (const params of pendingUpserts) {
-      await database.runAsync(
+      await txDb.runAsync(
         `INSERT INTO local_expenses (
           id, group_id, created_by, paid_by, description, amount, split_type, splits_json, currency, tags_json, category_id, subcategory_id, created_at, updated_at, sync_status, is_deleted
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
@@ -578,7 +578,7 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
     }
 
     for (const deleteId of idsToSoftDelete) {
-      await database.runAsync(
+      await txDb.runAsync(
         `UPDATE local_expenses SET is_deleted = 1 WHERE id = ?`,
         [deleteId]
       );

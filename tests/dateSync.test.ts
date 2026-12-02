@@ -2,6 +2,7 @@ import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
 import { parseFirestoreDate, parseOptionalFirestoreDate } from '../src/utils/firestoreDate';
+import { createAsyncMutex } from '../src/db/transactionQueue';
 
 let passed = 0;
 let failed = 0;
@@ -121,7 +122,75 @@ test('6. SQLite remote upserts preserve & update created_at on conflict and Home
   assert.ok(homeSrc.includes('upsertRemoteSettlements(group.id, remS)'), 'HomeScreen persists remote settlements locally');
 });
 
-console.log(`\n📅 Date Sync Tests: ${passed} passed, ${failed} failed\n`);
-if (failed > 0) {
-  process.exit(1);
+test('7. All SQLite multi-write repositories use serialized runInTransaction instead of overlapping withTransactionAsync', () => {
+  const root = path.resolve(__dirname, '..');
+  const repos = [
+    'src/repositories/expenseRepository.ts',
+    'src/repositories/settlementRepository.ts',
+    'src/repositories/groupRepository.ts',
+    'src/repositories/budgetRepository.ts',
+    'src/repositories/friendRepository.ts',
+  ];
+
+  for (const rel of repos) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.ok(src.includes('runInTransaction('), `${rel} uses runInTransaction mutex wrapper`);
+    assert.ok(!src.includes('.withTransactionAsync('), `${rel} must not call unserialized withTransactionAsync directly`);
+  }
+});
+
+async function runAsyncTests() {
+  try {
+    const mutex = createAsyncMutex();
+    let activeCount = 0;
+    let maxConcurrent = 0;
+    const order: string[] = [];
+
+    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    const t1 = mutex.runExclusive(async () => {
+      activeCount++;
+      maxConcurrent = Math.max(maxConcurrent, activeCount);
+      await delay(15);
+      order.push('t1');
+      activeCount--;
+    });
+
+    const t2 = mutex
+      .runExclusive(async () => {
+        activeCount++;
+        maxConcurrent = Math.max(maxConcurrent, activeCount);
+        await delay(5);
+        order.push('t2-fail');
+        activeCount--;
+        throw new Error('simulated tx rollback');
+      })
+      .catch(() => {});
+
+    const t3 = mutex.runExclusive(async () => {
+      activeCount++;
+      maxConcurrent = Math.max(maxConcurrent, activeCount);
+      await delay(5);
+      order.push('t3');
+      activeCount--;
+    });
+
+    await Promise.all([t1, t2, t3]);
+
+    assert.strictEqual(maxConcurrent, 1, 'AsyncMutex must strictly serialize overlapping transactions');
+    assert.deepStrictEqual(order, ['t1', 't2-fail', 't3'], 'AsyncMutex executes FIFO and recovers after errors');
+    passed++;
+    console.log('  ✅ [PASS] 8. SQLite AsyncMutex serializes concurrent transactions and recovers after failures');
+  } catch (err: any) {
+    failed++;
+    console.error('  ❌ [FAIL] 8. SQLite AsyncMutex serializes concurrent transactions and recovers after failures');
+    console.error(`     ${err?.stack || err?.message || err}`);
+  }
+
+  console.log(`\n📅 Date Sync Tests: ${passed} passed, ${failed} failed\n`);
+  if (failed > 0) {
+    process.exit(1);
+  }
 }
+
+runAsyncTests();

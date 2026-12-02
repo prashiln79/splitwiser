@@ -242,7 +242,7 @@ export function HierarchicalCategoryBreakdown<T extends Expense = Expense>({
                     style={[
                       styles.progressFill,
                       {
-                        width: `${Math.min(100, Math.max(3, cat.percentage))}%`,
+                        width: `${Math.min(100, Math.max(3, Number.isFinite(cat.percentage) ? cat.percentage : 0))}%`,
                         backgroundColor: cat.color,
                       },
                     ]}

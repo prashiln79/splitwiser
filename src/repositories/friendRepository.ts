@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import { getDatabase } from '../db/sqlite';
+import { getDatabase, runInTransaction } from '../db/sqlite';
 import { Friendship, FriendshipStatus, Expense, Settlement, SyncStatus } from '../types';
 import { syncQueue } from '../sync/syncQueue';
 
@@ -325,9 +325,9 @@ export async function upsertRemoteFriendships(friendships: Friendship[]): Promis
 
   if (pendingParams.length === 0) return;
 
-  await database.withTransactionAsync(async () => {
+  await runInTransaction(async (txDb) => {
     for (const params of pendingParams) {
-      await database.runAsync(
+      await txDb.runAsync(
         `INSERT INTO local_friendships (
           id, user_id, friend_id, friend_name, friend_email, friend_photo_url, status, initiated_by, created_at, updated_at, sync_status, is_deleted
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)

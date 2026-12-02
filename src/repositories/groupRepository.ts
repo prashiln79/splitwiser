@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import { getDatabase } from '../db/sqlite';
+import { getDatabase, runInTransaction } from '../db/sqlite';
 import { Group, GroupMember, MemberRole, GroupCoverPhoto, GroupSettings } from '../types';
 import { syncQueue } from '../sync/syncQueue';
 import { mergeInitialCategorySettings } from '../services/categoryDetector/groupTemplates';
@@ -573,9 +573,9 @@ export async function upsertRemoteGroups(remoteGroups: Group[], userId?: string)
     return;
   }
 
-  await database.withTransactionAsync(async () => {
+  await runInTransaction(async (txDb) => {
     for (const params of pendingUpserts) {
-      await database.runAsync(
+      await txDb.runAsync(
         `INSERT INTO local_groups (
           id, name, currency, join_code, created_by, created_at, image_url, banner_url, icon, group_type, is_personal, member_ids_json, settings_json, updated_at, sync_status, is_deleted
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
@@ -602,7 +602,7 @@ export async function upsertRemoteGroups(remoteGroups: Group[], userId?: string)
     if (idsToSoftDelete.length > 0) {
       const now = Date.now();
       for (const deleteId of idsToSoftDelete) {
-        await database.runAsync(
+        await txDb.runAsync(
           `UPDATE local_groups SET is_deleted = 1, updated_at = ? WHERE id = ?`,
           [now, deleteId]
         );
@@ -687,9 +687,9 @@ export async function upsertRemoteMembers(groupId: string, members: GroupMember[
 
   if (pendingParams.length === 0 && userIdsToDelete.length === 0) return;
 
-  await database.withTransactionAsync(async () => {
+  await runInTransaction(async (txDb) => {
     for (const params of pendingParams) {
-      await database.runAsync(
+      await txDb.runAsync(
         `INSERT INTO local_group_members (
           group_id, user_id, user_name, role, joined_at, image_url
         ) VALUES (?, ?, ?, ?, ?, ?)
@@ -702,7 +702,7 @@ export async function upsertRemoteMembers(groupId: string, members: GroupMember[
     }
 
     for (const uid of userIdsToDelete) {
-      await database.runAsync(
+      await txDb.runAsync(
         `DELETE FROM local_group_members WHERE group_id = ? AND user_id = ?`,
         [groupId, uid]
       );

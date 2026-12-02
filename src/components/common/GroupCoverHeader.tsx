@@ -900,7 +900,7 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
       scrollViewRef.current?.scrollTo({ x: sharedScrollXRef.current, animated: false });
       scrollXRef.current = sharedScrollXRef.current;
     }
-  });
+  }, [activeTabIndex, sharedScrollXRef]);
 
   return (
     <View

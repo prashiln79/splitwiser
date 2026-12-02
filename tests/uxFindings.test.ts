@@ -268,4 +268,18 @@ assert.strictEqual(
 
 console.log('✅ [PASS] 6. GroupPillTabs active chip auto-scroll & zero-jitter minimal scroll verified');
 
+const groupDetailsSrc = fs.readFileSync(
+  path.resolve(__dirname, '../src/screens/GroupDetailsScreen.tsx'),
+  'utf8'
+);
+assert.ok(
+  !/removeClippedSubviews=\{[^}]*activeTabIndex/.test(groupDetailsSrc),
+  'GroupDetailsScreen FlatList must never toggle removeClippedSubviews dynamically on chip switches'
+);
+assert.ok(
+  groupDetailsSrc.includes('ListFooterComponent={activeTabIndex !== 0 ? renderActiveTabBody() : undefined}'),
+  'GroupDetailsScreen renders chip panels via ListFooterComponent separately from ListEmptyComponent'
+);
+console.log('✅ [PASS] 7. GroupDetailsScreen chip tab stability checks passed');
+
 console.log('--- ALL UX FINDINGS TESTS PASSED ---');

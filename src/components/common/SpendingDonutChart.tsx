@@ -97,9 +97,12 @@ export const SpendingDonutChart: React.FC<SpendingDonutChartProps> = ({
         <Svg width={size} height={size}>
           <G {...gProps}>
             {data.map((item) => {
-              const strokeDasharray = `${(item.percentage / 100) * circumference} ${circumference}`;
+              const safePercentage = Number.isFinite(item.percentage)
+                ? Math.max(0, Math.min(100, item.percentage))
+                : 0;
+              const strokeDasharray = `${(safePercentage / 100) * circumference} ${circumference}`;
               const strokeDashoffset = -((accumulatedPercent / 100) * circumference);
-              accumulatedPercent += item.percentage;
+              accumulatedPercent += safePercentage;
               const isSelected = selectedCategory === item.category;
 
               const touchProps: any = isWeb

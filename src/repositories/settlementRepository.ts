@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import { getDatabase } from '../db/sqlite';
+import { getDatabase, runInTransaction } from '../db/sqlite';
 import { Settlement, SettlementStatus, SyncStatus } from '../types';
 import { syncQueue } from '../sync/syncQueue';
 import { dispatchNotificationEvent } from '../services/notificationService';
@@ -275,9 +275,9 @@ export async function upsertRemoteSettlements(
 
   if (pendingParams.length === 0 && idsToSoftDelete.length === 0) return;
 
-  await database.withTransactionAsync(async () => {
+  await runInTransaction(async (txDb) => {
     for (const params of pendingParams) {
-      await database.runAsync(
+      await txDb.runAsync(
         `INSERT INTO local_settlements (
           id, group_id, from_user_id, to_user_id, from_user_name, to_user_name, amount, currency, status, note, created_at, updated_at, sync_status, is_deleted
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
@@ -297,7 +297,7 @@ export async function upsertRemoteSettlements(
     }
 
     for (const id of idsToSoftDelete) {
-      await database.runAsync(
+      await txDb.runAsync(
         `UPDATE local_settlements SET is_deleted = 1 WHERE id = ?`,
         [id]
       );

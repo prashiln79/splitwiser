@@ -82,6 +82,7 @@ class SyncService {
   private currentUserId: string | null = null;
   private appStateSubscription: any = null;
   private networkUnsubscribe: (() => void) | null = null;
+  private inFlightUserGroupSyncs: Map<string, Promise<void>> = new Map();
 
   public initialize(currentUserId?: string) {
     if (currentUserId) {
@@ -145,6 +146,7 @@ class SyncService {
 
     this.currentUserId = null;
     this.isInitialized = false;
+    this.inFlightUserGroupSyncs.clear();
     clearCachedUserLearningState();
   }
 
@@ -201,38 +203,42 @@ class SyncService {
     const unsubExpenses = onSnapshot(
       expensesCol,
       async (snap) => {
-        const remoteExpenses: Expense[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            const resolvedCreatedAt = parseFirestoreDate(data.createdAt);
-            const tags = data.tags ?? [];
-            const extracted = extractExpenseCategoryMeta({
-              tags,
-              categoryId: data.categoryId,
-              subcategoryId: data.subcategoryId,
-            });
-            return {
-              id: d.id,
-              groupId,
-              createdBy: data.createdBy,
-              paidBy: data.paidBy,
-              description: data.description,
-              amount: data.amount,
-              splits: data.splits ?? [],
-              splitType: data.splitType ?? 'equal',
-              currency: data.currency ?? 'INR',
-              tags,
-              categoryId: data.categoryId ?? extracted.explicitCategoryId ?? undefined,
-              subcategoryId: data.subcategoryId ?? extracted.explicitSubcategoryId ?? undefined,
-              createdAt: resolvedCreatedAt,
-              updatedAt: parseFirestoreDate(data.updatedAt, resolvedCreatedAt),
-              syncStatus: 'synced' as const,
-            };
-          })
-          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        try {
+          const remoteExpenses: Expense[] = snap.docs
+            .map((d) => {
+              const data = d.data();
+              const resolvedCreatedAt = parseFirestoreDate(data.createdAt);
+              const tags = data.tags ?? [];
+              const extracted = extractExpenseCategoryMeta({
+                tags,
+                categoryId: data.categoryId,
+                subcategoryId: data.subcategoryId,
+              });
+              return {
+                id: d.id,
+                groupId,
+                createdBy: data.createdBy,
+                paidBy: data.paidBy,
+                description: data.description,
+                amount: data.amount,
+                splits: data.splits ?? [],
+                splitType: data.splitType ?? 'equal',
+                currency: data.currency ?? 'INR',
+                tags,
+                categoryId: data.categoryId ?? extracted.explicitCategoryId ?? undefined,
+                subcategoryId: data.subcategoryId ?? extracted.explicitSubcategoryId ?? undefined,
+                createdAt: resolvedCreatedAt,
+                updatedAt: parseFirestoreDate(data.updatedAt, resolvedCreatedAt),
+                syncStatus: 'synced' as const,
+              };
+            })
+            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
-        await upsertRemoteExpenses(groupId, remoteExpenses);
-        onDataUpdated();
+          await upsertRemoteExpenses(groupId, remoteExpenses);
+          onDataUpdated();
+        } catch (err: any) {
+          console.warn(`[SyncService] failed to persist expenses snapshot: ${err?.message || err}`);
+        }
       },
       (error) => {
         console.warn(`[SyncService] expenses snapshot error: ${error.message}`);
@@ -246,28 +252,32 @@ class SyncService {
     const unsubSettlements = onSnapshot(
       settlementsCol,
       async (snap) => {
-        const remoteSettlements: Settlement[] = snap.docs
-          .map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              groupId,
-              fromUserId: data.fromUserId,
-              toUserId: data.toUserId,
-              fromUserName: data.fromUserName,
-              toUserName: data.toUserName,
-              amount: data.amount,
-              currency: data.currency ? normalizeCurrencyCode(data.currency) : 'INR',
-              status: data.status ?? 'completed',
-              note: data.note,
-              createdAt: parseFirestoreDate(data.createdAt),
-              syncStatus: 'synced' as const,
-            };
-          })
-          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        try {
+          const remoteSettlements: Settlement[] = snap.docs
+            .map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                groupId,
+                fromUserId: data.fromUserId,
+                toUserId: data.toUserId,
+                fromUserName: data.fromUserName,
+                toUserName: data.toUserName,
+                amount: data.amount,
+                currency: data.currency ? normalizeCurrencyCode(data.currency) : 'INR',
+                status: data.status ?? 'completed',
+                note: data.note,
+                createdAt: parseFirestoreDate(data.createdAt),
+                syncStatus: 'synced' as const,
+              };
+            })
+            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
-        await upsertRemoteSettlements(groupId, remoteSettlements);
-        onDataUpdated();
+          await upsertRemoteSettlements(groupId, remoteSettlements);
+          onDataUpdated();
+        } catch (err: any) {
+          console.warn(`[SyncService] failed to persist settlements snapshot: ${err?.message || err}`);
+        }
       },
       (error) => {
         console.warn(`[SyncService] settlements snapshot error: ${error.message}`);
@@ -280,19 +290,23 @@ class SyncService {
     const unsubMembers = onSnapshot(
       membersCol,
       async (snap) => {
-        const remoteMembers: GroupMember[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            userId: d.id,
-            userName: data.userName ?? 'Member',
-            role: data.role ?? 'member',
-            joinedAt: parseFirestoreDate(data.joinedAt),
-            imageUrl: data.imageUrl,
-          };
-        });
+        try {
+          const remoteMembers: GroupMember[] = snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              userId: d.id,
+              userName: data.userName ?? 'Member',
+              role: data.role ?? 'member',
+              joinedAt: parseFirestoreDate(data.joinedAt),
+              imageUrl: data.imageUrl,
+            };
+          });
 
-        await upsertRemoteMembers(groupId, remoteMembers);
-        onDataUpdated();
+          await upsertRemoteMembers(groupId, remoteMembers);
+          onDataUpdated();
+        } catch (err: any) {
+          console.warn(`[SyncService] failed to persist members snapshot: ${err?.message || err}`);
+        }
       },
       (error) => {
         console.warn(`[SyncService] members snapshot error: ${error.message}`);
@@ -305,12 +319,16 @@ class SyncService {
     const unsubBudgets = onSnapshot(
       budgetsCol,
       async (snap) => {
-        const remoteBudgets: GroupBudget[] = snap.docs.map((d) =>
-          mapFirestoreDocToBudget(d.id, groupId, d.data())
-        );
+        try {
+          const remoteBudgets: GroupBudget[] = snap.docs.map((d) =>
+            mapFirestoreDocToBudget(d.id, groupId, d.data())
+          );
 
-        await upsertRemoteBudgets(groupId, remoteBudgets);
-        onDataUpdated();
+          await upsertRemoteBudgets(groupId, remoteBudgets);
+          onDataUpdated();
+        } catch (err: any) {
+          console.warn(`[SyncService] failed to persist budgets snapshot: ${err?.message || err}`);
+        }
       },
       (error) => {
         console.warn(`[SyncService] budgets snapshot error: ${error.message}`);
@@ -355,12 +373,16 @@ class SyncService {
     this.userGroupsUnsubscribe = onSnapshot(
       q,
       async (snap) => {
-        const remoteGroups: Group[] = snap.docs.map((d) =>
-          mapFirestoreDocToGroup(d.id, d.data())
-        );
+        try {
+          const remoteGroups: Group[] = snap.docs.map((d) =>
+            mapFirestoreDocToGroup(d.id, d.data())
+          );
 
-        await upsertRemoteGroups(remoteGroups, userId);
-        onGroupsUpdated();
+          await upsertRemoteGroups(remoteGroups, userId);
+          onGroupsUpdated();
+        } catch (err: any) {
+          console.warn(`[SyncService] failed to persist groups snapshot: ${err?.message || err}`);
+        }
       },
       (error) => {
         console.warn(`[SyncService] groups snapshot error: ${error.message}`);
@@ -385,63 +407,75 @@ class SyncService {
   public async syncUserGroups(userId: string): Promise<void> {
     if (!networkMonitor.isCurrentlyOnline()) return;
 
-    try {
-      const cursorKey = `groups_sync_${userId}`;
-      const lastSyncMs = await this.getSyncCursor(cursorKey);
-      const overlapMs = lastSyncMs > 0 ? lastSyncMs - SYNC_OVERLAP_MS : 0;
+    const existing = this.inFlightUserGroupSyncs.get(userId);
+    if (existing) {
+      return existing;
+    }
 
-      const groupsCol = collection(db, 'splitwiser', 'data', 'groups');
+    const syncPromise = (async () => {
+      try {
+        const cursorKey = `groups_sync_${userId}`;
+        const lastSyncMs = await this.getSyncCursor(cursorKey);
+        const overlapMs = lastSyncMs > 0 ? lastSyncMs - SYNC_OVERLAP_MS : 0;
 
-      let snap;
-      if (overlapMs > 0) {
-        try {
-          const incrementalQuery = query(
-            groupsCol,
-            where('memberIds', 'array-contains', userId),
-            where('updatedAt', '>', Timestamp.fromMillis(overlapMs)),
-            orderBy('updatedAt', 'asc')
-          );
-          snap = await getDocs(incrementalQuery);
-        } catch (indexErr: any) {
-          // If Firestore composite index is missing, gracefully fall back to full query
-          console.warn('[SyncService] incremental query fallback:', indexErr?.message);
+        const groupsCol = collection(db, 'splitwiser', 'data', 'groups');
+
+        let snap;
+        if (overlapMs > 0) {
+          try {
+            const incrementalQuery = query(
+              groupsCol,
+              where('memberIds', 'array-contains', userId),
+              where('updatedAt', '>', Timestamp.fromMillis(overlapMs)),
+              orderBy('updatedAt', 'asc')
+            );
+            snap = await getDocs(incrementalQuery);
+          } catch (indexErr: any) {
+            // If Firestore composite index is missing, gracefully fall back to full query
+            console.warn('[SyncService] incremental query fallback:', indexErr?.message);
+            snap = await getDocs(query(groupsCol, where('memberIds', 'array-contains', userId)));
+          }
+        } else {
           snap = await getDocs(query(groupsCol, where('memberIds', 'array-contains', userId)));
         }
-      } else {
-        snap = await getDocs(query(groupsCol, where('memberIds', 'array-contains', userId)));
-      }
 
-      if (snap.empty) return;
+        if (snap.empty) return;
 
-      let maxUpdatedAtMs = lastSyncMs;
+        let maxUpdatedAtMs = lastSyncMs;
 
-      const remoteGroups: Group[] = snap.docs.map((d) => {
-        const group = mapFirestoreDocToGroup(d.id, d.data());
-        maxUpdatedAtMs = Math.max(maxUpdatedAtMs, (group.updatedAt ?? new Date()).getTime());
-        return group;
-      });
+        const remoteGroups: Group[] = snap.docs.map((d) => {
+          const group = mapFirestoreDocToGroup(d.id, d.data());
+          maxUpdatedAtMs = Math.max(maxUpdatedAtMs, (group.updatedAt ?? new Date()).getTime());
+          return group;
+        });
 
-      await upsertRemoteGroups(remoteGroups, overlapMs > 0 ? undefined : userId);
+        await upsertRemoteGroups(remoteGroups, overlapMs > 0 ? undefined : userId);
 
-      // Advance cursor only after successful local persistence
-      if (maxUpdatedAtMs > lastSyncMs) {
-        await this.setSyncCursor(cursorKey, maxUpdatedAtMs);
-      }
-
-      // If this was an incremental sync, also trigger full soft-delete sweep
-      // so that groups removed from Firestore still get marked locally deleted.
-      // We do this at most once per hour to avoid overhead.
-      if (overlapMs > 0) {
-        const sweepKey = `groups_sweep_${userId}`;
-        const lastSweepMs = await this.getSyncCursor(sweepKey);
-        if (Date.now() - lastSweepMs > 60 * 60 * 1000) {
-          await this.sweepDeletedGroups(userId);
-          await this.setSyncCursor(sweepKey, Date.now());
+        // Advance cursor only after successful local persistence
+        if (maxUpdatedAtMs > lastSyncMs) {
+          await this.setSyncCursor(cursorKey, maxUpdatedAtMs);
         }
+
+        // If this was an incremental sync, also trigger full soft-delete sweep
+        // so that groups removed from Firestore still get marked locally deleted.
+        // We do this at most once per hour to avoid overhead.
+        if (overlapMs > 0) {
+          const sweepKey = `groups_sweep_${userId}`;
+          const lastSweepMs = await this.getSyncCursor(sweepKey);
+          if (Date.now() - lastSweepMs > 60 * 60 * 1000) {
+            await this.sweepDeletedGroups(userId);
+            await this.setSyncCursor(sweepKey, Date.now());
+          }
+        }
+      } catch (e) {
+        console.warn('[SyncService] failed to sync user groups:', e);
+      } finally {
+        this.inFlightUserGroupSyncs.delete(userId);
       }
-    } catch (e) {
-      console.warn('[SyncService] failed to sync user groups:', e);
-    }
+    })();
+
+    this.inFlightUserGroupSyncs.set(userId, syncPromise);
+    return syncPromise;
   }
 
   /**
