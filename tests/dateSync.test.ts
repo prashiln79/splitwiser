@@ -137,6 +137,16 @@ test('7. All SQLite multi-write repositories use serialized runInTransaction ins
     assert.ok(src.includes('runInTransaction('), `${rel} uses runInTransaction mutex wrapper`);
     assert.ok(!src.includes('.withTransactionAsync('), `${rel} must not call unserialized withTransactionAsync directly`);
   }
+
+  const syncSvcSrc = fs.readFileSync(path.join(root, 'src/sync/syncService.ts'), 'utf8');
+  assert.ok(
+    !syncSvcSrc.includes("orderBy('updatedAt', 'asc')"),
+    'syncUserGroups avoids unindexed composite memberIds + updatedAt Firestore query'
+  );
+  assert.ok(
+    syncSvcSrc.includes('inFlightUserGroupSyncs'),
+    'syncUserGroups deduplicates overlapping sync calls per user'
+  );
 });
 
 async function runAsyncTests() {

@@ -3,11 +3,8 @@ import {
   collection,
   query,
   where,
-  orderBy,
-  limit,
   onSnapshot,
   getDocs,
-  Timestamp,
   Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
@@ -24,9 +21,6 @@ import { parseFirestoreDate, parseOptionalFirestoreDate } from '../utils/firesto
 import { extractExpenseCategoryMeta } from '../services/categoryDetector/groupTemplates';
 import { hydrateAndSyncCategoryLearning } from '../services/expenseCategory/expenseCategory.persistence';
 import { clearCachedUserLearningState } from '../services/expenseCategory/expenseCategory.learning';
-
-// Overlap window in ms to avoid missing records at cursor boundary
-const SYNC_OVERLAP_MS = 5 * 60 * 1000; // 5 minutes
 
 function mapFirestoreDocToGroup(id: string, data: Record<string, any>): Group {
   const coverPhoto =
@@ -398,11 +392,9 @@ class SyncService {
   }
 
   /**
-   * Incremental one-time sync for user groups.
-   * On first call: fetches all groups (no cursor).
-   * On subsequent calls: fetches only groups updated since the last cursor
-   * minus an overlap window to handle clock skew.
-   * Advances the cursor only after successful SQLite persistence.
+   * Syncs all groups belonging to the user using Firestore's built-in
+   * single-field `memberIds` index (no composite index required), while
+   * skipping unchanged rows via local SQLite change detection.
    */
   public async syncUserGroups(userId: string): Promise<void> {
     if (!networkMonitor.isCurrentlyOnline()) return;
@@ -416,56 +408,22 @@ class SyncService {
       try {
         const cursorKey = `groups_sync_${userId}`;
         const lastSyncMs = await this.getSyncCursor(cursorKey);
-        const overlapMs = lastSyncMs > 0 ? lastSyncMs - SYNC_OVERLAP_MS : 0;
 
         const groupsCol = collection(db, 'splitwiser', 'data', 'groups');
-
-        let snap;
-        if (overlapMs > 0) {
-          try {
-            const incrementalQuery = query(
-              groupsCol,
-              where('memberIds', 'array-contains', userId),
-              where('updatedAt', '>', Timestamp.fromMillis(overlapMs)),
-              orderBy('updatedAt', 'asc')
-            );
-            snap = await getDocs(incrementalQuery);
-          } catch (indexErr: any) {
-            // If Firestore composite index is missing, gracefully fall back to full query
-            console.warn('[SyncService] incremental query fallback:', indexErr?.message);
-            snap = await getDocs(query(groupsCol, where('memberIds', 'array-contains', userId)));
-          }
-        } else {
-          snap = await getDocs(query(groupsCol, where('memberIds', 'array-contains', userId)));
-        }
-
-        if (snap.empty) return;
+        const snap = await getDocs(query(groupsCol, where('memberIds', 'array-contains', userId)));
 
         let maxUpdatedAtMs = lastSyncMs;
-
         const remoteGroups: Group[] = snap.docs.map((d) => {
           const group = mapFirestoreDocToGroup(d.id, d.data());
           maxUpdatedAtMs = Math.max(maxUpdatedAtMs, (group.updatedAt ?? new Date()).getTime());
           return group;
         });
 
-        await upsertRemoteGroups(remoteGroups, overlapMs > 0 ? undefined : userId);
+        await upsertRemoteGroups(remoteGroups, userId);
 
         // Advance cursor only after successful local persistence
         if (maxUpdatedAtMs > lastSyncMs) {
           await this.setSyncCursor(cursorKey, maxUpdatedAtMs);
-        }
-
-        // If this was an incremental sync, also trigger full soft-delete sweep
-        // so that groups removed from Firestore still get marked locally deleted.
-        // We do this at most once per hour to avoid overhead.
-        if (overlapMs > 0) {
-          const sweepKey = `groups_sweep_${userId}`;
-          const lastSweepMs = await this.getSyncCursor(sweepKey);
-          if (Date.now() - lastSweepMs > 60 * 60 * 1000) {
-            await this.sweepDeletedGroups(userId);
-            await this.setSyncCursor(sweepKey, Date.now());
-          }
         }
       } catch (e) {
         console.warn('[SyncService] failed to sync user groups:', e);
@@ -476,25 +434,6 @@ class SyncService {
 
     this.inFlightUserGroupSyncs.set(userId, syncPromise);
     return syncPromise;
-  }
-
-  /**
-   * Full sweep to soft-delete local groups that are no longer in Firestore
-   * (e.g. user was removed from group by another member). Called periodically.
-   */
-  private async sweepDeletedGroups(userId: string): Promise<void> {
-    try {
-      const groupsCol = collection(db, 'splitwiser', 'data', 'groups');
-      const q = query(groupsCol, where('memberIds', 'array-contains', userId));
-      const snap = await getDocs(q);
-      const remoteGroups: Group[] = snap.docs.map((d) =>
-        mapFirestoreDocToGroup(d.id, d.data())
-      );
-      // Pass userId so soft-deletes are applied to groups no longer returned
-      await upsertRemoteGroups(remoteGroups, userId);
-    } catch (e) {
-      console.warn('[SyncService] sweepDeletedGroups failed:', e);
-    }
   }
 
   /**
