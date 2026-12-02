@@ -721,3 +721,54 @@ export async function getAllUserExpensesLocal(
   return results;
 }
 
+/**
+ * Returns chronological expense history (optionally including soft-deleted rows)
+ * across groups the user participates in or belongs to.
+ */
+export async function getAllUserExpenseHistoryLocal(
+  uid: string,
+  options?: { includeDeleted?: boolean; memberGroupIds?: string[] }
+): Promise<(Expense & { groupName?: string; isPersonal?: boolean })[]> {
+  if (!uid) return [];
+  const database = await getDatabase();
+  const includeDeleted = Boolean(options?.includeDeleted);
+  const groupSet = options?.memberGroupIds ? new Set(options.memberGroupIds) : null;
+
+  const whereClause = includeDeleted ? '' : 'WHERE e.is_deleted = 0';
+  const rows = await database.getAllAsync<
+    LocalExpenseRow & { group_name?: string; group_type?: string; is_personal?: number }
+  >(
+    `SELECT e.*, g.name AS group_name, g.group_type, g.is_personal
+     FROM local_expenses e
+     LEFT JOIN local_groups g ON e.group_id = g.id
+     ${whereClause}
+     ORDER BY COALESCE(e.updated_at, e.created_at) DESC`
+  );
+
+  const results: (Expense & { groupName?: string; isPersonal?: boolean })[] = [];
+  for (const r of rows) {
+    const inUserGroup = Boolean(groupSet && groupSet.has(r.group_id));
+    const mayParticipate =
+      inUserGroup ||
+      r.created_by === uid ||
+      r.paid_by === uid ||
+      (typeof r.splits_json === 'string' && r.splits_json.includes(uid));
+    if (!mayParticipate) continue;
+
+    const exp = rowToExpense(r);
+    if (
+      inUserGroup ||
+      exp.createdBy === uid ||
+      exp.paidBy === uid ||
+      exp.splits.some((s) => s.userId === uid)
+    ) {
+      results.push({
+        ...exp,
+        groupName: r.group_name || 'Group',
+        isPersonal: Boolean(r.is_personal) || r.group_type === 'personal',
+      });
+    }
+  }
+  return results;
+}
+

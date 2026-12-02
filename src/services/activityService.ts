@@ -113,3 +113,49 @@ export async function getGroupActivities(groupId: string): Promise<GroupActivity
   return localActivities;
 }
 
+/**
+ * Batch-reads cached persisted group audit activities across multiple groups
+ * via a single AsyncStorage multiGet call (zero network wait).
+ */
+export async function getCachedActivitiesForGroups(groupIds: string[]): Promise<GroupActivity[]> {
+  if (!groupIds || groupIds.length === 0) return [];
+  try {
+    const keys = groupIds.map(getLocalActivityKey);
+    const pairs = await AsyncStorage.multiGet(keys);
+    const merged: GroupActivity[] = [];
+    for (const [, raw] of pairs) {
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) continue;
+        for (const item of parsed) {
+          merged.push({
+            ...item,
+            createdAt: new Date(item.createdAt),
+          });
+        }
+      } catch {}
+    }
+    return merged.sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  } catch (e) {
+    console.warn('[getCachedActivitiesForGroups] cache read error:', e);
+    return [];
+  }
+}
+
+/**
+ * Fetches latest remote group activities across groups (for pull-to-refresh)
+ * and updates local cache.
+ */
+export async function refreshActivitiesForGroups(groupIds: string[]): Promise<GroupActivity[]> {
+  if (!groupIds || groupIds.length === 0) return [];
+  const results = await Promise.all(
+    groupIds.map((gid) => getGroupActivities(gid).catch(() => [] as GroupActivity[]))
+  );
+  return results
+    .flat()
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+

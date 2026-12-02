@@ -90,7 +90,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
           onPress={handleViewAll}
           style={styles.seeAllBtn}
           accessibilityRole="button"
-          accessibilityLabel="See all expenses"
+          accessibilityLabel="See all recent activity"
         >
           <Text style={[styles.seeAllText, { color: colors.primary }]}>See all</Text>
           <ChevronRight size={15} color={colors.primary} />

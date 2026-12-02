@@ -304,3 +304,38 @@ export async function upsertRemoteSettlements(
     }
   });
 }
+
+/**
+ * Returns active settlements across all groups the user belongs to or directly participates in.
+ */
+export async function getAllUserSettlementsLocal(
+  uid: string,
+  memberGroupIds?: string[]
+): Promise<(Settlement & { groupName?: string })[]> {
+  if (!uid) return [];
+  const database = await getDatabase();
+  const groupSet = memberGroupIds ? new Set(memberGroupIds) : null;
+
+  const rows = await database.getAllAsync<LocalSettlementRow & { group_name?: string }>(
+    `SELECT s.*, g.name AS group_name
+     FROM local_settlements s
+     LEFT JOIN local_groups g ON s.group_id = g.id
+     WHERE s.is_deleted = 0
+     ORDER BY s.created_at DESC`
+  );
+
+  const results: (Settlement & { groupName?: string })[] = [];
+  for (const r of rows) {
+    if (
+      r.from_user_id === uid ||
+      r.to_user_id === uid ||
+      (groupSet && groupSet.has(r.group_id))
+    ) {
+      results.push({
+        ...rowToSettlement(r),
+        groupName: r.group_name || 'Group',
+      });
+    }
+  }
+  return results;
+}

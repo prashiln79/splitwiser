@@ -167,3 +167,34 @@ export async function getAllGroupConversionsGroupedLocal(
   return result;
 }
 
+/**
+ * Retrieves all active explicit currency conversions involving the user or user's groups.
+ */
+export async function getAllUserConversionsLocal(
+  uid: string,
+  memberGroupIds?: string[]
+): Promise<(CurrencyConversionRecord & { groupName?: string })[]> {
+  if (!uid) return [];
+  const database = await getDatabase();
+  const groupSet = memberGroupIds ? new Set(memberGroupIds) : null;
+
+  const rows = await database.getAllAsync<LocalConversionRow & { group_name?: string }>(
+    `SELECT c.*, g.name AS group_name
+     FROM local_currency_conversions c
+     LEFT JOIN local_groups g ON c.group_id = g.id
+     WHERE c.is_deleted = 0
+     ORDER BY c.created_at DESC`
+  );
+
+  const results: (CurrencyConversionRecord & { groupName?: string })[] = [];
+  for (const row of rows) {
+    if (row.created_by === uid || (groupSet && groupSet.has(row.group_id))) {
+      results.push({
+        ...rowToConversion(row),
+        groupName: row.group_name || 'Group',
+      });
+    }
+  }
+  return results;
+}
+

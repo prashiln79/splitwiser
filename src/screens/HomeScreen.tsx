@@ -540,10 +540,11 @@ const HomeScreen = ({ navigation }: any) => {
               navigation.navigate('GroupDetails', {
                 groupId: item.groupId,
                 groupName: item.groupName || 'Group',
+                initialExpenseId: item.id,
               });
             }
           }}
-          onViewAllPress={() => navigation.navigate('Statistics')}
+          onViewAllPress={() => navigation.navigate('Activity')}
         />
 
         {/* Section title for Groups */}
