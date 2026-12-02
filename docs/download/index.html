@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Get Splitwiser on Google Play — Opening Google Play...</title>
+  <meta
+    name="description"
+    content="Download Splitwiser for Android on Google Play. Track personal expenses, split group bills, manage budgets, and simplify balances."
+  />
+  <meta
+    http-equiv="refresh"
+    content="1; url=https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
+  />
+  <link rel="canonical" href="https://prashiln79.github.io/splitwiser/download/" />
+  <link rel="icon" type="image/png" href="../favicon.png" />
+
+  <!-- Open Graph / Social Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Get Splitwiser on Google Play" />
+  <meta
+    property="og:description"
+    content="Track your personal and shared expenses, split group bills, and keep balances clear on Android."
+  />
+  <meta property="og:url" content="https://prashiln79.github.io/splitwiser/download/" />
+  <meta
+    property="og:image"
+    content="https://prashiln79.github.io/splitwiser/assets/feature-graphic-1024x500.jpg"
+  />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('splitwiser_site_theme');
+        var prefersDark =
+          window.matchMedia &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var theme = saved === 'dark' || saved === 'light'
+          ? saved
+          : prefersDark
+          ? 'dark'
+          : 'light';
+        document.documentElement.setAttribute('data-theme', theme);
+        if (theme === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {
+        // Ignore storage access errors in restricted environments
+      }
+    })();
+  </script>
+
+  <style>
+    :root {
+      --dl-bg: #f7f8f7;
+      --dl-surface: #ffffff;
+      --dl-surface-muted: #eff3f0;
+      --dl-text: #18221d;
+      --dl-text-muted: #69766e;
+      --dl-accent: #078b61;
+      --dl-accent-hover: #067350;
+      --dl-accent-soft: rgba(7, 139, 97, 0.12);
+      --dl-border: #e6eae7;
+      --dl-shadow: 0 20px 48px rgba(24, 34, 29, 0.08);
+    }
+
+    html[data-theme='dark'] {
+      --dl-bg: #111a15;
+      --dl-surface: #1c2720;
+      --dl-surface-muted: #24332a;
+      --dl-text: #e9f0eb;
+      --dl-text-muted: #a3b2a8;
+      --dl-accent: #77d9aa;
+      --dl-accent-hover: #5ec794;
+      --dl-accent-soft: rgba(119, 217, 170, 0.14);
+      --dl-border: #2a3930;
+      --dl-shadow: 0 24px 56px rgba(0, 0, 0, 0.36);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background:
+        radial-gradient(circle at top right, var(--dl-accent-soft), transparent 45%),
+        var(--dl-bg);
+      color: var(--dl-text);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .dl-main {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem 1.25rem;
+    }
+
+    .dl-card {
+      width: 100%;
+      max-width: 460px;
+      background: var(--dl-surface);
+      border: 1px solid var(--dl-border);
+      border-radius: 24px;
+      padding: 2.25rem 1.85rem;
+      text-align: center;
+      box-shadow: var(--dl-shadow);
+    }
+
+    .dl-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      margin-bottom: 1.5rem;
+      text-decoration: none;
+      color: var(--dl-text);
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 700;
+      font-size: 1.15rem;
+      letter-spacing: -0.02em;
+    }
+
+    .dl-brand img {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: block;
+    }
+
+    .dl-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.45rem 0.9rem;
+      border-radius: 999px;
+      background: var(--dl-accent-soft);
+      color: var(--dl-accent);
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 1rem;
+    }
+
+    .dl-spinner {
+      width: 14px;
+      height: 14px;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: dl-spin 0.85s linear infinite;
+    }
+
+    @keyframes dl-spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .dl-spinner {
+        animation: none;
+      }
+    }
+
+    h1 {
+      margin: 0 0 0.65rem;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: clamp(1.5rem, 3.5vw, 1.85rem);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+    }
+
+    .dl-subtitle {
+      margin: 0 0 1.6rem;
+      color: var(--dl-text-muted);
+      font-size: 0.975rem;
+      line-height: 1.55;
+    }
+
+    .dl-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .dl-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.55rem;
+      width: 100%;
+      padding: 0.9rem 1.25rem;
+      border-radius: 14px;
+      font-weight: 600;
+      font-size: 0.975rem;
+      text-decoration: none;
+      transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .dl-btn-primary {
+      background: var(--dl-accent);
+      color: #ffffff;
+    }
+
+    html[data-theme='dark'] .dl-btn-primary {
+      color: #0e1a14;
+    }
+
+    .dl-btn-primary:hover {
+      background: var(--dl-accent-hover);
+      transform: translateY(-1px);
+    }
+
+    .dl-btn-secondary {
+      background: var(--dl-surface-muted);
+      color: var(--dl-text);
+      border: 1px solid var(--dl-border);
+    }
+
+    .dl-btn-secondary:hover {
+      border-color: var(--dl-accent);
+    }
+
+    .dl-meta {
+      margin-top: 1.25rem;
+      font-size: 0.8rem;
+      color: var(--dl-text-muted);
+    }
+
+    .dl-meta code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      padding: 0.12rem 0.35rem;
+      border-radius: 6px;
+      background: var(--dl-surface-muted);
+      color: var(--dl-text);
+    }
+
+    .dl-noscript {
+      margin-top: 1rem;
+      padding: 0.75rem 0.9rem;
+      border-radius: 12px;
+      background: var(--dl-surface-muted);
+      color: var(--dl-text-muted);
+      font-size: 0.85rem;
+      line-height: 1.45;
+    }
+
+    .dl-footer {
+      padding: 1.25rem 1rem 1.75rem;
+      text-align: center;
+      font-size: 0.85rem;
+      color: var(--dl-text-muted);
+    }
+
+    .dl-footer a {
+      color: var(--dl-text-muted);
+      text-decoration: none;
+      margin: 0 0.65rem;
+    }
+
+    .dl-footer a:hover {
+      color: var(--dl-accent);
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <main class="dl-main">
+    <section class="dl-card" aria-labelledby="download-heading">
+      <a class="dl-brand" href="../" aria-label="Splitwiser Home">
+        <img src="../icon.png" alt="Splitwiser app icon" width="44" height="44" />
+        <span>Splitwiser</span>
+      </a>
+
+      <div class="dl-status-pill" role="status" aria-live="polite">
+        <span class="dl-spinner" aria-hidden="true"></span>
+        <span>Redirecting to store</span>
+      </div>
+
+      <h1 id="download-heading">Opening Google Play...</h1>
+      <p class="dl-subtitle">
+        You are being redirected to the official Splitwiser Android listing on Google Play.
+        If it does not open automatically, use the button below.
+      </p>
+
+      <div class="dl-actions">
+        <a
+          id="play-store-link"
+          class="dl-btn dl-btn-primary"
+          href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
+          rel="noopener noreferrer"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M3.6 2.3a1.4 1.4 0 0 0-.6 1.16v17.08c0 .5.23.93.6 1.16l.1.06 9.57-9.57v-.22L3.7 2.24l-.1.06zm12.77 12.77-3.19-3.19v-.22l3.19-3.19.07.04 3.78 2.15c1.08.61 1.08 1.61 0 2.22l-3.78 2.15-.07.04zm-3.27-3.08L4.16 20.93c.33.19.77.17 1.25-.1l8.78-4.99-1.09-3.85zm0-.43 1.09-3.85L5.41 2.72c-.48-.27-.92-.29-1.25-.1l8.94 8.94z"/>
+          </svg>
+          Open Google Play
+        </a>
+
+        <a class="dl-btn dl-btn-secondary" href="../">
+          Back to Splitwiser
+        </a>
+      </div>
+
+      <noscript>
+        <p class="dl-noscript">
+          JavaScript is disabled in your browser. Use the <strong>Open Google Play</strong> button above
+          or wait a moment for automatic redirection.
+        </p>
+      </noscript>
+
+      <p class="dl-meta">
+        Android package: <code>com.prashiln79.splitwiser</code>
+      </p>
+    </section>
+  </main>
+
+  <footer class="dl-footer">
+    <a href="../">Home</a>
+    <a href="../privacy-policy.html">Privacy Policy</a>
+    <a href="../delete-account.html">Account Deletion</a>
+  </footer>
+
+  <script>
+    (function () {
+      var targetUrl = 'https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser';
+      window.setTimeout(function () {
+        window.location.replace(targetUrl);
+      }, 450);
+    })();
+  </script>
+</body>
+</html>

@@ -3,615 +3,566 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Privacy Policy — Splitwiser</title>
-  <meta name="description" content="Privacy Policy for Splitwiser Android application (com.prashiln79.splitwiser), developed by Prashil Wadkar." />
+  <title>Splitwiser — Track Expenses. Split Bills. Stay in Control.</title>
+  <meta name="description" content="Manage everyday personal expenses and share bills with friends, family, roommates, and groups in one offline-first Android app." />
+  <meta property="og:title" content="Splitwiser — Track Expenses &amp; Split Bills" />
+  <meta property="og:description" content="A simple Android app for tracking personal expenses and sharing bills with friends, family, and groups." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://prashiln79.github.io/splitwiser/" />
+  <meta property="og:image" content="https://prashiln79.github.io/splitwiser/assets/feature-graphic-1024x500.jpg" />
   <link rel="icon" type="image/png" href="favicon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-
-  <style>
-    :root {
-      --primary: #00875A;
-      --primary-dark: #006644;
-      --primary-light: #E6F7F0;
-      --primary-border: #A3E0C8;
-      --accent: #0F172A;
-      --accent-light: #F1F5F9;
-      --success: #16A34A;
-      --success-light: #DCFCE7;
-      --text-main: #0F172A;
-      --text-muted: #475569;
-      --text-subtle: #64748B;
-      --bg-body: #F8FAFC;
-      --bg-card: #FFFFFF;
-      --border-color: #E2E8F0;
-      --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-      --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.08), 0 2px 4px -2px rgba(0, 0, 0, 0.04);
-      --radius-sm: 8px;
-      --radius-md: 12px;
-      --radius-lg: 16px;
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background-color: var(--bg-body);
-      color: var(--text-main);
-      line-height: 1.65;
-      -webkit-font-smoothing: antialiased;
-      padding-bottom: 60px;
-    }
-
-    /* Top Navigation Bar */
-    .navbar {
-      background: #FFFFFF;
-      border-bottom: 1px solid var(--border-color);
-      position: sticky;
-      top: 0;
-      z-index: 100;
-      backdrop-filter: blur(8px);
-      background-color: rgba(255, 255, 255, 0.95);
-    }
-
-    .nav-container {
-      max-width: 960px;
-      margin: 0 auto;
-      padding: 14px 20px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      text-decoration: none;
-      color: var(--text-main);
-    }
-
-    .brand-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: var(--radius-sm);
-      object-fit: cover;
-      box-shadow: var(--shadow-sm);
-    }
-
-    .brand-title {
-      font-family: 'Plus Jakarta Sans', sans-serif;
-      font-size: 1.2rem;
-      font-weight: 700;
-      color: var(--text-main);
-      letter-spacing: -0.02em;
-    }
-
-    .brand-badge {
-      display: inline-block;
-      font-size: 0.75rem;
-      font-weight: 600;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--primary-light);
-      color: var(--primary-dark);
-      border: 1px solid var(--primary-border);
-    }
-
-    /* Hero Banner */
-    .hero {
-      background: linear-gradient(180deg, #FFFFFF 0%, #F1FBF6 100%);
-      border-bottom: 1px solid var(--border-color);
-      padding: 44px 20px 36px;
-      text-align: center;
-    }
-
-    .hero-container {
-      max-width: 820px;
-      margin: 0 auto;
-    }
-
-    .hero-tag {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background-color: #ECFDF5;
-      color: var(--primary-dark);
-      font-size: 0.8rem;
-      font-weight: 600;
-      padding: 4px 12px;
-      border-radius: 999px;
-      margin-bottom: 14px;
-      border: 1px solid var(--primary-border);
-    }
-
-    .hero-title {
-      font-family: 'Plus Jakarta Sans', sans-serif;
-      font-size: 2.25rem;
-      font-weight: 800;
-      color: var(--text-main);
-      letter-spacing: -0.03em;
-      margin-bottom: 12px;
-    }
-
-    .hero-subtitle {
-      font-size: 1.05rem;
-      color: var(--text-muted);
-      line-height: 1.55;
-      margin-bottom: 14px;
-    }
-
-    .hero-meta {
-      font-size: 0.82rem;
-      color: var(--text-subtle);
-    }
-
-    /* Main Container */
-    .main-container {
-      max-width: 960px;
-      margin: -24px auto 0;
-      padding: 0 20px;
-    }
-
-    /* Store Listing Verification Card */
-    .verification-card {
-      background: #FFFFFF;
-      border: 2px solid var(--primary-border);
-      border-radius: var(--radius-md);
-      padding: 20px 24px;
-      margin-bottom: 24px;
-      box-shadow: var(--shadow-sm);
-    }
-
-    .verification-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 10px;
-    }
-
-    .verification-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: #ECFDF5;
-      color: var(--primary-dark);
-      font-size: 0.78rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      padding: 4px 10px;
-      border-radius: 6px;
-    }
-
-    .verification-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 14px;
-      margin-top: 12px;
-    }
-
-    .v-item {
-      background: #F8FAFC;
-      border: 1px solid var(--border-color);
-      border-radius: var(--radius-sm);
-      padding: 12px 14px;
-    }
-
-    .v-label {
-      font-size: 0.72rem;
-      text-transform: uppercase;
-      font-weight: 700;
-      color: var(--primary-dark);
-      letter-spacing: 0.05em;
-      margin-bottom: 4px;
-    }
-
-    .v-value {
-      font-family: 'Plus Jakarta Sans', sans-serif;
-      font-size: 0.95rem;
-      font-weight: 600;
-      color: var(--text-main);
-      word-break: break-all;
-    }
-
-    .v-value code {
-      background: #FFFFFF;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-size: 0.88rem;
-      color: var(--primary-dark);
-      border: 1px solid var(--primary-border);
-    }
-
-    /* Content Card */
-    .content-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border-color);
-      border-radius: var(--radius-lg);
-      padding: 36px 40px;
-      box-shadow: var(--shadow-sm);
-    }
-
-    @media (max-width: 640px) {
-      .content-card {
-        padding: 24px 20px;
-      }
-      .hero-title {
-        font-size: 1.75rem;
-      }
-    }
-
-    /* Typography */
-    h2 {
-      font-family: 'Plus Jakarta Sans', sans-serif;
-      font-size: 1.35rem;
-      font-weight: 700;
-      color: var(--text-main);
-      letter-spacing: -0.02em;
-      margin-top: 36px;
-      margin-bottom: 14px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      border-bottom: 1px solid #F1F5F9;
-      padding-bottom: 8px;
-    }
-
-    h2:first-of-type {
-      margin-top: 0;
-    }
-
-    h3 {
-      font-family: 'Plus Jakarta Sans', sans-serif;
-      font-size: 1.05rem;
-      font-weight: 600;
-      color: var(--text-main);
-      margin-top: 20px;
-      margin-bottom: 8px;
-    }
-
-    p {
-      margin-bottom: 14px;
-      color: var(--text-muted);
-      font-size: 0.98rem;
-    }
-
-    ul, ol {
-      margin-bottom: 16px;
-      padding-left: 24px;
-      color: var(--text-muted);
-    }
-
-    li {
-      margin-bottom: 8px;
-      font-size: 0.98rem;
-    }
-
-    li strong {
-      color: var(--text-main);
-    }
-
-    .callout-box {
-      background-color: #F8FAFC;
-      border-left: 4px solid var(--primary);
-      padding: 16px 18px;
-      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-      margin: 20px 0;
-      font-size: 0.94rem;
-      color: var(--text-muted);
-    }
-
-    .callout-box strong {
-      color: var(--text-main);
-    }
-
-    .security-badge-box {
-      background-color: #ECFDF5;
-      border: 1px solid var(--primary-border);
-      border-radius: var(--radius-md);
-      padding: 16px 20px;
-      margin: 24px 0;
-      display: flex;
-      align-items: flex-start;
-      gap: 14px;
-    }
-
-    .security-badge-box svg {
-      flex-shrink: 0;
-      margin-top: 2px;
-    }
-
-    .table-container {
-      overflow-x: auto;
-      margin: 20px 0;
-      border: 1px solid var(--border-color);
-      border-radius: var(--radius-md);
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      text-align: left;
-      font-size: 0.92rem;
-    }
-
-    th {
-      background-color: #F8FAFC;
-      padding: 12px 16px;
-      font-weight: 600;
-      color: var(--text-main);
-      border-bottom: 1px solid var(--border-color);
-      font-family: 'Plus Jakarta Sans', sans-serif;
-    }
-
-    td {
-      padding: 12px 16px;
-      border-bottom: 1px solid var(--border-color);
-      color: var(--text-muted);
-    }
-
-    tr:last-child td {
-      border-bottom: none;
-    }
-
-    a {
-      color: var(--primary);
-      text-decoration: underline;
-      text-underline-offset: 2px;
-    }
-
-    a:hover {
-      color: var(--primary-dark);
-    }
-
-    footer {
-      margin-top: 48px;
-      text-align: center;
-      color: var(--text-subtle);
-      font-size: 0.85rem;
-    }
-
-    .footer-links {
-      display: flex;
-      justify-content: center;
-      gap: 20px;
-      margin-bottom: 10px;
-    }
-  </style>
+  <link rel="apple-touch-icon" href="icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
 
-  <!-- Top Navigation -->
-  <header class="navbar">
-    <div class="nav-container">
-      <a href="./" class="brand">
-        <img src="icon.png" alt="Splitwiser Icon" class="brand-icon" />
-        <span class="brand-title">Splitwiser</span>
+  <!-- Header Navigation -->
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="#top" class="brand" aria-label="Splitwiser Home">
+        <img src="icon.png" alt="Splitwiser icon" width="38" height="38" />
+        <span class="wordmark">Splitwiser</span>
       </a>
-      <span class="brand-badge">Official Policy</span>
+
+      <nav aria-label="Primary navigation">
+        <ul class="nav-links">
+          <li><a href="#features">Features</a></li>
+          <li><a href="#how-it-works">How it works</a></li>
+          <li><a href="#screenshots">Screenshots</a></li>
+          <li><a href="#faq">FAQ</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle light or dark theme" title="Toggle theme">
+          <svg id="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+          </svg>
+          <svg id="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none;">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+        </button>
+
+        <a
+          class="btn btn-primary nav-download-desktop"
+          data-play-cta
+          href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
+          target="_blank"
+          rel="noopener"
+        >
+          Get Splitwiser
+        </a>
+
+        <button
+          id="mobile-menu-btn"
+          class="icon-btn mobile-menu-toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="mobile-drawer"
+          aria-label="Open menu"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" x2="20" y1="6" y2="6" />
+            <line x1="4" x2="20" y1="12" y2="12" />
+            <line x1="4" x2="20" y1="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="mobile-drawer" class="mobile-drawer" aria-label="Mobile menu">
+      <a href="#features">Features</a>
+      <a href="#how-it-works">How it works</a>
+      <a href="#screenshots">Screenshots</a>
+      <a href="#faq">FAQ</a>
+      <a
+        data-play-cta
+        href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
+        target="_blank"
+        rel="noopener"
+      >
+        Get Splitwiser on Google Play &rarr;
+      </a>
     </div>
   </header>
 
-  <!-- Hero Header -->
-  <section class="hero">
-    <div class="hero-container">
-      <div class="hero-tag">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        Google Play Store Compliant
-      </div>
-      <h1 class="hero-title">Privacy Policy</h1>
-      <p class="hero-subtitle">
-        Transparent guidelines on how Splitwiser collects, uses, and safeguards your personal and group expense data.
-      </p>
-      <div class="hero-meta">
-        <strong>Effective Date:</strong> November 4, 2026 &nbsp;|&nbsp; <strong>Last Updated:</strong> November 4, 2026
-      </div>
-    </div>
-  </section>
-
-  <!-- Main Content -->
-  <main class="main-container">
-
-    <!-- Store & Developer Matching Verification Card -->
-    <div class="verification-card">
-      <div class="verification-header">
-        <div class="verification-badge">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-          Google Play Store Listing Verification Details
-        </div>
-      </div>
-      <p style="font-size: 0.95rem; color: var(--primary-dark); margin-bottom: 12px; font-weight: 500;">
-        This privacy policy strictly identifies and governs the Google Play Store application listing below:
-      </p>
-
-      <div class="verification-grid">
-        <div class="v-item">
-          <div class="v-label">Application Name</div>
-          <div class="v-value">Splitwiser</div>
-        </div>
-        <div class="v-item">
-          <div class="v-label">Android Package Name (Application ID)</div>
-          <div class="v-value"><code>com.prashiln79.splitwiser</code></div>
-        </div>
-        <div class="v-item">
-          <div class="v-label">Developer / Publisher Name</div>
-          <div class="v-value">Prashil Wadkar</div>
-        </div>
-        <div class="v-item">
-          <div class="v-label">Developer Contact Email</div>
-          <div class="v-value"><a href="mailto:prashiln79@gmail.com" style="text-decoration:none;">prashiln79@gmail.com</a></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Policy Document Card -->
-    <article class="content-card">
-
-      <h2>1. Introduction & Overview</h2>
-      <p>
-        Welcome to <strong>Splitwiser</strong> (&ldquo;we&rdquo;, &ldquo;our&rdquo;, or &ldquo;the App&rdquo;), developed and published by <strong>Prashil Wadkar</strong> (&ldquo;Developer&rdquo;). Splitwiser is an intuitive Android expense tracking and bill splitting application designed to help individuals, roommates, travel groups, and friends easily record shared costs, compute equitable splits, track balances in Indian Rupees (₹) or other selected currencies, and settle debts with complete transparency.
-      </p>
-      <p>
-        We believe privacy and data control are fundamental user rights. This Privacy Policy outlines what information is collected, how it is used to deliver the App&rsquo;s core splitting features, where it is stored, and how you can exercise full control or deletion over your personal information.
-      </p>
-
-      <h2>2. Information We Collect and Process</h2>
-      <p>
-        Splitwiser collects only the minimal information strictly required to operate group ledgers, balance calculations, and secure user synchronization. We collect and process the following categories of data:
-      </p>
-
-      <div class="table-container">
-        <table>
-          <thead>
-            <tr>
-              <th>Data Category</th>
-              <th>Specific Details</th>
-              <th>Purpose & Operational Necessity</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>Account & Identity</strong></td>
-              <td>Name, email address, profile picture (provided via Google Sign-In or Firebase Authentication), and unique User ID (UID)</td>
-              <td>Authenticates your session, displays your identity to group members with whom you share expenses, and links your ledger entries across devices.</td>
-            </tr>
-            <tr>
-              <td><strong>Expense & Ledger Data</strong></td>
-              <td>Group names, group descriptions, expense titles, categories, total transaction amounts, currency, payer information, split distributions, and settlement records</td>
-              <td>Computes real-time balances (&ldquo;You are owed ₹...&rdquo; / &ldquo;You owe ₹...&rdquo;), generates net balance summaries, and facilitates fair group expense settlements.</td>
-            </tr>
-            <tr>
-              <td><strong>Receipt & Media Attachments (Optional)</strong></td>
-              <td>Bill photos and receipt images explicitly chosen by you through your Android media picker</td>
-              <td>Allows you to attach proof-of-purchase receipts to an expense entry so co-members can review itemized receipts.</td>
-            </tr>
-            <tr>
-              <td><strong>App Performance & Diagnostics</strong></td>
-              <td>Non-personal technical data including crash logs, operating system version, and general error telemetry (via Firebase Crashlytics)</td>
-              <td>Identifies application bugs, resolves native crashes, and maintains application stability across diverse Android devices.</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="callout-box">
-        <strong>Sensitive Financial Data Excluded:</strong> Splitwiser does <strong>NOT</strong> collect or store credit card numbers, debit card PINs, bank account credentials, UPI PINs, or national identity numbers (such as Aadhaar or PAN). All financial calculations in Splitwiser are purely collaborative ledger records.
-      </div>
-
-      <h2>3. Device Permissions & Privacy-Preserving Photo Picker</h2>
-      <p>
-        In accordance with Android best practices and Google Play's Photo and Video Permissions policy, Splitwiser does <strong>NOT</strong> request broad storage or media library permissions (such as <code>READ_MEDIA_IMAGES</code>, <code>READ_EXTERNAL_STORAGE</code>, or <code>WRITE_EXTERNAL_STORAGE</code>).
-      </p>
-      <ul>
-        <li>
-          <strong>System Photo Picker (Zero Permissions Required):</strong> When you choose to attach an avatar or group photo, Splitwiser invokes Android&rsquo;s privacy-preserving system Photo Picker (<code>PickVisualMedia</code>). The operating system isolates the picker UI, and only the single file you voluntarily select is shared with the App. Splitwiser never has access to your full photo gallery.
-        </li>
-        <li>
-          <strong>Internet & Network Access (<code>INTERNET</code>, <code>ACCESS_NETWORK_STATE</code>):</strong> Required to synchronize expense ledgers with Google Cloud Firestore in real time and authenticate via Google Sign-In.
-        </li>
-      </ul>
-
-      <h2>4. Third-Party Services & Cloud Infrastructure</h2>
-      <p>
-        Splitwiser relies exclusively on enterprise-grade, privacy-certified service providers to power its backend services and secure authentication:
-      </p>
-      <ul>
-        <li>
-          <strong>Google Identity Services & Google Sign-In (Google LLC):</strong> Used to provide one-tap, passwordless authentication using your existing Google Account.
-          <br>
-          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google Privacy Policy</a>
-        </li>
-        <li>
-          <strong>Google Firebase (Authentication, Cloud Firestore, Cloud Storage &mdash; Google LLC):</strong>
-          Used to securely authenticate users, store synchronized expense ledgers, and host receipt images. Data stored within Firestore is protected by strict declarative security rules ensuring users can only read and write groups to which they belong.
-          <br>
-          <a href="https://firebase.google.com/support/privacy" target="_blank" rel="noopener">Firebase Privacy and Security Documentation</a>
-        </li>
-        <li>
-          <strong>Expo & EAS (650 Industries, Inc.):</strong>
-          Used as the application build and update runtime.
-          <br>
-          <a href="https://expo.dev/privacy" target="_blank" rel="noopener">Expo Privacy Policy</a>
-        </li>
-      </ul>
-
-      <div class="security-badge-box">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#00875A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+  <main id="main-content">
+    <!-- Hero -->
+    <section id="top" class="hero">
+      <div class="container hero-grid">
         <div>
-          <strong style="color: #006644; font-size: 1rem; display: block; margin-bottom: 4px;">Zero Ads & Strict No-Sale Policy</strong>
-          <span style="color: #004C33; font-size: 0.92rem;">
-            Splitwiser does <strong>NOT</strong> integrate advertising networks (no Google AdMob, Unity, or third-party ad SDKs). We <strong>NEVER</strong> sell, rent, monetize, or trade your personal or financial data to data brokers or marketers under any circumstances.
-          </span>
+          <span class="eyebrow">Android Expense Tracker &amp; Bill Splitter</span>
+          <h1>Track expenses. Split bills. Stay in control.</h1>
+          <p class="hero-lead">
+            Manage everyday personal expenses and share bills with friends, family, roommates, and travel groups. Keep track of spending, balances, and settlements in one simple offline-first app.
+          </p>
+
+          <div class="cta-group">
+            <a
+              class="btn btn-primary btn-lg"
+              data-play-cta
+              href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
+              target="_blank"
+              rel="noopener"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 20.5v-17c0-.59.34-1.11.84-1.35L13.69 12l-9.85 9.85c-.5-.24-.84-.76-.84-1.35m13.81-5.38L6.05 21.34l8.49-8.49 2.27 2.27m3.35-4.31c.34.27.59.69.59 1.19s-.22.9-.57 1.18l-2.29 1.32-2.5-2.5 2.5-2.5 2.27 1.31M6.05 2.66l10.76 6.22-2.27 2.27-8.49-8.49Z" />
+              </svg>
+              Get it on Google Play
+            </a>
+            <a class="btn btn-secondary btn-lg" href="#features">Explore features</a>
+          </div>
+
+          <div class="trust-pills" aria-label="Verified app highlights">
+            <span class="trust-pill">Zero Ads &amp; Free</span>
+            <span class="trust-pill">Works Offline (SQLite)</span>
+            <span class="trust-pill">Multi-Currency Isolated</span>
+            <span class="trust-pill">Guest Mode or Google Sync</span>
+          </div>
+        </div>
+
+        <aside class="hero-stage" aria-label="Splitwiser application visual highlight">
+          <img
+            src="assets/feature-graphic-1024x500.jpg"
+            alt="Splitwiser Google Play store banner highlighting personal expense tracking and shared bill splitting"
+            class="hero-banner-img"
+            width="1024"
+            height="500"
+          />
+
+          <div class="hero-preview-tabs" role="tablist" aria-label="Core Splitwiser capabilities">
+            <button type="button" class="tab-chip is-active" role="tab" aria-selected="true" data-hero-tab="personal">Personal Ledger</button>
+            <button type="button" class="tab-chip" role="tab" aria-selected="false" data-hero-tab="splits">6 Split Modes</button>
+            <button type="button" class="tab-chip" role="tab" aria-selected="false" data-hero-tab="balances">Clear Balances</button>
+            <button type="button" class="tab-chip" role="tab" aria-selected="false" data-hero-tab="stats">Stats &amp; Budgets</button>
+          </div>
+
+          <div class="hero-tab-card" aria-live="polite">
+            <div id="hero-tab-title" class="hero-tab-title">Personal Expenses &amp; Smart Categories</div>
+            <p id="hero-tab-desc" class="hero-tab-desc">
+              Log daily spending in a dedicated Personal ledger with automatic on-device category prediction, custom notes, and local receipt photos.
+            </p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Target Audiences -->
+    <section class="section section-muted" aria-labelledby="audiences-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="audiences-heading">Built for how real people manage money together</h2>
+          <p>Your expenses, your groups, all in one place—tailored with relevant category templates out of the box.</p>
+        </div>
+
+        <div class="audience-grid">
+          <div class="audience-card">
+            <div class="audience-icon" aria-hidden="true">₹</div>
+            <h3>Personal Expense Tracking</h3>
+            <p>Track everyday purchases in your own Personal ledger without mixing shared IOUs into personal budgets.</p>
+          </div>
+          <div class="audience-card">
+            <div class="audience-icon" aria-hidden="true">✈</div>
+            <h3>Group Travel &amp; Trips</h3>
+            <p>Organize flights, stays, local transit, dining, and activities with currency-isolated balances while away.</p>
+          </div>
+          <div class="audience-card">
+            <div class="audience-icon" aria-hidden="true">🏠</div>
+            <h3>Roommates &amp; Households</h3>
+            <p>Split monthly rent, utilities, groceries, and household supplies cleanly without messy spreadsheets.</p>
+          </div>
+          <div class="audience-card">
+            <div class="audience-icon" aria-hidden="true">👥</div>
+            <h3>Friends &amp; Outings</h3>
+            <p>Divide group dinners, concert tickets, or 1-on-1 favors—even when multiple people chip in on the bill.</p>
+          </div>
+          <div class="audience-card">
+            <div class="audience-icon" aria-hidden="true">❤</div>
+            <h3>Couples &amp; Families</h3>
+            <p>Stay aligned on shared groceries, bills, education costs, dates, and family outings with clear monthly totals.</p>
+          </div>
+          <div class="audience-card">
+            <div class="audience-icon" aria-hidden="true">📊</div>
+            <h3>Spending Insights Seekers</h3>
+            <p>Explore monthly trends, category donut breakdowns, and CSV exports to stay on top of your finances.</p>
+          </div>
         </div>
       </div>
+    </section>
 
-      <h2>5. Data Security Measures</h2>
-      <p>
-        We employ industry-standard administrative, physical, and technical measures to protect your information:
-      </p>
-      <ul>
-        <li><strong>Encryption in Transit:</strong> All communications between the Splitwiser Android app and cloud servers are encrypted using modern Transport Layer Security (TLS 1.3 / HTTPS).</li>
-        <li><strong>On-Device Sandboxing:</strong> Cached tokens and local preference values reside in private, operating-system-sandboxed app storage.</li>
-        <li><strong>Granular Authorization Rules:</strong> Firebase Firestore security rules enforce strict user-level access controls, preventing unauthorized users from accessing or altering expenses outside their authorized groups.</li>
-      </ul>
+    <!-- Feature Showcase Sections -->
+    <section id="features" class="section" aria-labelledby="features-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="features-heading">Everything verified. Built for everyday clarity.</h2>
+          <p>Focused financial tools with zero ads, exact minor-unit math, and automatic offline persistence.</p>
+        </div>
 
-      <h2>6. Account & Data Deletion (Google Play Compliance)</h2>
-      <p>
-        In accordance with Google Play&rsquo;s User Data policy regarding account and data deletion:
-      </p>
-      <ol>
-        <li>
-          <strong>In-App Account Deletion:</strong> You can delete your account directly inside the Splitwiser application by navigating to <em>Account &rarr; Settings &rarr; Delete Account</em>. This immediately detaches your profile, removes your identity from active groups, and invalidates your authentication tokens.
-        </li>
-        <li>
-          <strong>Web / Email Deletion Request:</strong> If you do not have the app installed, you can submit an account and data deletion request directly via our dedicated <a href="delete-account.html" style="font-weight: 600;">Account & Data Deletion Page</a> or by emailing developer <strong>Prashil Wadkar</strong> at <a href="mailto:prashiln79@gmail.com?subject=Data%20Deletion%20Request%20-%20Splitwiser">prashiln79@gmail.com</a> with the subject line <em>&ldquo;Data Deletion Request - Splitwiser&rdquo;</em> from your registered account email. All personal profile information, attached receipt media, and associated cloud database entries will be permanently purged within 7 business days, and confirmation will be provided.
-        </li>
-      </ol>
+        <div class="feature-stack">
+          <article class="feature-card">
+            <div class="feature-copy">
+              <span class="feature-badge">Personal Expense Tracking</span>
+              <h3>Track personal expenses effortlessly</h3>
+              <p>Keep everyday spending organized in a dedicated Personal tracker separate from shared group debts.</p>
+              <ul class="check-list">
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>On-device category and subcategory prediction that learns locally from your edits.</span></li>
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Add optional notes, local device receipt photos, and description autocomplete.</span></li>
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Edit, search, or remove entries anytime with automatic duplicate alerts.</span></li>
+              </ul>
+            </div>
+            <div class="feature-media">
+              <img src="assets/feature-graphic-1024x500.jpg" alt="Splitwiser personal and group tracking overview graphic" loading="lazy" />
+              <span class="feature-media-caption">Personal &amp; shared expense tracking in one app</span>
+            </div>
+          </article>
 
-      <h2>7. Children&rsquo;s Privacy</h2>
-      <p>
-        Splitwiser is designed for general audiences, primarily adults, college students, roommates, and working professionals managing shared finances. It is not directed to children under the age of 13. We do not knowingly collect personal identifiable information from children under 13. If we become aware that personal information from a child under 13 has been collected, we will take immediate steps to delete that data.
-      </p>
+          <article class="feature-card reverse">
+            <div class="feature-copy">
+              <span class="feature-badge">Shared Expenses &amp; Friends</span>
+              <h3>Split expenses with friends and groups</h3>
+              <p>Create groups for trips, apartments, couples, families, or work—or record 1-on-1 expenses directly with friends.</p>
+              <ul class="check-list">
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Split equally, by exact amounts, percentages, weighted shares, adjustments, or itemized receipt lines.</span></li>
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Record multiple payers when two or more people pay toward the same bill.</span></li>
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Invite members smoothly with a 6-character join code or scannable QR code.</span></li>
+              </ul>
+            </div>
+            <div class="feature-media">
+              <img src="assets/friends-illustration.png" alt="Splitwiser illustration showing friends and group expense sharing" loading="lazy" />
+              <span class="feature-media-caption">Group codes, QR invites &amp; direct 1-on-1 balances</span>
+            </div>
+          </article>
 
-      <h2>8. Policy Updates</h2>
-      <p>
-        We may update this Privacy Policy periodically to reflect new features, infrastructure improvements, or regulatory requirements. Any updates will be published immediately on this web page with a revised &ldquo;Last Updated&rdquo; date. We encourage users to check this page periodically.
-      </p>
+          <article class="feature-card">
+            <div class="feature-copy">
+              <span class="feature-badge">Balances &amp; Settlements</span>
+              <h3>Know who owes whom at a glance</h3>
+              <p>Stop guessing transfers after a trip or busy month. Splitwiser calculates net balances using exact integer currency math.</p>
+              <ul class="check-list">
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Instant summaries showing how much you owe and how much you are owed.</span></li>
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Per-group Simplify Debts toggle to minimize unnecessary repayments.</span></li>
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Log settled repayments manually, review settlement logs, and share payment reminders.</span></li>
+              </ul>
+            </div>
+            <div class="feature-media">
+              <img src="assets/settled-illustration.png" alt="Splitwiser all settled group balance state illustration" loading="lazy" />
+              <span class="feature-media-caption">Simplified group balances and recorded settlements</span>
+            </div>
+          </article>
 
-      <h2>9. Developer Contact & Legal Inquiries</h2>
-      <p>
-        If you have any questions, suggestions, or concerns regarding this Privacy Policy or your data, please contact the developer directly:
-      </p>
-      <div style="background:#F8FAFC; border:1px solid var(--border-color); border-radius:var(--radius-md); padding:18px 20px; margin-top:14px;">
-        <p style="margin-bottom:6px;"><strong>Application Name:</strong> Splitwiser (<code>com.prashiln79.splitwiser</code>)</p>
-        <p style="margin-bottom:6px;"><strong>Developer:</strong> Prashil Wadkar</p>
-        <p style="margin-bottom:6px;"><strong>Email:</strong> <a href="mailto:prashiln79@gmail.com">prashiln79@gmail.com</a></p>
-        <p style="margin-bottom:6px;"><strong>Location:</strong> Goa, India</p>
-        <p style="margin-bottom:0;"><strong>GitHub Repository:</strong> <a href="https://github.com/prashiln79/splitwiser" target="_blank" rel="noopener">https://github.com/prashiln79/splitwiser</a></p>
+          <article class="feature-card reverse">
+            <div class="feature-copy">
+              <span class="feature-badge">Statistics, Budgets &amp; Context Categories</span>
+              <h3>Understand your spending patterns</h3>
+              <p>Switch cleanly between All, Shared Groups, and Personal spending without ever mixing different currencies together.</p>
+              <ul class="check-list">
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Interactive Daily, Weekly, and 6-Month trend charts with transaction drill-down.</span></li>
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Context-aware group category templates (Trip, Home, Couple, Family, Work) plus custom group categories.</span></li>
+                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Shared group budgets with monthly, weekly, or trip periods, threshold alerts, CSV exports, PIN/biometric lock, and 8 languages.</span></li>
+              </ul>
+            </div>
+            <div class="feature-media">
+              <img src="icon.png" alt="Splitwiser brand mark representing multi-currency analytics and offline support" style="width:128px;height:128px;" loading="lazy" />
+              <span class="feature-media-caption">Currency-isolated charts, budgets &amp; offline SQLite sync</span>
+            </div>
+          </article>
+        </div>
       </div>
+    </section>
 
-    </article>
+    <!-- Visual & Screenshots Gallery -->
+    <section id="screenshots" class="section section-muted" aria-labelledby="gallery-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="gallery-heading">Product Visuals &amp; Preview Gallery</h2>
+          <p>Authentic graphics and illustrations directly from the Splitwiser repository. Click any card to inspect full size.</p>
+        </div>
 
-    <!-- Footer -->
-    <footer>
-      <div class="footer-links">
-        <a href="delete-account.html">Delete Account Request</a>
-        &bull;
-        <a href="mailto:prashiln79@gmail.com">Contact Developer</a>
-        &bull;
-        <a href="https://github.com/prashiln79/splitwiser" target="_blank" rel="noopener">GitHub Project</a>
+        <div class="gallery-grid">
+          <button
+            type="button"
+            class="gallery-item"
+            data-lightbox-src="assets/feature-graphic-1024x500.jpg"
+            data-lightbox-title="Splitwiser Store Banner"
+            data-lightbox-caption="Official 1024x500 Google Play Store feature graphic highlighting personal expense tracking and shared bill splitting."
+          >
+            <div class="gallery-thumb-wrap">
+              <img src="assets/feature-graphic-1024x500.jpg" alt="Splitwiser Play Store feature graphic" loading="lazy" />
+            </div>
+            <div class="gallery-meta">
+              <h3>Google Play Feature Banner</h3>
+              <p>Splitwiser positioning across personal ledgers and shared groups.</p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="gallery-item"
+            data-lightbox-src="assets/friends-illustration.png"
+            data-lightbox-title="Friends &amp; Group Invitations"
+            data-lightbox-caption="Illustration used inside the Friends workflow for adding contacts and managing 1-on-1 or shared tabs."
+          >
+            <div class="gallery-thumb-wrap">
+              <img src="assets/friends-illustration.png" alt="Splitwiser Friends feature illustration" loading="lazy" />
+            </div>
+            <div class="gallery-meta">
+              <h3>Friends &amp; Group Sharing</h3>
+              <p>Track direct balances with friends outside groups or invite co-members.</p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="gallery-item"
+            data-lightbox-src="assets/settled-illustration.png"
+            data-lightbox-title="Settled Group State"
+            data-lightbox-caption="Illustration displayed when all group balances and settlements are squared up to zero."
+          >
+            <div class="gallery-thumb-wrap">
+              <img src="assets/settled-illustration.png" alt="Splitwiser all settled state illustration" loading="lazy" />
+            </div>
+            <div class="gallery-meta">
+              <h3>Clear Settled Balances</h3>
+              <p>Visual confirmation when group debts are settled and balanced.</p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="gallery-item"
+            data-lightbox-src="icon.png"
+            data-lightbox-title="Splitwiser App Icon"
+            data-lightbox-caption="Official Splitwiser application mark for Android (com.prashiln79.splitwiser)."
+          >
+            <div class="gallery-thumb-wrap">
+              <img src="icon.png" alt="Splitwiser emerald brand app icon" style="width:140px;height:140px;" loading="lazy" />
+            </div>
+            <div class="gallery-meta">
+              <h3>Splitwiser Identity</h3>
+              <p>Calm emerald palette matching light and dark in-app themes.</p>
+            </div>
+          </button>
+        </div>
+
+        <div class="screenshot-note-card">
+          <h3>Verified Mobile App Screens</h3>
+          <p>
+            Full in-app screenshots covering Home Dashboard, Personal Expenses, Groups, Add Expense, Split Modes, Group Balances, Settlements, and Monthly Statistics are ready to be placed in <code>docs/screenshots/</code> (and <code>assets/store/raw/</code>) as release captures are added. Install Splitwiser on Android to experience every screen directly.
+          </p>
+        </div>
       </div>
-      <p>&copy; 2026 Prashil Wadkar. All rights reserved. Splitwiser.</p>
-    </footer>
+    </section>
 
+    <!-- How It Works -->
+    <section id="how-it-works" class="section" aria-labelledby="how-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="how-heading">How Splitwiser works</h2>
+          <p>Start in seconds—with or without creating an account first.</p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">1</span>
+            <h3>Add personal expenses or create a group</h3>
+            <p>Open a personal ledger or pick a group template like Trip, Home, Couple, Family, or Work and invite members via code or QR.</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">2</span>
+            <h3>Record expenses and split bills</h3>
+            <p>Enter amounts in any supported currency, attach local notes or receipts, let local categorization assist you, and choose your split mode.</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">3</span>
+            <h3>Track spending and settle balances</h3>
+            <p>Explore monthly charts and budgets, see simplified "who owes whom" amounts, and record settlements whenever payments happen.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Practical Benefits -->
+    <section class="section section-muted" aria-labelledby="benefits-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="benefits-heading">Designed to stay simple and dependable</h2>
+          <p>Practical money clarity without subscriptions, banner ads, or invasive device permissions.</p>
+        </div>
+
+        <div class="benefits-grid">
+          <div class="benefit-item">
+            <h3>Keep personal &amp; shared separate</h3>
+            <p>Never confuse personal daily purchases with group expenses inside Statistics or Group Budgets.</p>
+          </div>
+          <div class="benefit-item">
+            <h3>Exact currency-safe calculations</h3>
+            <p>Every split and balance uses minor-unit integer math and isolates currencies cleanly.</p>
+          </div>
+          <div class="benefit-item">
+            <h3>Works offline anywhere</h3>
+            <p>Log expenses during flights or poor signal via local SQLite; sync resumes automatically online.</p>
+          </div>
+          <div class="benefit-item">
+            <h3>Find transactions fast</h3>
+            <p>Search group expenses by description, amount, category, or payer name in real time.</p>
+          </div>
+          <div class="benefit-item">
+            <h3>Export your records</h3>
+            <p>Generate RFC-4180 CSV exports or concise summary messages to share with your group.</p>
+          </div>
+          <div class="benefit-item">
+            <h3>Respects your privacy</h3>
+            <p>Zero advertising SDKs, zero data brokering, and dedicated in-app or web account deletion.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Frequently Asked Questions -->
+    <section id="faq" class="section" aria-labelledby="faq-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 id="faq-heading">Frequently asked questions</h2>
+          <p>Straight answers reflecting what Splitwiser actually provides in production.</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>What is Splitwiser?<span class="faq-plus" aria-hidden="true">+</span></summary>
+            <div class="faq-answer">Splitwiser is an Android mobile application for tracking everyday personal expenses and splitting shared group bills with friends, family, roommates, couples, and travel companions.</div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Is Splitwiser available on Android?<span class="faq-plus" aria-hidden="true">+</span></summary>
+            <div class="faq-answer">Yes. Splitwiser is available on Google Play under package ID <code>com.prashiln79.splitwiser</code>. You can install it directly from Google Play or via our dedicated <code>/download/</code> link.</div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Can I track personal expenses?<span class="faq-plus" aria-hidden="true">+</span></summary>
+            <div class="faq-answer">Yes. Splitwiser includes a dedicated Personal tracker alongside shared groups so you can log everyday personal transactions, view personal monthly summaries, and keep them separate from shared debt balances.</div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Can I share expenses with friends outside groups?<span class="faq-plus" aria-hidden="true">+</span></summary>
+            <div class="faq-answer">Yes. Beyond multi-member groups, Splitwiser lets you track direct 1-on-1 expenses and settlements with individual friends.</div>
+          </details>
+
+          <details class="faq-item">
+            <summary>How does bill splitting work?<span class="faq-plus" aria-hidden="true">+</span></summary>
+            <div class="faq-answer">You can split any bill equally, by exact amounts, percentages, weighted shares, custom adjustments, or itemized line items—including expenses paid by multiple co-payers.</div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Can I manage and simplify group balances?<span class="faq-plus" aria-hidden="true">+</span></summary>
+            <div class="faq-answer">Yes. Group balances calculate net amounts owed per member and support an optional Simplify Debts setting to minimize transfer count. Settlements are recorded manually when members pay each other back (Splitwiser does not process bank or UPI payments directly).</div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Does Splitwiser support multiple currencies?<span class="faq-plus" aria-hidden="true">+</span></summary>
+            <div class="faq-answer">Yes. Expenses can be recorded across major global currencies (such as INR, USD, EUR, GBP, and 3-decimal currencies like KWD). Balances and analytics remain isolated per currency without distorting totals, and explicit currency conversions can be recorded inside groups.</div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Can I use Splitwiser offline?<span class="faq-plus" aria-hidden="true">+</span></summary>
+            <div class="faq-answer">Yes. Splitwiser stores your groups, expenses, categories, and balances in a local SQLite database and queues offline changes in a sync queue so edits synchronize with Cloud Firestore when your connection returns.</div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Does Splitwiser read bank SMS messages or access bank accounts?<span class="faq-plus" aria-hidden="true">+</span></summary>
+            <div class="faq-answer">No. Splitwiser does not request SMS permissions, connect to bank accounts, or run background transaction scrapers. You add expenses directly, assisted by fast on-device description and category suggestions.</div>
+          </details>
+
+          <details class="faq-item">
+            <summary>Is Splitwiser free and ad-free?<span class="faq-plus" aria-hidden="true">+</span></summary>
+            <div class="faq-answer">Yes. Splitwiser is free on Google Play with zero advertising SDKs and a strict no-sale policy for personal and ledger data.</div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Final Call to Action -->
+    <section class="section" aria-labelledby="cta-heading">
+      <div class="container">
+        <div class="final-cta">
+          <h2 id="cta-heading">Make shared expenses simpler.</h2>
+          <p>Download Splitwiser on Android to keep personal spending organized, split group bills fairly, and settle balances clearly.</p>
+          <div class="final-cta-links">
+            <a
+              class="btn btn-primary btn-lg"
+              data-play-cta
+              href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
+              target="_blank"
+              rel="noopener"
+            >
+              Download Splitwiser
+            </a>
+            <a class="btn btn-secondary btn-lg" href="download/">
+              Open Download Redirect Page
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a href="#top" class="brand">
+            <img src="icon.png" alt="Splitwiser logo" width="34" height="34" />
+            <span class="wordmark">Splitwiser</span>
+          </a>
+          <p>Simple personal expense tracking and shared bill splitting for friends, roommates, couples, families, and travel groups.</p>
+        </div>
+
+        <nav class="footer-links" aria-label="Footer links">
+          <a
+            data-play-cta
+            href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
+            target="_blank"
+            rel="noopener"
+          >
+            Google Play Store
+          </a>
+          <a href="download/">Download Route</a>
+          <a href="https://github.com/prashiln79/splitwiser" target="_blank" rel="noopener">GitHub Repository</a>
+          <a href="https://github.com/prashiln79/splitwiser/issues" target="_blank" rel="noopener">Issues</a>
+          <a href="privacy-policy.html">Privacy Policy</a>
+          <a href="delete-account.html">Delete Account</a>
+        </nav>
+      </div>
+
+      <div class="footer-bottom">
+        <span>&copy; 2026 Splitwiser &middot; Developed by Prashil Wadkar (<code>com.prashiln79.splitwiser</code>)</span>
+        <span>Zero Ads &middot; Offline-First Android App</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Lightbox Preview Dialog -->
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="lightbox-title">
+    <div class="lightbox-dialog">
+      <div class="lightbox-header">
+        <h3 id="lightbox-title">Preview</h3>
+        <button id="lightbox-close" class="icon-btn" type="button" aria-label="Close image preview">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <img id="lightbox-img" class="lightbox-img" src="assets/feature-graphic-1024x500.jpg" alt="" />
+      <p id="lightbox-caption" class="lightbox-caption"></p>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
 </body>
 </html>
-
