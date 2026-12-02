@@ -3,565 +3,658 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Splitwiser — Track Expenses. Split Bills. Stay in Control.</title>
-  <meta name="description" content="Manage everyday personal expenses and share bills with friends, family, roommates, and groups in one offline-first Android app." />
-  <meta property="og:title" content="Splitwiser — Track Expenses &amp; Split Bills" />
-  <meta property="og:description" content="A simple Android app for tracking personal expenses and sharing bills with friends, family, and groups." />
+  <title>Get Splitwiser — Track Expenses. Split Bills. Stay in Control.</title>
+  <meta
+    name="description"
+    content="Track everyday personal expenses and share bills with friends, family, roommates, couples, and travel groups in one free, ad-free Android app."
+  />
+  <meta property="og:title" content="Splitwiser — Personal Expenses &amp; Shared Bills" />
+  <meta
+    property="og:description"
+    content="Free &amp; ad-free Android app for personal spending tracking and shared bill splitting with offline SQLite sync."
+  />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://prashiln79.github.io/splitwiser/" />
-  <meta property="og:image" content="https://prashiln79.github.io/splitwiser/assets/feature-graphic-1024x500.jpg" />
+  <meta
+    property="og:image"
+    content="https://prashiln79.github.io/splitwiser/assets/feature-graphic-1024x500.jpg"
+  />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
 
-  <!-- Header Navigation -->
-  <header class="site-header">
-    <div class="container nav-inner">
+  <!-- Minimal Clean Header -->
+  <header class="site-header" id="top">
+    <div class="nav-inner">
       <a href="#top" class="brand" aria-label="Splitwiser Home">
-        <img src="icon.png" alt="Splitwiser icon" width="38" height="38" />
+        <img src="icon.png" alt="Splitwiser icon" width="42" height="42" />
         <span class="wordmark">Splitwiser</span>
       </a>
 
-      <nav aria-label="Primary navigation">
-        <ul class="nav-links">
-          <li><a href="#features">Features</a></li>
-          <li><a href="#how-it-works">How it works</a></li>
-          <li><a href="#screenshots">Screenshots</a></li>
-          <li><a href="#faq">FAQ</a></li>
-        </ul>
-      </nav>
-
       <div class="nav-actions">
-        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle light or dark theme" title="Toggle theme">
-          <svg id="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <a href="#features" class="nav-text-link">Features</a>
+        <a href="privacy-policy.html" class="nav-text-link">Privacy</a>
+
+        <button
+          id="theme-toggle"
+          class="icon-btn"
+          type="button"
+          aria-label="Toggle light or dark theme"
+          title="Toggle theme"
+        >
+          <svg
+            id="icon-moon"
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
             <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
           </svg>
-          <svg id="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none;">
+          <svg
+            id="icon-sun"
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            style="display: none;"
+          >
             <circle cx="12" cy="12" r="4" />
             <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
           </svg>
         </button>
 
         <a
-          class="btn btn-primary nav-download-desktop"
+          class="btn-tactile"
           data-play-cta
           href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
           target="_blank"
-          rel="noopener"
+          rel="noopener noreferrer"
         >
           Get Splitwiser
         </a>
-
-        <button
-          id="mobile-menu-btn"
-          class="icon-btn mobile-menu-toggle"
-          type="button"
-          aria-expanded="false"
-          aria-controls="mobile-drawer"
-          aria-label="Open menu"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="4" x2="20" y1="6" y2="6" />
-            <line x1="4" x2="20" y1="12" y2="12" />
-            <line x1="4" x2="20" y1="18" y2="18" />
-          </svg>
-        </button>
       </div>
-    </div>
-
-    <div id="mobile-drawer" class="mobile-drawer" aria-label="Mobile menu">
-      <a href="#features">Features</a>
-      <a href="#how-it-works">How it works</a>
-      <a href="#screenshots">Screenshots</a>
-      <a href="#faq">FAQ</a>
-      <a
-        data-play-cta
-        href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
-        target="_blank"
-        rel="noopener"
-      >
-        Get Splitwiser on Google Play &rarr;
-      </a>
     </div>
   </header>
 
   <main id="main-content">
-    <!-- Hero -->
-    <section id="top" class="hero">
-      <div class="container hero-grid">
-        <div>
-          <span class="eyebrow">Android Expense Tracker &amp; Bill Splitter</span>
-          <h1>Track expenses. Split bills. Stay in control.</h1>
-          <p class="hero-lead">
-            Manage everyday personal expenses and share bills with friends, family, roommates, and travel groups. Keep track of spending, balances, and settlements in one simple offline-first app.
+    <!-- Faceted Split Hero + Mountain Horizon -->
+    <section class="hero-section" aria-labelledby="hero-heading">
+      <div class="hero-facets-pattern" aria-hidden="true"></div>
+
+      <div class="hero-inner">
+        <div class="hero-copy">
+          <h1 id="hero-heading">Get Splitwiser on Android!</h1>
+          <p>
+            Download Splitwiser for free on Google Play to track personal expenses, split shared
+            bills with friends and family, and keep every balance clear—even offline.
           </p>
-
-          <div class="cta-group">
-            <a
-              class="btn btn-primary btn-lg"
-              data-play-cta
-              href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
-              target="_blank"
-              rel="noopener"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M3 20.5v-17c0-.59.34-1.11.84-1.35L13.69 12l-9.85 9.85c-.5-.24-.84-.76-.84-1.35m13.81-5.38L6.05 21.34l8.49-8.49 2.27 2.27m3.35-4.31c.34.27.59.69.59 1.19s-.22.9-.57 1.18l-2.29 1.32-2.5-2.5 2.5-2.5 2.27 1.31M6.05 2.66l10.76 6.22-2.27 2.27-8.49-8.49Z" />
-              </svg>
-              Get it on Google Play
-            </a>
-            <a class="btn btn-secondary btn-lg" href="#features">Explore features</a>
-          </div>
-
-          <div class="trust-pills" aria-label="Verified app highlights">
-            <span class="trust-pill">Zero Ads &amp; Free</span>
-            <span class="trust-pill">Works Offline (SQLite)</span>
-            <span class="trust-pill">Multi-Currency Isolated</span>
-            <span class="trust-pill">Guest Mode or Google Sync</span>
-          </div>
+          <p class="hero-secondary-note">
+            Or scroll down for more details on split modes, multi-currency isolation, group
+            budgets, and privacy-first design.
+          </p>
         </div>
 
-        <aside class="hero-stage" aria-label="Splitwiser application visual highlight">
-          <img
-            src="assets/feature-graphic-1024x500.jpg"
-            alt="Splitwiser Google Play store banner highlighting personal expense tracking and shared bill splitting"
-            class="hero-banner-img"
-            width="1024"
-            height="500"
-          />
+        <!-- Elevated Right Showcase Card -->
+        <aside id="hero-widget" class="hero-widget" aria-label="Splitwiser highlights selector">
+          <p class="eyebrow-card">
+            Everything included for <strong>free with zero ads</strong>
+          </p>
 
-          <div class="hero-preview-tabs" role="tablist" aria-label="Core Splitwiser capabilities">
-            <button type="button" class="tab-chip is-active" role="tab" aria-selected="true" data-hero-tab="personal">Personal Ledger</button>
-            <button type="button" class="tab-chip" role="tab" aria-selected="false" data-hero-tab="splits">6 Split Modes</button>
-            <button type="button" class="tab-chip" role="tab" aria-selected="false" data-hero-tab="balances">Clear Balances</button>
-            <button type="button" class="tab-chip" role="tab" aria-selected="false" data-hero-tab="stats">Stats &amp; Budgets</button>
+          <div class="card-divider-label">Personal &amp; Trips</div>
+
+          <div class="plan-stack">
+            <button
+              type="button"
+              class="plan-card is-selected"
+              data-mode="personal"
+              aria-pressed="true"
+            >
+              <span class="plan-left">
+                <svg class="plan-check" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" fill="currentColor" />
+                  <path
+                    d="M8 12.4l2.7 2.7 5.5-5.8"
+                    stroke="#FFFFFF"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span>
+                  <span class="plan-title" style="display: block;">Personal + Shared</span>
+                  <span class="plan-sub">Unlimited bills • Offline</span>
+                </span>
+              </span>
+              <span class="plan-right">
+                <span class="plan-rate" style="display: block;">&#8377;0</span>
+                <span class="plan-note">Forever free</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              class="plan-card is-hidden-collapsed"
+              data-mode="trips"
+              aria-pressed="false"
+            >
+              <span class="plan-left">
+                <svg class="plan-check" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" fill="currentColor" />
+                  <path
+                    d="M8 12.4l2.7 2.7 5.5-5.8"
+                    stroke="#FFFFFF"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span>
+                  <span class="plan-title" style="display: block;">Trips &amp; Friends</span>
+                  <span class="plan-sub">6 splits • Multi-currency</span>
+                </span>
+              </span>
+              <span class="plan-right">
+                <span class="plan-rate" style="display: block;">Simplify</span>
+                <span class="plan-note">Group debts</span>
+              </span>
+            </button>
           </div>
 
-          <div class="hero-tab-card" aria-live="polite">
-            <div id="hero-tab-title" class="hero-tab-title">Personal Expenses &amp; Smart Categories</div>
-            <p id="hero-tab-desc" class="hero-tab-desc">
-              Log daily spending in a dedicated Personal ledger with automatic on-device category prediction, custom notes, and local receipt photos.
-            </p>
+          <div class="card-divider-label is-muted">Households &amp; Families</div>
+
+          <div class="plan-stack" style="margin-bottom: 14px;">
+            <button
+              type="button"
+              class="plan-card is-hidden-collapsed"
+              data-mode="home"
+              data-style="solid"
+              aria-pressed="false"
+            >
+              <span class="plan-left">
+                <svg class="plan-check" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" fill="currentColor" />
+                  <path
+                    d="M8 12.4l2.7 2.7 5.5-5.8"
+                    stroke="#FFFFFF"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span>
+                  <span class="plan-title" style="display: block;">Home, Couple &amp; Work</span>
+                  <span class="plan-sub">Templates • Group budgets</span>
+                </span>
+              </span>
+              <span class="plan-right">
+                <span class="plan-rate" style="display: block;">CSV</span>
+                <span class="plan-note">&amp; alerts</span>
+              </span>
+            </button>
           </div>
+
+          <p id="card-selected-summary" class="card-selected-summary" aria-live="polite">
+            Includes dedicated Personal expense tracking with smart on-device categories, budgets,
+            and offline SQLite sync.
+          </p>
+
+          <a
+            id="hero-primary-cta"
+            class="btn-tactile btn-hero-cta"
+            data-play-cta
+            href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Get Splitwiser on Google Play
+          </a>
+
+          <button
+            id="toggle-card-options"
+            type="button"
+            class="expand-options-btn"
+            aria-expanded="false"
+          >
+            View all workflows
+          </button>
+
+          <p class="card-legal">
+            Android package <code>com.prashiln79.splitwiser</code>. Guest mode or Google sign-in.
+            <br />
+            <a href="download/">Direct download link</a> &bull;
+            <a href="privacy-policy.html">Privacy Policy</a> &bull;
+            <a href="delete-account.html">Delete Account</a>
+          </p>
         </aside>
       </div>
-    </section>
 
-    <!-- Target Audiences -->
-    <section class="section section-muted" aria-labelledby="audiences-heading">
-      <div class="container">
-        <div class="section-header">
-          <h2 id="audiences-heading">Built for how real people manage money together</h2>
-          <p>Your expenses, your groups, all in one place—tailored with relevant category templates out of the box.</p>
-        </div>
+      <!-- Low-Poly Geometric Mountain Horizon + Mirror Reflection -->
+      <div class="mountain-horizon" aria-hidden="true">
+        <svg
+          class="mountain-svg"
+          viewBox="0 0 1440 160"
+          preserveAspectRatio="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <polygon points="0,160 0,104 115,48 235,160" fill="#18221D" />
+          <polygon points="115,48 235,160 350,82" fill="#273830" />
+          <polygon points="235,160 350,82 470,160" fill="#078B61" />
+          <polygon points="350,82 495,28 470,160" fill="#059669" />
+          <polygon points="495,28 625,112 470,160" fill="#34D399" />
+          <polygon points="495,28 625,112 710,56" fill="#0D9488" />
+          <polygon points="625,112 710,56 805,160" fill="#18221D" />
+          <polygon points="625,112 470,160 805,160" fill="#24352D" />
+          <polygon points="710,56 865,18 805,160" fill="#EA580C" />
+          <polygon points="865,18 990,115 805,160" fill="#FB923C" />
+          <polygon points="865,18 990,115 1105,62" fill="#078B61" />
+          <polygon points="990,115 1105,62 1215,160" fill="#14B8A6" />
+          <polygon points="1105,62 1255,34 1215,160" fill="#18221D" />
+          <polygon points="1255,34 1370,104 1215,160" fill="#059669" />
+          <polygon points="1255,34 1440,68 1370,104" fill="#34D399" />
+          <polygon points="1370,104 1440,68 1440,160 1215,160" fill="#273830" />
+        </svg>
 
-        <div class="audience-grid">
-          <div class="audience-card">
-            <div class="audience-icon" aria-hidden="true">₹</div>
-            <h3>Personal Expense Tracking</h3>
-            <p>Track everyday purchases in your own Personal ledger without mixing shared IOUs into personal budgets.</p>
-          </div>
-          <div class="audience-card">
-            <div class="audience-icon" aria-hidden="true">✈</div>
-            <h3>Group Travel &amp; Trips</h3>
-            <p>Organize flights, stays, local transit, dining, and activities with currency-isolated balances while away.</p>
-          </div>
-          <div class="audience-card">
-            <div class="audience-icon" aria-hidden="true">🏠</div>
-            <h3>Roommates &amp; Households</h3>
-            <p>Split monthly rent, utilities, groceries, and household supplies cleanly without messy spreadsheets.</p>
-          </div>
-          <div class="audience-card">
-            <div class="audience-icon" aria-hidden="true">👥</div>
-            <h3>Friends &amp; Outings</h3>
-            <p>Divide group dinners, concert tickets, or 1-on-1 favors—even when multiple people chip in on the bill.</p>
-          </div>
-          <div class="audience-card">
-            <div class="audience-icon" aria-hidden="true">❤</div>
-            <h3>Couples &amp; Families</h3>
-            <p>Stay aligned on shared groceries, bills, education costs, dates, and family outings with clear monthly totals.</p>
-          </div>
-          <div class="audience-card">
-            <div class="audience-icon" aria-hidden="true">📊</div>
-            <h3>Spending Insights Seekers</h3>
-            <p>Explore monthly trends, category donut breakdowns, and CSV exports to stay on top of your finances.</p>
-          </div>
-        </div>
+        <svg
+          class="mountain-reflection"
+          viewBox="0 0 1440 160"
+          preserveAspectRatio="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <polygon points="0,160 0,104 115,48 235,160" fill="#18221D" />
+          <polygon points="115,48 235,160 350,82" fill="#273830" />
+          <polygon points="235,160 350,82 470,160" fill="#078B61" />
+          <polygon points="350,82 495,28 470,160" fill="#059669" />
+          <polygon points="495,28 625,112 470,160" fill="#34D399" />
+          <polygon points="710,56 865,18 805,160" fill="#EA580C" />
+          <polygon points="865,18 990,115 805,160" fill="#FB923C" />
+          <polygon points="990,115 1105,62 1215,160" fill="#14B8A6" />
+          <polygon points="1105,62 1255,34 1215,160" fill="#18221D" />
+          <polygon points="1255,34 1370,104 1215,160" fill="#059669" />
+          <polygon points="1370,104 1440,68 1440,160 1215,160" fill="#273830" />
+        </svg>
       </div>
     </section>
 
-    <!-- Feature Showcase Sections -->
-    <section id="features" class="section" aria-labelledby="features-heading">
-      <div class="container">
-        <div class="section-header">
-          <h2 id="features-heading">Everything verified. Built for everyday clarity.</h2>
-          <p>Focused financial tools with zero ads, exact minor-unit math, and automatic offline persistence.</p>
-        </div>
-
-        <div class="feature-stack">
-          <article class="feature-card">
-            <div class="feature-copy">
-              <span class="feature-badge">Personal Expense Tracking</span>
-              <h3>Track personal expenses effortlessly</h3>
-              <p>Keep everyday spending organized in a dedicated Personal tracker separate from shared group debts.</p>
-              <ul class="check-list">
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>On-device category and subcategory prediction that learns locally from your edits.</span></li>
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Add optional notes, local device receipt photos, and description autocomplete.</span></li>
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Edit, search, or remove entries anytime with automatic duplicate alerts.</span></li>
-              </ul>
-            </div>
-            <div class="feature-media">
-              <img src="assets/feature-graphic-1024x500.jpg" alt="Splitwiser personal and group tracking overview graphic" loading="lazy" />
-              <span class="feature-media-caption">Personal &amp; shared expense tracking in one app</span>
-            </div>
-          </article>
-
-          <article class="feature-card reverse">
-            <div class="feature-copy">
-              <span class="feature-badge">Shared Expenses &amp; Friends</span>
-              <h3>Split expenses with friends and groups</h3>
-              <p>Create groups for trips, apartments, couples, families, or work—or record 1-on-1 expenses directly with friends.</p>
-              <ul class="check-list">
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Split equally, by exact amounts, percentages, weighted shares, adjustments, or itemized receipt lines.</span></li>
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Record multiple payers when two or more people pay toward the same bill.</span></li>
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Invite members smoothly with a 6-character join code or scannable QR code.</span></li>
-              </ul>
-            </div>
-            <div class="feature-media">
-              <img src="assets/friends-illustration.png" alt="Splitwiser illustration showing friends and group expense sharing" loading="lazy" />
-              <span class="feature-media-caption">Group codes, QR invites &amp; direct 1-on-1 balances</span>
-            </div>
-          </article>
-
-          <article class="feature-card">
-            <div class="feature-copy">
-              <span class="feature-badge">Balances &amp; Settlements</span>
-              <h3>Know who owes whom at a glance</h3>
-              <p>Stop guessing transfers after a trip or busy month. Splitwiser calculates net balances using exact integer currency math.</p>
-              <ul class="check-list">
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Instant summaries showing how much you owe and how much you are owed.</span></li>
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Per-group Simplify Debts toggle to minimize unnecessary repayments.</span></li>
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Log settled repayments manually, review settlement logs, and share payment reminders.</span></li>
-              </ul>
-            </div>
-            <div class="feature-media">
-              <img src="assets/settled-illustration.png" alt="Splitwiser all settled group balance state illustration" loading="lazy" />
-              <span class="feature-media-caption">Simplified group balances and recorded settlements</span>
-            </div>
-          </article>
-
-          <article class="feature-card reverse">
-            <div class="feature-copy">
-              <span class="feature-badge">Statistics, Budgets &amp; Context Categories</span>
-              <h3>Understand your spending patterns</h3>
-              <p>Switch cleanly between All, Shared Groups, and Personal spending without ever mixing different currencies together.</p>
-              <ul class="check-list">
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Interactive Daily, Weekly, and 6-Month trend charts with transaction drill-down.</span></li>
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Context-aware group category templates (Trip, Home, Couple, Family, Work) plus custom group categories.</span></li>
-                <li><span class="check-dot" aria-hidden="true">&#10003;</span><span>Shared group budgets with monthly, weekly, or trip periods, threshold alerts, CSV exports, PIN/biometric lock, and 8 languages.</span></li>
-              </ul>
-            </div>
-            <div class="feature-media">
-              <img src="icon.png" alt="Splitwiser brand mark representing multi-currency analytics and offline support" style="width:128px;height:128px;" loading="lazy" />
-              <span class="feature-media-caption">Currency-isolated charts, budgets &amp; offline SQLite sync</span>
-            </div>
-          </article>
-        </div>
+    <!-- Intro Line Directly Beneath Reflection -->
+    <section id="features" class="features-intro" aria-label="Included Splitwiser capabilities">
+      <div class="features-intro-inner">
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <polygon points="4,8 24,8 14,24" fill="#078B61" />
+          <polygon points="4,8 14,8 14,24" fill="#059669" />
+          <polygon points="8,4 20,4 24,8 4,8" fill="#34D399" />
+        </svg>
+        <p>Use <strong>Splitwiser</strong> for every personal and shared money workflow:</p>
       </div>
     </section>
 
-    <!-- Visual & Screenshots Gallery -->
-    <section id="screenshots" class="section section-muted" aria-labelledby="gallery-heading">
-      <div class="container">
-        <div class="section-header">
-          <h2 id="gallery-heading">Product Visuals &amp; Preview Gallery</h2>
-          <p>Authentic graphics and illustrations directly from the Splitwiser repository. Click any card to inspect full size.</p>
+    <!-- Alternating Open-Canvas Feature Zigzag -->
+    <section class="zigzag-section" aria-label="Splitwiser verified capabilities">
+      <!-- 1. Unlimited personal & shared expenses -->
+      <article id="personal" class="zigzag-row">
+        <div class="zigzag-art" aria-hidden="true">
+          <svg viewBox="0 0 220 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <polygon points="36,92 64,54 96,64 110,90 88,120 56,120" fill="#078B61" />
+            <polygon points="64,54 96,64 80,92" fill="#34D399" />
+            <polygon points="110,90 132,62 164,56 186,90 162,122 128,118" fill="#059669" />
+            <polygon points="132,62 164,56 150,90" fill="#6EE7B7" />
+            <path
+              d="M72 90c0-15 12-26 24-26 15 0 28 26 28 26s13 26 28 26c12 0 24-11 24-26s-12-26-24-26c-15 0-28 26-28 26s-13 26-28 26c-12 0-24-11-24-26z"
+              stroke="#FFFFFF"
+              stroke-width="7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <polygon points="164,26 178,26 178,12 190,12 190,26 204,26 204,38 190,38 190,52 178,52 178,38 164,38" fill="#EA580C" />
+          </svg>
         </div>
-
-        <div class="gallery-grid">
-          <button
-            type="button"
-            class="gallery-item"
-            data-lightbox-src="assets/feature-graphic-1024x500.jpg"
-            data-lightbox-title="Splitwiser Store Banner"
-            data-lightbox-caption="Official 1024x500 Google Play Store feature graphic highlighting personal expense tracking and shared bill splitting."
-          >
-            <div class="gallery-thumb-wrap">
-              <img src="assets/feature-graphic-1024x500.jpg" alt="Splitwiser Play Store feature graphic" loading="lazy" />
-            </div>
-            <div class="gallery-meta">
-              <h3>Google Play Feature Banner</h3>
-              <p>Splitwiser positioning across personal ledgers and shared groups.</p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            class="gallery-item"
-            data-lightbox-src="assets/friends-illustration.png"
-            data-lightbox-title="Friends &amp; Group Invitations"
-            data-lightbox-caption="Illustration used inside the Friends workflow for adding contacts and managing 1-on-1 or shared tabs."
-          >
-            <div class="gallery-thumb-wrap">
-              <img src="assets/friends-illustration.png" alt="Splitwiser Friends feature illustration" loading="lazy" />
-            </div>
-            <div class="gallery-meta">
-              <h3>Friends &amp; Group Sharing</h3>
-              <p>Track direct balances with friends outside groups or invite co-members.</p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            class="gallery-item"
-            data-lightbox-src="assets/settled-illustration.png"
-            data-lightbox-title="Settled Group State"
-            data-lightbox-caption="Illustration displayed when all group balances and settlements are squared up to zero."
-          >
-            <div class="gallery-thumb-wrap">
-              <img src="assets/settled-illustration.png" alt="Splitwiser all settled state illustration" loading="lazy" />
-            </div>
-            <div class="gallery-meta">
-              <h3>Clear Settled Balances</h3>
-              <p>Visual confirmation when group debts are settled and balanced.</p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            class="gallery-item"
-            data-lightbox-src="icon.png"
-            data-lightbox-title="Splitwiser App Icon"
-            data-lightbox-caption="Official Splitwiser application mark for Android (com.prashiln79.splitwiser)."
-          >
-            <div class="gallery-thumb-wrap">
-              <img src="icon.png" alt="Splitwiser emerald brand app icon" style="width:140px;height:140px;" loading="lazy" />
-            </div>
-            <div class="gallery-meta">
-              <h3>Splitwiser Identity</h3>
-              <p>Calm emerald palette matching light and dark in-app themes.</p>
-            </div>
-          </button>
-        </div>
-
-        <div class="screenshot-note-card">
-          <h3>Verified Mobile App Screens</h3>
+        <div class="zigzag-copy">
+          <h2>Unlimited personal &amp; shared expenses</h2>
           <p>
-            Full in-app screenshots covering Home Dashboard, Personal Expenses, Groups, Add Expense, Split Modes, Group Balances, Settlements, and Monthly Statistics are ready to be placed in <code>docs/screenshots/</code> (and <code>assets/store/raw/</code>) as release captures are added. Install Splitwiser on Android to experience every screen directly.
+            Log daily purchases in a dedicated Personal ledger or split bills across shared
+            groups with zero limits, cooldown timers, or paywalls.
           </p>
         </div>
-      </div>
+      </article>
+
+      <!-- 2. Six flexible split modes -->
+      <article id="splits" class="zigzag-row is-reversed">
+        <div class="zigzag-art" aria-hidden="true">
+          <svg viewBox="0 0 220 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <polygon points="56,24 164,24 164,154 146,142 128,154 110,142 92,154 74,142 56,154" fill="#18221D" />
+            <polygon points="56,24 110,24 110,142 92,154 74,142 56,154" fill="#273830" />
+            <rect x="74" y="44" width="72" height="10" rx="5" fill="#34D399" />
+            <rect x="74" y="68" width="46" height="8" rx="4" fill="#A7F3D0" />
+            <rect x="128" y="68" width="18" height="8" rx="4" fill="#FB923C" />
+            <rect x="74" y="90" width="38" height="8" rx="4" fill="#A7F3D0" />
+            <rect x="120" y="90" width="26" height="8" rx="4" fill="#078B61" />
+            <rect x="74" y="112" width="52" height="8" rx="4" fill="#34D399" />
+            <circle cx="164" cy="126" r="24" fill="#078B61" />
+            <path d="M164 102v24h24" stroke="#FFFFFF" stroke-width="3" />
+          </svg>
+        </div>
+        <div class="zigzag-copy">
+          <h2>Six verified bill-splitting modes</h2>
+          <p>
+            Divide any expense equally, by exact amounts, percentages, weighted shares, custom
+            adjustments, or itemized receipt lines—even with multiple payers.
+          </p>
+        </div>
+      </article>
+
+      <!-- 3. Friends & group templates (existing repo illustration) -->
+      <article id="friends" class="zigzag-row">
+        <div class="zigzag-art">
+          <img
+            src="assets/friends-illustration.png"
+            alt="Friends sharing group bills illustration"
+            loading="lazy"
+          />
+        </div>
+        <div class="zigzag-copy">
+          <h2>Friends &amp; tailored group templates</h2>
+          <p>
+            Track direct 1-on-1 friend balances or launch Trip, Home, Couple, Family, Friends, and
+            Work groups with 6-character code or QR invites.
+          </p>
+        </div>
+      </article>
+
+      <!-- 4. Multi-currency isolation -->
+      <article id="currency" class="zigzag-row is-reversed">
+        <div class="zigzag-art" aria-hidden="true">
+          <svg viewBox="0 0 220 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="76" cy="74" r="40" fill="#078B61" />
+            <polygon points="76,34 116,74 76,114" fill="#059669" />
+            <text x="63" y="88" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="38" font-weight="800">&#8377;</text>
+            <circle cx="144" cy="108" r="40" fill="#18221D" />
+            <polygon points="144,68 184,108 144,148" fill="#273830" />
+            <text x="132" y="122" fill="#34D399" font-family="Plus Jakarta Sans, sans-serif" font-size="38" font-weight="800">$</text>
+            <path d="M128 38l22 14-22 14V56h-20V48h20V38z" fill="#EA580C" />
+            <path d="M92 142l-22-14 22-14v10h20v8H92v10z" fill="#0D9488" />
+          </svg>
+        </div>
+        <div class="zigzag-copy">
+          <h2>Multi-currency isolation &amp; precision</h2>
+          <p>
+            Record expenses across global currencies including 2- and 3-decimal codes like INR,
+            USD, EUR, GBP, and KWD—kept strictly separated per currency with minor-unit accuracy.
+          </p>
+        </div>
+      </article>
+
+      <!-- 5. Charts & budgets -->
+      <article id="charts" class="zigzag-row">
+        <div class="zigzag-art" aria-hidden="true">
+          <svg viewBox="0 0 220 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <polygon points="36,142 36,104 64,104 64,142" fill="#34D399" />
+            <polygon points="78,142 78,86 106,86 106,142" fill="#078B61" />
+            <polygon points="120,142 120,68 148,68 148,142" fill="#0D9488" />
+            <polygon points="162,142 162,48 190,48 190,142" fill="#18221D" />
+            <polyline
+              points="44,82 92,62 134,44 176,22"
+              stroke="#EA580C"
+              stroke-width="6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <polygon points="178,10 198,18 184,36" fill="#EA580C" />
+            <rect x="28" y="142" width="168" height="8" rx="4" fill="#C5DED4" />
+          </svg>
+        </div>
+        <div class="zigzag-copy">
+          <h2>Charts, breakdowns &amp; group budgets</h2>
+          <p>
+            Switch between All, Shared, and Personal spending over Daily, Weekly, and 6-Month
+            charts with category donuts and monthly, weekly, or trip budgets (75%/90%/100% alerts).
+          </p>
+        </div>
+      </article>
+
+      <!-- 6. Smart local category suggestions -->
+      <article id="categories" class="zigzag-row is-reversed">
+        <div class="zigzag-art" aria-hidden="true">
+          <svg viewBox="0 0 220 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <polygon points="44,72 108,28 176,42 162,110 98,154 36,138" fill="#078B61" />
+            <polygon points="108,28 176,42 162,110 100,90" fill="#059669" />
+            <circle cx="144" cy="58" r="10" fill="#FFFFFF" />
+            <polygon points="56,120 90,78 134,94 98,136" fill="#34D399" opacity="0.45" />
+            <polygon points="166,104 176,124 196,130 176,138 166,158 158,138 138,130 158,124" fill="#EA580C" />
+          </svg>
+        </div>
+        <div class="zigzag-copy">
+          <h2>Smart on-device categorization</h2>
+          <p>
+            Get automatic category and subcategory predictions directly from your title and notes—and
+            let the engine learn from your edits locally without cloud AI APIs.
+          </p>
+        </div>
+      </article>
+
+      <!-- 7. Simplify debts & settled tracking (existing repo illustration) -->
+      <article id="settlements" class="zigzag-row">
+        <div class="zigzag-art">
+          <img
+            src="assets/settled-illustration.png"
+            alt="All group debts settled illustration"
+            loading="lazy"
+          />
+        </div>
+        <div class="zigzag-copy">
+          <h2>Simplify debts &amp; record settlements</h2>
+          <p>
+            See instant "You owe" and "You are owed" totals, enable Simplify Debts per group to reduce
+            transfer count, and log settled repayments manually.
+          </p>
+        </div>
+      </article>
+
+      <!-- 8. Offline SQLite & Expense Search -->
+      <article id="offline" class="zigzag-row is-reversed">
+        <div class="zigzag-art" aria-hidden="true">
+          <svg viewBox="0 0 220 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="96" cy="78" r="46" fill="#078B61" />
+            <polygon points="96,32 142,78 96,124" fill="#0D9488" />
+            <circle cx="96" cy="78" r="28" fill="#ECF8F3" />
+            <path d="M126 112l44 44" stroke="#18221D" stroke-width="18" stroke-linecap="round" />
+            <path d="M126 112l44 44" stroke="#34D399" stroke-width="8" stroke-linecap="round" />
+            <rect x="82" y="72" width="28" height="6" rx="3" fill="#078B61" />
+            <rect x="82" y="83" width="20" height="6" rx="3" fill="#059669" />
+          </svg>
+        </div>
+        <div class="zigzag-copy">
+          <h2>Offline SQLite &amp; fast expense search</h2>
+          <p>
+            Keep logging, editing, and searching transactions with zero internet signal. Local SQLite
+            persistence automatically syncs queued changes via Cloud Firestore once back online.
+          </p>
+        </div>
+      </article>
+
+      <!-- 9. CSV export, PIN lock & 8 languages -->
+      <article id="security" class="zigzag-row">
+        <div class="zigzag-art" aria-hidden="true">
+          <svg viewBox="0 0 220 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <polygon points="110,22 174,48 164,122 110,158 56,122 46,48" fill="#078B61" />
+            <polygon points="110,22 174,48 164,122 110,158" fill="#059669" />
+            <rect x="88" y="84" width="44" height="36" rx="8" fill="#FFFFFF" />
+            <path d="M96 84V72a14 14 0 0 1 28 0v12" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" />
+            <circle cx="110" cy="101" r="5" fill="#18221D" />
+            <polygon points="154,110 194,110 194,154 154,154" fill="#EA580C" />
+            <text x="160" y="138" fill="#FFFFFF" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="800">CSV</text>
+          </svg>
+        </div>
+        <div class="zigzag-copy">
+          <h2>CSV export, biometric lock &amp; 8 languages</h2>
+          <p>
+            Export clean CSV reports anytime, protect access with a PIN passcode or biometrics, and
+            switch effortlessly across Light/Dark themes and 8 supported languages.
+          </p>
+        </div>
+      </article>
     </section>
 
-    <!-- How It Works -->
-    <section id="how-it-works" class="section" aria-labelledby="how-heading">
-      <div class="container">
-        <div class="section-header">
-          <h2 id="how-heading">How Splitwiser works</h2>
-          <p>Start in seconds—with or without creating an account first.</p>
-        </div>
-
-        <div class="steps-grid">
-          <div class="step-card">
-            <span class="step-num">1</span>
-            <h3>Add personal expenses or create a group</h3>
-            <p>Open a personal ledger or pick a group template like Trip, Home, Couple, Family, or Work and invite members via code or QR.</p>
-          </div>
-          <div class="step-card">
-            <span class="step-num">2</span>
-            <h3>Record expenses and split bills</h3>
-            <p>Enter amounts in any supported currency, attach local notes or receipts, let local categorization assist you, and choose your split mode.</p>
-          </div>
-          <div class="step-card">
-            <span class="step-num">3</span>
-            <h3>Track spending and settle balances</h3>
-            <p>Explore monthly charts and budgets, see simplified "who owes whom" amounts, and record settlements whenever payments happen.</p>
-          </div>
-        </div>
+    <!-- Full-Bleed Pastel Band ("Plus...") + 2-Column Perks -->
+    <section id="plus" aria-labelledby="plus-heading">
+      <div class="plus-band">
+        <h2 id="plus-heading">Plus...</h2>
       </div>
-    </section>
 
-    <!-- Practical Benefits -->
-    <section class="section section-muted" aria-labelledby="benefits-heading">
-      <div class="container">
-        <div class="section-header">
-          <h2 id="benefits-heading">Designed to stay simple and dependable</h2>
-          <p>Practical money clarity without subscriptions, banner ads, or invasive device permissions.</p>
+      <div class="perks-two-col">
+        <div class="perk-item">
+          <div class="perk-icon" aria-hidden="true">
+            <svg width="112" height="96" viewBox="0 0 112 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="24,14 88,14 106,38 56,90 6,38" fill="#078B61" />
+              <polygon points="24,14 56,14 42,38 6,38" fill="#34D399" />
+              <polygon points="56,14 88,14 106,38 70,38" fill="#059669" />
+              <polygon points="42,38 70,38 56,90" fill="#10B981" />
+              <polygon points="6,38 42,38 56,90" fill="#0D9488" />
+            </svg>
+          </div>
+          <h3>Guest mode &amp; private by default</h3>
+          <p>
+            Start tracking right away without creating an account, attach optional local receipt
+            photos, or delete your account anytime.
+          </p>
         </div>
 
-        <div class="benefits-grid">
-          <div class="benefit-item">
-            <h3>Keep personal &amp; shared separate</h3>
-            <p>Never confuse personal daily purchases with group expenses inside Statistics or Group Budgets.</p>
+        <div class="perk-item">
+          <div class="perk-icon" aria-hidden="true">
+            <svg width="112" height="96" viewBox="0 0 112 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="22,42 74,20 74,76 22,54" fill="#078B61" />
+              <polygon points="74,20 90,14 90,82 74,76" fill="#059669" />
+              <rect x="26" y="54" width="12" height="24" rx="4" fill="#273830" />
+              <circle cx="76" cy="64" r="22" fill="#FFFFFF" stroke="#EA580C" stroke-width="6" />
+              <line x1="62" y1="50" x2="90" y2="78" stroke="#EA580C" stroke-width="6" stroke-linecap="round" />
+            </svg>
           </div>
-          <div class="benefit-item">
-            <h3>Exact currency-safe calculations</h3>
-            <p>Every split and balance uses minor-unit integer math and isolates currencies cleanly.</p>
-          </div>
-          <div class="benefit-item">
-            <h3>Works offline anywhere</h3>
-            <p>Log expenses during flights or poor signal via local SQLite; sync resumes automatically online.</p>
-          </div>
-          <div class="benefit-item">
-            <h3>Find transactions fast</h3>
-            <p>Search group expenses by description, amount, category, or payer name in real time.</p>
-          </div>
-          <div class="benefit-item">
-            <h3>Export your records</h3>
-            <p>Generate RFC-4180 CSV exports or concise summary messages to share with your group.</p>
-          </div>
-          <div class="benefit-item">
-            <h3>Respects your privacy</h3>
-            <p>Zero advertising SDKs, zero data brokering, and dedicated in-app or web account deletion.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Frequently Asked Questions -->
-    <section id="faq" class="section" aria-labelledby="faq-heading">
-      <div class="container">
-        <div class="section-header">
-          <h2 id="faq-heading">Frequently asked questions</h2>
-          <p>Straight answers reflecting what Splitwiser actually provides in production.</p>
-        </div>
-
-        <div class="faq-list">
-          <details class="faq-item">
-            <summary>What is Splitwiser?<span class="faq-plus" aria-hidden="true">+</span></summary>
-            <div class="faq-answer">Splitwiser is an Android mobile application for tracking everyday personal expenses and splitting shared group bills with friends, family, roommates, couples, and travel companions.</div>
-          </details>
-
-          <details class="faq-item">
-            <summary>Is Splitwiser available on Android?<span class="faq-plus" aria-hidden="true">+</span></summary>
-            <div class="faq-answer">Yes. Splitwiser is available on Google Play under package ID <code>com.prashiln79.splitwiser</code>. You can install it directly from Google Play or via our dedicated <code>/download/</code> link.</div>
-          </details>
-
-          <details class="faq-item">
-            <summary>Can I track personal expenses?<span class="faq-plus" aria-hidden="true">+</span></summary>
-            <div class="faq-answer">Yes. Splitwiser includes a dedicated Personal tracker alongside shared groups so you can log everyday personal transactions, view personal monthly summaries, and keep them separate from shared debt balances.</div>
-          </details>
-
-          <details class="faq-item">
-            <summary>Can I share expenses with friends outside groups?<span class="faq-plus" aria-hidden="true">+</span></summary>
-            <div class="faq-answer">Yes. Beyond multi-member groups, Splitwiser lets you track direct 1-on-1 expenses and settlements with individual friends.</div>
-          </details>
-
-          <details class="faq-item">
-            <summary>How does bill splitting work?<span class="faq-plus" aria-hidden="true">+</span></summary>
-            <div class="faq-answer">You can split any bill equally, by exact amounts, percentages, weighted shares, custom adjustments, or itemized line items—including expenses paid by multiple co-payers.</div>
-          </details>
-
-          <details class="faq-item">
-            <summary>Can I manage and simplify group balances?<span class="faq-plus" aria-hidden="true">+</span></summary>
-            <div class="faq-answer">Yes. Group balances calculate net amounts owed per member and support an optional Simplify Debts setting to minimize transfer count. Settlements are recorded manually when members pay each other back (Splitwiser does not process bank or UPI payments directly).</div>
-          </details>
-
-          <details class="faq-item">
-            <summary>Does Splitwiser support multiple currencies?<span class="faq-plus" aria-hidden="true">+</span></summary>
-            <div class="faq-answer">Yes. Expenses can be recorded across major global currencies (such as INR, USD, EUR, GBP, and 3-decimal currencies like KWD). Balances and analytics remain isolated per currency without distorting totals, and explicit currency conversions can be recorded inside groups.</div>
-          </details>
-
-          <details class="faq-item">
-            <summary>Can I use Splitwiser offline?<span class="faq-plus" aria-hidden="true">+</span></summary>
-            <div class="faq-answer">Yes. Splitwiser stores your groups, expenses, categories, and balances in a local SQLite database and queues offline changes in a sync queue so edits synchronize with Cloud Firestore when your connection returns.</div>
-          </details>
-
-          <details class="faq-item">
-            <summary>Does Splitwiser read bank SMS messages or access bank accounts?<span class="faq-plus" aria-hidden="true">+</span></summary>
-            <div class="faq-answer">No. Splitwiser does not request SMS permissions, connect to bank accounts, or run background transaction scrapers. You add expenses directly, assisted by fast on-device description and category suggestions.</div>
-          </details>
-
-          <details class="faq-item">
-            <summary>Is Splitwiser free and ad-free?<span class="faq-plus" aria-hidden="true">+</span></summary>
-            <div class="faq-answer">Yes. Splitwiser is free on Google Play with zero advertising SDKs and a strict no-sale policy for personal and ledger data.</div>
-          </details>
-        </div>
-      </div>
-    </section>
-
-    <!-- Final Call to Action -->
-    <section class="section" aria-labelledby="cta-heading">
-      <div class="container">
-        <div class="final-cta">
-          <h2 id="cta-heading">Make shared expenses simpler.</h2>
-          <p>Download Splitwiser on Android to keep personal spending organized, split group bills fairly, and settle balances clearly.</p>
-          <div class="final-cta-links">
-            <a
-              class="btn btn-primary btn-lg"
-              data-play-cta
-              href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
-              target="_blank"
-              rel="noopener"
-            >
-              Download Splitwiser
-            </a>
-            <a class="btn btn-secondary btn-lg" href="download/">
-              Open Download Redirect Page
-            </a>
-          </div>
+          <h3>A totally ad-free experience</h3>
+          <p>
+            No advertising SDKs, no interrupted screens, and a strict no-sale guarantee for every
+            personal and group expense record.
+          </p>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- Footer -->
+  <!-- 3-Column Footer + Google Play Badge + Flush Bottom Mountain Silhouette -->
   <footer class="site-footer">
-    <div class="container">
-      <div class="footer-grid">
-        <div class="footer-brand">
-          <a href="#top" class="brand">
-            <img src="icon.png" alt="Splitwiser logo" width="34" height="34" />
-            <span class="wordmark">Splitwiser</span>
-          </a>
-          <p>Simple personal expense tracking and shared bill splitting for friends, roommates, couples, families, and travel groups.</p>
+    <div class="footer-inner">
+      <div class="footer-columns">
+        <div class="footer-col is-teal">
+          <h4>Splitwiser</h4>
+          <ul>
+            <li><a href="#top">Overview</a></li>
+            <li><a href="#features">All Features</a></li>
+            <li><a href="#hero-widget">Workflows</a></li>
+            <li><a href="#plus">Privacy &amp; Ad-Free</a></li>
+            <li><a href="download/">Download Redirect</a></li>
+          </ul>
         </div>
 
-        <nav class="footer-links" aria-label="Footer links">
-          <a
-            data-play-cta
-            href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
-            target="_blank"
-            rel="noopener"
-          >
-            Google Play Store
-          </a>
-          <a href="download/">Download Route</a>
-          <a href="https://github.com/prashiln79/splitwiser" target="_blank" rel="noopener">GitHub Repository</a>
-          <a href="https://github.com/prashiln79/splitwiser/issues" target="_blank" rel="noopener">Issues</a>
-          <a href="privacy-policy.html">Privacy Policy</a>
-          <a href="delete-account.html">Delete Account</a>
-        </nav>
+        <div class="footer-col is-warm">
+          <h4>Capabilities</h4>
+          <ul>
+            <li><a href="#personal">Personal Ledger</a></li>
+            <li><a href="#splits">6 Split Modes</a></li>
+            <li><a href="#currency">Multi-Currency</a></li>
+            <li><a href="#charts">Charts &amp; Budgets</a></li>
+            <li><a href="#offline">Offline &amp; Search</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col is-neutral">
+          <h4>More</h4>
+          <ul>
+            <li><a href="privacy-policy.html">Privacy Policy</a></li>
+            <li><a href="delete-account.html">Delete Account</a></li>
+            <li>
+              <a href="https://github.com/prashiln79/splitwiser" target="_blank" rel="noopener noreferrer">
+                GitHub Repo
+              </a>
+            </li>
+            <li>
+              <a href="https://github.com/prashiln79/splitwiser/issues" target="_blank" rel="noopener noreferrer">
+                Report an Issue
+              </a>
+            </li>
+          </ul>
+        </div>
       </div>
 
-      <div class="footer-bottom">
-        <span>&copy; 2026 Splitwiser &middot; Developed by Prashil Wadkar (<code>com.prashiln79.splitwiser</code>)</span>
-        <span>Zero Ads &middot; Offline-First Android App</span>
+      <div class="footer-store">
+        <a
+          class="google-play-badge"
+          data-play-cta
+          href="https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Get Splitwiser on Google Play"
+        >
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M3.6 2.3a1.4 1.4 0 0 0-.6 1.16v17.08c0 .5.23.93.6 1.16l.1.06 9.57-9.57v-.22L3.7 2.24l-.1.06z" fill="#32BBFF" />
+            <path d="M16.37 15.07l-3.19-3.19v-.22l3.19-3.19.07.04 3.78 2.15c1.08.61 1.08 1.61 0 2.22l-3.78 2.15-.07.04z" fill="#FFCE00" />
+            <path d="M13.1 11.99L4.16 20.93c.33.19.77.17 1.25-.1l8.78-4.99-1.09-3.85z" fill="#F04A49" />
+            <path d="M13.1 11.56l1.09-3.85L5.41 2.72c-.48-.27-.92-.29-1.25-.1l8.94 8.94z" fill="#32DE84" />
+          </svg>
+          <span>
+            <span class="google-play-badge-kicker">Get it on</span>
+            <span class="google-play-badge-name">Google Play</span>
+          </span>
+        </a>
+
+        <p class="footer-credit">
+          Built by Prashil Wadkar &bull; Android package <code>com.prashiln79.splitwiser</code>
+        </p>
       </div>
+    </div>
+
+    <!-- Bottom Flush Low-Poly Mountain Silhouette (no mirror reflection) -->
+    <div class="footer-mountains" aria-hidden="true">
+      <svg
+        class="mountain-svg"
+        viewBox="0 0 1440 120"
+        preserveAspectRatio="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <polygon points="0,120 0,78 96,36 212,120" fill="#18221D" />
+        <polygon points="96,36 212,120 318,58" fill="#273830" />
+        <polygon points="212,120 318,58 430,120" fill="#078B61" />
+        <polygon points="318,58 468,18 430,120" fill="#059669" />
+        <polygon points="468,18 595,88 430,120" fill="#34D399" />
+        <polygon points="468,18 595,88 688,40" fill="#0D9488" />
+        <polygon points="595,88 688,40 778,120 430,120" fill="#18221D" />
+        <polygon points="688,40 835,14 778,120" fill="#EA580C" />
+        <polygon points="835,14 960,86 778,120" fill="#FB923C" />
+        <polygon points="835,14 960,86 1080,44" fill="#078B61" />
+        <polygon points="960,86 1080,44 1192,120 778,120" fill="#14B8A6" />
+        <polygon points="1080,44 1236,24 1192,120" fill="#18221D" />
+        <polygon points="1236,24 1358,78 1192,120" fill="#059669" />
+        <polygon points="1236,24 1440,52 1358,78" fill="#34D399" />
+        <polygon points="1358,78 1440,52 1440,120 1192,120" fill="#273830" />
+      </svg>
     </div>
   </footer>
-
-  <!-- Lightbox Preview Dialog -->
-  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="lightbox-title">
-    <div class="lightbox-dialog">
-      <div class="lightbox-header">
-        <h3 id="lightbox-title">Preview</h3>
-        <button id="lightbox-close" class="icon-btn" type="button" aria-label="Close image preview">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-      </div>
-      <img id="lightbox-img" class="lightbox-img" src="assets/feature-graphic-1024x500.jpg" alt="" />
-      <p id="lightbox-caption" class="lightbox-caption"></p>
-    </div>
-  </div>
 
   <script src="app.js"></script>
 </body>

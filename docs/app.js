@@ -1,7 +1,7 @@
 (function () {
   var PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.prashiln79.splitwiser';
 
-  // 1. Theme Toggle (Light / Dark matching system preference or user toggle)
+  // 1. Light / Dark Theme Persistence
   var root = document.documentElement;
   var themeToggle = document.getElementById('theme-toggle');
   var sunIcon = document.getElementById('icon-sun');
@@ -22,10 +22,11 @@
   } catch (e) {}
 
   var initialTheme =
-    savedTheme ||
-    (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+    savedTheme === 'dark' || savedTheme === 'light'
+      ? savedTheme
+      : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
       ? 'dark'
-      : 'light');
+      : 'light';
   applyTheme(initialTheme);
 
   if (themeToggle) {
@@ -38,111 +39,70 @@
     });
   }
 
-  // 2. Mobile Navigation Drawer
-  var menuBtn = document.getElementById('mobile-menu-btn');
-  var drawer = document.getElementById('mobile-drawer');
-  if (menuBtn && drawer) {
-    menuBtn.addEventListener('click', function () {
-      var isOpen = drawer.classList.toggle('is-open');
-      menuBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    });
+  // 2. Hero Signature Interactive Workflow Card
+  var widget = document.getElementById('hero-widget');
+  var planCards = document.querySelectorAll('.plan-card');
+  var expandBtn = document.getElementById('toggle-card-options');
+  var ctaEl = document.getElementById('hero-primary-cta');
+  var summaryEl = document.getElementById('card-selected-summary');
 
-    drawer.querySelectorAll('a').forEach(function (link) {
-      link.addEventListener('click', function () {
-        drawer.classList.remove('is-open');
-        menuBtn.setAttribute('aria-expanded', 'false');
-      });
-    });
-  }
-
-  // 3. Hero Interactive Capability Switcher (verified product capabilities only)
-  var tabButtons = document.querySelectorAll('[data-hero-tab]');
-  var tabTitleEl = document.getElementById('hero-tab-title');
-  var tabDescEl = document.getElementById('hero-tab-desc');
-
-  var TAB_COPY = {
+  var WORKFLOW_DETAILS = {
     personal: {
-      title: 'Personal Expenses & Smart Categories',
-      desc: 'Log daily spending in a dedicated Personal ledger with automatic on-device category prediction, custom notes, and local receipt photos.'
+      summary:
+        'Includes dedicated Personal expense tracking with smart on-device categories, budgets, and offline SQLite sync.',
+      ctaText: 'Get Splitwiser on Google Play',
+      solidCta: false
     },
-    splits: {
-      title: 'Six Verified Split Methods & Multi-Payer Bills',
-      desc: 'Split equally, by exact amounts, percentages, weighted shares, custom adjustments, or itemized line items—with one or multiple co-payers.'
+    trips: {
+      summary:
+        'Great for travel groups & friends: isolate multi-currency balances, toggle Simplify Debts, and split 6 ways.',
+      ctaText: 'Get Splitwiser on Google Play',
+      solidCta: false
     },
-    balances: {
-      title: 'Net Balances & Debt Simplification',
-      desc: 'See exact "You are owed" and "You owe" totals per currency, simplify transfers inside groups, and record manual settlements cleanly.'
-    },
-    stats: {
-      title: 'Monthly Insights & Group Budgets',
-      desc: 'Inspect Daily, Weekly, and 6-Month trends, category donut charts, subcategory drill-downs, and shared budget thresholds.'
+    home: {
+      summary:
+        'Built for roommates, couples & families: custom templates, shared budgets with alerts, receipts & CSV exports.',
+      ctaText: 'Download Free on Google Play',
+      solidCta: true
     }
   };
 
-  tabButtons.forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var key = btn.getAttribute('data-hero-tab');
-      var entry = TAB_COPY[key];
-      if (!entry) return;
+  function selectWorkflowCard(card) {
+    var mode = card.getAttribute('data-mode') || 'personal';
+    var info = WORKFLOW_DETAILS[mode] || WORKFLOW_DETAILS.personal;
 
-      tabButtons.forEach(function (other) {
-        var active = other === btn;
-        other.classList.toggle('is-active', active);
-        other.setAttribute('aria-selected', active ? 'true' : 'false');
-      });
-
-      if (tabTitleEl) tabTitleEl.textContent = entry.title;
-      if (tabDescEl) tabDescEl.textContent = entry.desc;
+    planCards.forEach(function (other) {
+      var isMatch = other === card;
+      other.classList.toggle('is-selected', isMatch);
+      other.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
     });
-  });
 
-  // 4. Image Lightbox Modal
-  var lightbox = document.getElementById('lightbox');
-  var lightboxImg = document.getElementById('lightbox-img');
-  var lightboxTitle = document.getElementById('lightbox-title');
-  var lightboxCaption = document.getElementById('lightbox-caption');
-  var lightboxClose = document.getElementById('lightbox-close');
+    if (summaryEl) {
+      summaryEl.textContent = info.summary;
+    }
 
-  function openLightbox(src, title, caption) {
-    if (!lightbox || !lightboxImg) return;
-    lightboxImg.src = src;
-    lightboxImg.alt = title;
-    if (lightboxTitle) lightboxTitle.textContent = title;
-    if (lightboxCaption) lightboxCaption.textContent = caption;
-    lightbox.classList.add('is-open');
-    lightbox.setAttribute('aria-hidden', 'false');
+    if (ctaEl) {
+      ctaEl.textContent = info.ctaText;
+      ctaEl.classList.toggle('is-solid-emerald', !!info.solidCta);
+    }
   }
 
-  function closeLightbox() {
-    if (!lightbox) return;
-    lightbox.classList.remove('is-open');
-    lightbox.setAttribute('aria-hidden', 'true');
-  }
-
-  document.querySelectorAll('[data-lightbox-src]').forEach(function (card) {
+  planCards.forEach(function (card) {
     card.addEventListener('click', function () {
-      openLightbox(
-        card.getAttribute('data-lightbox-src') || '',
-        card.getAttribute('data-lightbox-title') || 'Splitwiser Visual',
-        card.getAttribute('data-lightbox-caption') || ''
-      );
+      selectWorkflowCard(card);
     });
   });
 
-  if (lightboxClose) {
-    lightboxClose.addEventListener('click', closeLightbox);
-  }
-  if (lightbox) {
-    lightbox.addEventListener('click', function (ev) {
-      if (ev.target === lightbox) closeLightbox();
+  if (expandBtn && widget) {
+    expandBtn.addEventListener('click', function () {
+      var expanded = widget.classList.toggle('is-expanded');
+      expandBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      expandBtn.textContent = expanded ? 'Show compact view' : 'View all workflows';
     });
   }
-  document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Escape') closeLightbox();
-  });
 
-  // Ensure every direct Play Store CTA points cleanly to the official listing
-  document.querySelectorAll('[data-play-cta]').forEach(function (el) {
-    el.setAttribute('href', PLAY_STORE_URL);
+  // 3. Enforce verified Google Play URL across all direct store CTAs
+  document.querySelectorAll('[data-play-cta]').forEach(function (link) {
+    link.setAttribute('href', PLAY_STORE_URL);
   });
 })();
