@@ -1084,6 +1084,12 @@ export interface ResolvedGroupCategoryProfile {
   byId: Map<string, EffectiveGroupCategoryItem>;
 }
 
+const profileStringCache = new Map<string, ResolvedGroupCategoryProfile>();
+const profileObjectCache = new WeakMap<
+  object,
+  { sig: string; profileRef: unknown; result: ResolvedGroupCategoryProfile }
+>();
+
 export function resolveEffectiveGroupCategoryProfile(
   groupOrType?:
     | Pick<Group, 'id' | 'type' | 'icon' | 'isPersonal' | 'settings'>
@@ -1095,6 +1101,18 @@ export function resolveEffectiveGroupCategoryProfile(
     (groupOrType as Group)?.isPersonal || groupOrType?.type === 'personal'
       ? 'personal'
       : (groupOrType?.type || (groupOrType as Group)?.icon || 'other');
+
+  if (!groupOrType || typeof groupOrType !== 'object') {
+    const strKey = String(fallbackType || 'other');
+    const cachedStr = profileStringCache.get(strKey);
+    if (cachedStr) return cachedStr;
+  } else {
+    const sig = `${fallbackType}|${storedProfile?.templateGroupType || ''}|${storedProfile?.updatedAt || 0}|${storedProfile?.enabledCategoryIds?.length ?? -1}|${storedProfile?.customCategories?.length ?? 0}|${storedProfile?.archivedCategoryIds?.length ?? 0}`;
+    const cachedObj = profileObjectCache.get(groupOrType);
+    if (cachedObj && cachedObj.profileRef === storedProfile && cachedObj.sig === sig) {
+      return cachedObj.result;
+    }
+  }
   const templateGroupType = normalizeGroupTypeForTemplate(
     storedProfile?.templateGroupType || fallbackType
   );
@@ -1247,7 +1265,7 @@ export function resolveEffectiveGroupCategoryProfile(
     .filter((item) => item.isArchived)
     .sort((a, b) => a.orderIndex - b.orderIndex);
 
-  return {
+  const result: ResolvedGroupCategoryProfile = {
     templateGroupType,
     template,
     enabledCategoryIds: enabledItems.map((i) => i.id),
@@ -1261,6 +1279,19 @@ export function resolveEffectiveGroupCategoryProfile(
     archivedItems,
     byId,
   };
+
+  if (!groupOrType || typeof groupOrType !== 'object') {
+    profileStringCache.set(String(fallbackType || 'other'), result);
+  } else {
+    const sig = `${fallbackType}|${storedProfile?.templateGroupType || ''}|${storedProfile?.updatedAt || 0}|${storedProfile?.enabledCategoryIds?.length ?? -1}|${storedProfile?.customCategories?.length ?? 0}|${storedProfile?.archivedCategoryIds?.length ?? 0}`;
+    profileObjectCache.set(groupOrType, {
+      sig,
+      profileRef: storedProfile,
+      result,
+    });
+  }
+
+  return result;
 }
 
 export function generateCustomCategoryId(groupId: string, label: string): string {
@@ -1741,9 +1772,13 @@ export function resolveGroupExpenseCategory(
   groupOrProfile?:
     | Pick<Group, 'id' | 'type' | 'icon' | 'isPersonal' | 'settings'>
     | { id?: string; type?: string; settings?: GroupSettings }
-    | null
+    | null,
+  options?: {
+    effectiveProfile?: ResolvedGroupCategoryProfile;
+    fastBatch?: boolean;
+  }
 ): ResolvedGroupCategoryResult {
-  const effective = resolveEffectiveGroupCategoryProfile(groupOrProfile);
+  const effective = options?.effectiveProfile || resolveEffectiveGroupCategoryProfile(groupOrProfile);
   const meta = extractExpenseCategoryMeta(expense);
   const desc = (expense.description || '').trim();
 
@@ -1832,7 +1867,17 @@ export function resolveGroupExpenseCategory(
 
   // If still no explicit category, run context-aware detection (matching description)
   if (!resolvedCatId) {
-    const detected = detectGroupCategory(desc, groupOrProfile, undefined, expense.tags);
+    const detected = detectGroupCategory(
+      desc,
+      groupOrProfile,
+      undefined,
+      expense.tags,
+      undefined,
+      {
+        effectiveProfile: effective,
+        fastBatch: options?.fastBatch,
+      }
+    );
     resolvedCatId = detected.categoryId;
     if (!resolvedSubId && detected.subcategoryId) {
       resolvedSubId = detected.subcategoryId;
@@ -1911,6 +1956,20 @@ function matchNormalizedKeyword(normalizedDesc: string, token: string): boolean 
   return re.test(normalizedDesc) || normalizedDesc.includes(normToken);
 }
 
+const allowedCategoriesByEnabledItems = new WeakMap<
+  EffectiveGroupCategoryItem[],
+  ReturnType<typeof toAllowedCategoriesFromGroupItems>
+>();
+
+function getCachedAllowedCategories(effective: ResolvedGroupCategoryProfile) {
+  let cached = allowedCategoriesByEnabledItems.get(effective.enabledItems);
+  if (!cached) {
+    cached = toAllowedCategoriesFromGroupItems(effective.enabledItems);
+    allowedCategoriesByEnabledItems.set(effective.enabledItems, cached);
+  }
+  return cached;
+}
+
 export function predictGroupExpenseCategory(params: {
   description?: string;
   notes?: string;
@@ -1925,7 +1984,7 @@ export function predictGroupExpenseCategory(params: {
     | null;
 }): ExpensePrediction {
   const effective = resolveEffectiveGroupCategoryProfile(params.group);
-  const allowedCategories = toAllowedCategoriesFromGroupItems(effective.enabledItems);
+  const allowedCategories = getCachedAllowedCategories(effective);
   return expenseCategoryService.predict({
     description: params.description,
     notes: params.notes,
@@ -1949,9 +2008,13 @@ export function detectGroupCategory(
     | null,
   userId?: string,
   tags?: string[],
-  notes?: string
+  notes?: string,
+  options?: {
+    effectiveProfile?: ResolvedGroupCategoryProfile;
+    fastBatch?: boolean;
+  }
 ): { categoryId: string; subcategoryId: string | null; isCustom: boolean } {
-  const effective = resolveEffectiveGroupCategoryProfile(groupOrProfile);
+  const effective = options?.effectiveProfile || resolveEffectiveGroupCategoryProfile(groupOrProfile);
   const normDesc = normalizeText(description || '');
 
   // If explicit description matches custom group category or template subcategory directly, preserve exact subcategory resolution
@@ -1979,6 +2042,42 @@ export function detectGroupCategory(
         return { categoryId: item.id, subcategoryId: null, isCustom: false };
       }
     }
+  }
+
+  // Fast batch path for bulk chart/picker aggregation: map deterministic rule detection into active group template without full ML training
+  if (options?.fastBatch) {
+    const legacy = detectCategory(description, tags);
+    const hierarchy = resolveExpenseCategoryHierarchy({
+      description,
+      tags: tags || [],
+      category: legacy,
+    });
+    const candidates = [
+      legacy,
+      hierarchy.mainCategory,
+      getMainCategoryForLegacy(legacy),
+      'General',
+    ].filter(Boolean);
+    for (const cand of candidates) {
+      const matchedItem = effective.byId.get(cand);
+      if (matchedItem && !matchedItem.isArchived) {
+        const subId =
+          hierarchy.subcategoryId &&
+          matchedItem.subcategories.some((s) => s.id === hierarchy.subcategoryId)
+            ? hierarchy.subcategoryId
+            : null;
+        return {
+          categoryId: matchedItem.id,
+          subcategoryId: subId,
+          isCustom: Boolean(matchedItem.isCustom),
+        };
+      }
+    }
+    return {
+      categoryId: 'General',
+      subcategoryId: null,
+      isCustom: false,
+    };
   }
 
   // Delegate hybrid scoring, user learning, TF-IDF, Naive Bayes & calibrated classification to shared engine
@@ -2046,7 +2145,10 @@ export function getGroupPickerCategories(
 
   for (const exp of groupExpenses) {
     if (exp.isDeleted) continue;
-    const resolved = resolveGroupExpenseCategory(exp, groupOrProfile);
+    const resolved = resolveGroupExpenseCategory(exp, groupOrProfile, {
+      effectiveProfile: effective,
+      fastBatch: true,
+    });
     if (resolved.categoryId === 'Uncategorized') continue;
     const ts = exp.createdAt ? new Date(exp.createdAt).getTime() : 0;
     const prev = statsMap.get(resolved.categoryId) || { count: 0, lastUsedAt: 0 };
@@ -2208,7 +2310,10 @@ export function buildGroupCategoryBreakdown<
 
   for (const exp of matching) {
     const groupObj = options?.group || options?.groupsById?.get(exp.groupId) || null;
-    const resolved = resolveGroupExpenseCategory(exp, groupObj);
+    const resolved = resolveGroupExpenseCategory(exp, groupObj, {
+      effectiveProfile: singleGroupProfile || undefined,
+      fastBatch: true,
+    });
 
     const amtMinor = toMinorUnit(exp.amount || 0, targetCurrency);
     let shareDecimal = 0;

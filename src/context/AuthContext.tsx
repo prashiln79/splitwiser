@@ -5,6 +5,7 @@ import React, {
   useState,
   useCallback,
   useMemo,
+  useRef,
   ReactNode,
 } from 'react';
 import { AppUser } from '../types';
@@ -85,19 +86,61 @@ export const AuthContext = createContext<AuthContextValue | null>(null);
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
+function areAppUsersEqual(a: AppUser | null, b: AppUser | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.uid === b.uid &&
+    a.name === b.name &&
+    a.email === b.email &&
+    a.imageUrl === b.imageUrl &&
+    a.customPhotoUrl === b.customPhotoUrl &&
+    a.googlePhotoUrl === b.googlePhotoUrl &&
+    a.photoSource === b.photoSource &&
+    a.photoURL === b.photoURL &&
+    a.authProvider === b.authProvider &&
+    a.phone === b.phone &&
+    a.currency === b.currency &&
+    a.timezone === b.timezone &&
+    a.language === b.language &&
+    Boolean(a.onboardingCompleted) === Boolean(b.onboardingCompleted) &&
+    Boolean(a.hasCompletedProfile) === Boolean(b.hasCompletedProfile) &&
+    Boolean(a.isAnonymous) === Boolean(b.isAnonymous)
+  );
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AppUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const userRef = useRef<AppUser | null>(null);
+  const initializedUidRef = useRef<string | null>(null);
+
+  const setUserIfChanged = useCallback((next: AppUser | null) => {
+    setUser((prev) => {
+      if (areAppUsersEqual(prev, next)) {
+        return prev;
+      }
+      userRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const initializeSyncOnce = useCallback((uid: string) => {
+    if (!uid || initializedUidRef.current === uid) return;
+    initializedUidRef.current = uid;
+    syncService.initialize(uid);
+  }, []);
 
   const refreshUser = useCallback(async () => {
-    if (user?.uid) {
-      const profile = await loadUserProfile(user.uid);
-      if (profile) {
-        setUser(profile);
+    const uid = userRef.current?.uid;
+    if (uid) {
+      const profile = await loadUserProfile(uid);
+      if (profile && !areAppUsersEqual(userRef.current, profile)) {
+        setUserIfChanged(profile);
         saveCachedUserProfile(profile).catch(() => {});
       }
     }
-  }, [user?.uid]);
+  }, [setUserIfChanged]);
 
   useEffect(() => {
     if (user?.currency) {
@@ -113,9 +156,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!isMounted) return;
         if (cached && cached.uid) {
           if (cached.currency) setDefaultCurrency(cached.currency);
-          setUser(cached);
+          setUserIfChanged(cached);
           setIsLoading(false);
-          syncService.initialize(cached.uid);
+          initializeSyncOnce(cached.uid);
         }
       })
       .catch(() => {});
@@ -131,113 +174,131 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isMounted = false;
       clearTimeout(safetyTimer);
     };
-  }, []);
+  }, [initializeSyncOnce, setUserIfChanged]);
 
   useEffect(() => {
+    let isMounted = true;
     // Subscribe to Firebase Auth state changes
     const unsubscribe = subscribeToAuthState(async (firebaseUser) => {
+      if (!isMounted) return;
       if (firebaseUser) {
-        // Read local profile cache and local onboarding flag synchronously
-        const [cached, localOnboardingDone] = await Promise.all([
-          getCachedUserProfile(),
-          isOnboardingCompleted(firebaseUser.uid),
-        ]);
-
-        if (cached && cached.uid === firebaseUser.uid) {
-          if (cached.currency) setDefaultCurrency(cached.currency);
-          setUser(cached);
+        // Skip duplicate AsyncStorage cache read + state churn when fast-path already hydrated this uid
+        if (userRef.current?.uid === firebaseUser.uid) {
           setIsLoading(false);
-          syncService.initialize(firebaseUser.uid);
+          initializeSyncOnce(firebaseUser.uid);
         } else {
-          const hasCompletedProfile = Boolean(firebaseUser.displayName && !firebaseUser.isAnonymous);
-          const onboardingCompleted = Boolean(localOnboardingDone);
+          // Read local profile cache and local onboarding flag in parallel
+          const [cached, localOnboardingDone] = await Promise.all([
+            getCachedUserProfile(),
+            isOnboardingCompleted(firebaseUser.uid),
+          ]);
+          if (!isMounted) return;
 
-          const initialProfile: AppUser = {
-            uid: firebaseUser.uid,
-            name: firebaseUser.displayName || '',
-            email: firebaseUser.email || undefined,
-            imageUrl: firebaseUser.photoURL || undefined,
-            photoURL: firebaseUser.photoURL || undefined,
-            createdAt: new Date(),
-            isAnonymous: firebaseUser.isAnonymous,
-            authProvider: firebaseUser.isAnonymous ? 'anonymous' : 'password',
-            hasCompletedProfile,
-            onboardingCompleted,
-          };
-          setUser(initialProfile);
-          setIsLoading(false);
-          syncService.initialize(firebaseUser.uid);
+          if (cached && cached.uid === firebaseUser.uid) {
+            if (cached.currency) setDefaultCurrency(cached.currency);
+            setUserIfChanged(cached);
+            setIsLoading(false);
+            initializeSyncOnce(firebaseUser.uid);
+          } else {
+            const hasCompletedProfile = Boolean(firebaseUser.displayName && !firebaseUser.isAnonymous);
+            const onboardingCompleted = Boolean(localOnboardingDone);
+
+            const initialProfile: AppUser = {
+              uid: firebaseUser.uid,
+              name: firebaseUser.displayName || '',
+              email: firebaseUser.email || undefined,
+              imageUrl: firebaseUser.photoURL || undefined,
+              photoURL: firebaseUser.photoURL || undefined,
+              createdAt: new Date(),
+              isAnonymous: firebaseUser.isAnonymous,
+              authProvider: firebaseUser.isAnonymous ? 'anonymous' : 'password',
+              hasCompletedProfile,
+              onboardingCompleted,
+            };
+            setUserIfChanged(initialProfile);
+            setIsLoading(false);
+            initializeSyncOnce(firebaseUser.uid);
+          }
         }
 
         // Background sync: verify and refresh profile from cloud without holding splash screen hostage
         try {
           const profile = await syncGoogleProfileOnAuth(firebaseUser);
-          if (profile) {
+          if (!isMounted || !profile) return;
+          if (!areAppUsersEqual(userRef.current, profile)) {
             if (profile.currency) setDefaultCurrency(profile.currency);
-            setUser(profile);
+            setUserIfChanged(profile);
             saveCachedUserProfile(profile).catch(() => {});
           }
         } catch (err) {
           console.warn('[AuthContext] Background profile sync notice:', err);
         }
       } else {
-        setUser(null);
+        initializedUidRef.current = null;
+        setUserIfChanged(null);
         clearAllUserData().catch(() => {});
         setIsLoading(false);
       }
     });
 
-    return unsubscribe;
-  }, []);
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
+  }, [initializeSyncOnce, setUserIfChanged]);
 
   const signInAsGuest = useCallback(async (): Promise<AppUser> => {
     const profile = await serviceSignInAsGuest();
-    setUser(profile);
+    setUserIfChanged(profile);
     return profile;
-  }, []);
+  }, [setUserIfChanged]);
 
   const signUpWithEmail = useCallback(async (email: string, pass: string, name?: string): Promise<AppUser> => {
     const profile = await serviceSignUpWithEmail(email, pass, name);
-    setUser(profile);
+    setUserIfChanged(profile);
     return profile;
-  }, []);
+  }, [setUserIfChanged]);
 
   const signInWithEmail = useCallback(async (email: string, pass: string): Promise<AppUser> => {
     const profile = await serviceSignInWithEmail(email, pass);
-    setUser(profile);
+    setUserIfChanged(profile);
     return profile;
-  }, []);
+  }, [setUserIfChanged]);
 
   const completeProfile = useCallback(async (
     name: string,
     avatarUrl?: string,
     currency?: string
   ): Promise<void> => {
-    if (!user) throw new Error('No authenticated user');
+    const current = userRef.current;
+    if (!current) throw new Error('No authenticated user');
     if (currency) setDefaultCurrency(currency);
-    const updated = await serviceCompleteProfileSetup(user.uid, { name, avatarUrl, currency });
-    setUser(updated);
-  }, [user]);
+    const updated = await serviceCompleteProfileSetup(current.uid, { name, avatarUrl, currency });
+    setUserIfChanged(updated);
+  }, [setUserIfChanged]);
 
   const finishOnboarding = useCallback(async (): Promise<void> => {
-    if (!user) return;
-    await serviceMarkOnboardingCompleted(user.uid);
-    setUser((prev) => (prev ? { ...prev, onboardingCompleted: true } : prev));
-  }, [user]);
+    const current = userRef.current;
+    if (!current) return;
+    await serviceMarkOnboardingCompleted(current.uid);
+    const next = { ...current, onboardingCompleted: true };
+    setUserIfChanged(next);
+  }, [setUserIfChanged]);
 
   const completeOnboarding = useCallback(async (name: string): Promise<void> => {
     const profile = await signInAndCreateProfile(name);
-    setUser(profile);
-  }, []);
+    setUserIfChanged(profile);
+  }, [setUserIfChanged]);
 
   const updateProfile = useCallback(async (
     updates: Partial<AppUser>
   ): Promise<void> => {
-    if (!user) throw new Error('No authenticated user');
+    const current = userRef.current;
+    if (!current) throw new Error('No authenticated user');
     if (updates.currency) setDefaultCurrency(updates.currency);
-    await updateUserProfile(user.uid, updates);
-    setUser((prev) => (prev ? { ...prev, ...updates } : prev));
-  }, [user]);
+    await updateUserProfile(current.uid, updates);
+    setUserIfChanged({ ...current, ...updates });
+  }, [setUserIfChanged]);
 
   const linkGoogleAccount = useCallback(async (
     idToken: string,
@@ -253,9 +314,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       displayName,
       email
     );
-    setUser(result.user);
+    setUserIfChanged(result.user);
     return result;
-  }, []);
+  }, [setUserIfChanged]);
 
   const signInWithGoogle = useCallback(async (
     idToken: string,
@@ -271,9 +332,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       displayName,
       email
     );
-    setUser(profile);
+    setUserIfChanged(profile);
     return profile;
-  }, []);
+  }, [setUserIfChanged]);
 
   const migrateAnonymousDataToGoogle = useCallback(async (
     idToken: string,
@@ -282,23 +343,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     displayName?: string | null,
     email?: string | null
   ): Promise<AppUser> => {
-    if (!user) throw new Error('No active user to migrate.');
+    const current = userRef.current;
+    if (!current) throw new Error('No active user to migrate.');
     const profile = await migrateAnonymousDataToExistingGoogleAccount(
-      user.uid,
+      current.uid,
       idToken,
       accessToken,
       photoUrl,
       displayName,
       email
     );
-    setUser(profile);
+    setUserIfChanged(profile);
     return profile;
-  }, [user]);
+  }, [setUserIfChanged]);
 
   const signOut = useCallback(async (): Promise<void> => {
     await signOutUser();
-    setUser(null);
-  }, []);
+    initializedUidRef.current = null;
+    setUserIfChanged(null);
+  }, [setUserIfChanged]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

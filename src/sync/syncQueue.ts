@@ -60,9 +60,20 @@ class SyncQueue {
     });
   }
 
-  public subscribe(listener: QueueListener): () => void {
+  public subscribe(
+    listener: QueueListener,
+    options?: { emitInitial?: boolean }
+  ): () => void {
     this.listeners.add(listener);
-    this.notifyListeners();
+    if (options?.emitInitial !== false) {
+      this.getPendingCount()
+        .then((count) => {
+          if (this.listeners.has(listener)) {
+            listener(count);
+          }
+        })
+        .catch(() => {});
+    }
     return () => {
       this.listeners.delete(listener);
     };

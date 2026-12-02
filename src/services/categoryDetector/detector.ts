@@ -8,7 +8,10 @@ import { matchMerchant } from './merchants';
 import { matchRegionalIndianVocab } from './regionalVocab';
 import { matchCategoryRules } from './rules';
 import { matchMultilingual } from './multilingual';
-import { getCachedLearnedCategory } from './learnedPreferences';
+import { getCachedLearnedCategory, getLearnedCacheVersion } from './learnedPreferences';
+
+const DETECT_CACHE_LIMIT = 800;
+const detectResultCache = new Map<string, CategoryDetectionResult>();
 
 // Canonical list of all 23 valid categories
 export const VALID_CATEGORIES: ExpenseCategory[] = [
@@ -46,6 +49,30 @@ const VALID_CATEGORIES_LOWER = new Map<string, ExpenseCategory>(
  * confidence scoring, and match explanations.
  */
 export function detectCategoryDetailed(
+  description: string = '',
+  tags?: string[],
+  options?: DetectionOptions
+): CategoryDetectionResult {
+  const canUseCache = !options;
+  let cacheKey = '';
+  if (canUseCache) {
+    const tagSig = tags && tags.length > 0 ? tags.join('\u0001') : '';
+    cacheKey = `${getLearnedCacheVersion()}\u0002${description || ''}\u0002${tagSig}`;
+    const hit = detectResultCache.get(cacheKey);
+    if (hit) return hit;
+  }
+
+  const result = computeDetectCategoryDetailed(description, tags, options);
+  if (canUseCache) {
+    if (detectResultCache.size >= DETECT_CACHE_LIMIT) {
+      detectResultCache.clear();
+    }
+    detectResultCache.set(cacheKey, result);
+  }
+  return result;
+}
+
+function computeDetectCategoryDetailed(
   description: string = '',
   tags?: string[],
   options?: DetectionOptions

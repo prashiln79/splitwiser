@@ -462,7 +462,8 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
     localMap.set(row.id, row);
   }
 
-  // 2. Upsert remote records
+  // 2. Collect changed records & stale deletions to batch inside one SQLite transaction
+  const pendingUpserts: any[][] = [];
   for (const remote of remoteExpenses) {
     const local = localMap.get(remote.id);
 
@@ -520,54 +521,69 @@ export async function upsertRemoteExpenses(groupId: string, remoteExpenses: Expe
       continue;
     }
 
-    await database.runAsync(
-      `INSERT INTO local_expenses (
-        id, group_id, created_by, paid_by, description, amount, split_type, splits_json, currency, tags_json, category_id, subcategory_id, created_at, updated_at, sync_status, is_deleted
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
-      ON CONFLICT(id) DO UPDATE SET
-        description = excluded.description,
-        amount = excluded.amount,
-        paid_by = excluded.paid_by,
-        split_type = excluded.split_type,
-        splits_json = excluded.splits_json,
-        currency = excluded.currency,
-        tags_json = excluded.tags_json,
-        category_id = excluded.category_id,
-        subcategory_id = excluded.subcategory_id,
-        created_at = excluded.created_at,
-        updated_at = excluded.updated_at,
-        sync_status = 'synced',
-        is_deleted = 0
-      WHERE local_expenses.sync_status != 'pending'
-        AND local_expenses.updated_at <= excluded.updated_at`,
-      [
-        remote.id,
-        groupId,
-        remote.createdBy,
-        remote.paidBy,
-        remote.description,
-        remote.amount,
-        remote.splitType,
-        splitsJson,
-        remoteCurrency,
-        tagsJson,
-        remoteCategoryId,
-        remoteSubcategoryId,
-        createdAtMs,
-        updatedAtMs,
-      ]
-    );
+    pendingUpserts.push([
+      remote.id,
+      groupId,
+      remote.createdBy,
+      remote.paidBy,
+      remote.description,
+      remote.amount,
+      remote.splitType,
+      splitsJson,
+      remoteCurrency,
+      tagsJson,
+      remoteCategoryId,
+      remoteSubcategoryId,
+      createdAtMs,
+      updatedAtMs,
+    ]);
   }
 
-  // 3. Mark locally deleted any records that no longer exist remotely, unless they are locally pending create
+  // 3. Collect records that no longer exist remotely, unless locally pending create
+  const idsToSoftDelete: string[] = [];
   for (const local of localRows) {
     if (!remoteIds.has(local.id) && local.sync_status === 'synced' && local.is_deleted === 0) {
-      await database.runAsync(
-        `UPDATE local_expenses SET is_deleted = 1 WHERE id = ?`,
-        [local.id]
-      );
+      idsToSoftDelete.push(local.id);
     }
   }
+
+  if (pendingUpserts.length === 0 && idsToSoftDelete.length === 0) {
+    return;
+  }
+
+  await database.withTransactionAsync(async () => {
+    for (const params of pendingUpserts) {
+      await database.runAsync(
+        `INSERT INTO local_expenses (
+          id, group_id, created_by, paid_by, description, amount, split_type, splits_json, currency, tags_json, category_id, subcategory_id, created_at, updated_at, sync_status, is_deleted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', 0)
+        ON CONFLICT(id) DO UPDATE SET
+          description = excluded.description,
+          amount = excluded.amount,
+          paid_by = excluded.paid_by,
+          split_type = excluded.split_type,
+          splits_json = excluded.splits_json,
+          currency = excluded.currency,
+          tags_json = excluded.tags_json,
+          category_id = excluded.category_id,
+          subcategory_id = excluded.subcategory_id,
+          created_at = excluded.created_at,
+          updated_at = excluded.updated_at,
+          sync_status = 'synced',
+          is_deleted = 0
+        WHERE local_expenses.sync_status != 'pending'
+          AND local_expenses.updated_at <= excluded.updated_at`,
+        params
+      );
+    }
+
+    for (const deleteId of idsToSoftDelete) {
+      await database.runAsync(
+        `UPDATE local_expenses SET is_deleted = 1 WHERE id = ?`,
+        [deleteId]
+      );
+    }
+  });
 }
 
 /**

@@ -22,6 +22,24 @@ const ABBREVIATION_MAP: Record<string, string> = {
   'domino\'s': 'dominos',
 };
 
+const ABBR_ENTRIES = Object.entries(ABBREVIATION_MAP);
+const NORMALIZE_CACHE_LIMIT = 2000;
+const normalizeCache = new Map<string, string>();
+const wordRegexCache = new Map<string, RegExp>();
+
+function getBoundaryRegex(term: string): RegExp {
+  let cached = wordRegexCache.get(term);
+  if (!cached) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    cached = new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, 'u');
+    if (wordRegexCache.size >= NORMALIZE_CACHE_LIMIT) {
+      wordRegexCache.clear();
+    }
+    wordRegexCache.set(term, cached);
+  }
+  return cached;
+}
+
 /**
  * Normalizes an input string:
  * 1. Unicode NFKC normalization
@@ -33,9 +51,15 @@ const ABBREVIATION_MAP: Record<string, string> = {
  */
 export function normalizeText(input: string | undefined | null): string {
   if (!input) return '';
+  const raw = String(input);
+  const canCache = raw.length <= 120;
+  if (canCache) {
+    const cached = normalizeCache.get(raw);
+    if (cached !== undefined) return cached;
+  }
 
   // 1. Unicode NFKC normalization
-  let text = String(input).normalize('NFKC');
+  let text = raw.normalize('NFKC');
 
   // 2. Lowercase
   text = text.toLowerCase();
@@ -49,7 +73,8 @@ export function normalizeText(input: string | undefined | null): string {
   text = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
   // 5. Expand / normalize known abbreviations
-  for (const [abbr, repl] of Object.entries(ABBREVIATION_MAP)) {
+  for (let i = 0; i < ABBR_ENTRIES.length; i++) {
+    const [abbr, repl] = ABBR_ENTRIES[i];
     if (text.includes(abbr)) {
       text = text.split(abbr).join(repl);
     }
@@ -61,6 +86,13 @@ export function normalizeText(input: string | undefined | null): string {
     .replace(/[^\p{L}\p{N}\s&'-]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  if (canCache) {
+    if (normalizeCache.size >= NORMALIZE_CACHE_LIMIT) {
+      normalizeCache.clear();
+    }
+    normalizeCache.set(raw, text);
+  }
 
   return text;
 }
@@ -84,10 +116,8 @@ export function tokenize(text: string): string[] {
  */
 export function containsWord(normalizedText: string, word: string): boolean {
   if (!normalizedText || !word) return false;
-  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // Use Unicode word boundaries
-  const regex = new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, 'u');
-  return regex.test(normalizedText);
+  if (!normalizedText.includes(word)) return false;
+  return getBoundaryRegex(word).test(normalizedText);
 }
 
 /**
@@ -96,8 +126,7 @@ export function containsWord(normalizedText: string, word: string): boolean {
 export function containsPhrase(normalizedText: string, phrase: string): boolean {
   if (!normalizedText || !phrase) return false;
   const cleanPhrase = normalizeText(phrase);
-  const escaped = cleanPhrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, 'u');
-  return regex.test(normalizedText);
+  if (!cleanPhrase || !normalizedText.includes(cleanPhrase)) return false;
+  return getBoundaryRegex(cleanPhrase).test(normalizedText);
 }
 

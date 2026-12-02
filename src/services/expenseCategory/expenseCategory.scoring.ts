@@ -72,11 +72,29 @@ function expandKeySynonyms(key: string): string[] {
   return [clean, ...syns];
 }
 
+const normalizedArrayCache = new WeakMap<
+  object,
+  { length: number; signature: string; result: NormalizedCategoryContext[] }
+>();
+const resolvedSignalCache = new WeakMap<
+  NormalizedCategoryContext[],
+  Map<string, NormalizedCategoryContext | null>
+>();
+
 export function normalizeAllowedCategories(
   allowedCategories: Array<AllowedCategoryOption | string> | undefined | null
 ): NormalizedCategoryContext[] {
   if (!Array.isArray(allowedCategories) || allowedCategories.length === 0) {
     return [];
+  }
+
+  const len = allowedCategories.length;
+  const sig = allowedCategories
+    .map((item) => (typeof item === 'string' ? item : `${item.id}:${item.name}`))
+    .join('|');
+  const cachedArr = normalizedArrayCache.get(allowedCategories);
+  if (cachedArr && cachedArr.length === len && cachedArr.signature === sig) {
+    return cachedArr.result;
   }
 
   const seenIds = new Set<string>();
@@ -138,6 +156,12 @@ export function normalizeAllowedCategories(
     });
   }
 
+  normalizedArrayCache.set(allowedCategories, {
+    length: len,
+    signature: sig,
+    result,
+  });
+
   return result;
 }
 
@@ -153,6 +177,26 @@ export function resolveSignalToAllowedCategory(
   if (!signalCategory || allowedContexts.length === 0) return null;
 
   const rawTrimmed = signalCategory.trim();
+  if (!rawTrimmed) return null;
+
+  let signalMap = resolvedSignalCache.get(allowedContexts);
+  if (!signalMap) {
+    signalMap = new Map<string, NormalizedCategoryContext | null>();
+    resolvedSignalCache.set(allowedContexts, signalMap);
+  } else {
+    const cached = signalMap.get(rawTrimmed);
+    if (cached !== undefined) return cached;
+  }
+
+  const resolved = computeResolveSignalToAllowedCategory(rawTrimmed, allowedContexts);
+  signalMap.set(rawTrimmed, resolved);
+  return resolved;
+}
+
+function computeResolveSignalToAllowedCategory(
+  rawTrimmed: string,
+  allowedContexts: NormalizedCategoryContext[]
+): NormalizedCategoryContext | null {
   const compactSignal = normalizeText(rawTrimmed).replace(/[\s&_-]+/g, '');
   if (!compactSignal) return null;
 

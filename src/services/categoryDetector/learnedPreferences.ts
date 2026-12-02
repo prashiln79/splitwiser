@@ -6,6 +6,11 @@ const STORAGE_PREFIX = '@splitwiser_user_merchant_prefs_';
 
 // In-memory cache for fast, synchronous category detection
 const memoryCache: Record<string, Record<string, ExpenseCategory>> = {};
+let cacheVersion = 0;
+
+export function getLearnedCacheVersion(): number {
+  return cacheVersion;
+}
 
 function getStorageKey(userId: string = 'global'): string {
   return `${STORAGE_PREFIX}${userId}`;
@@ -24,6 +29,8 @@ export async function loadLearnedCache(userId: string = 'global'): Promise<void>
     }
   } catch (err) {
     memoryCache[userId] = {};
+  } finally {
+    cacheVersion += 1;
   }
 }
 
@@ -80,6 +87,7 @@ export async function saveLearnedCategory(
     memoryCache[userId] = {};
   }
   memoryCache[userId][norm] = category;
+  cacheVersion += 1;
 
   try {
     const raw = await AsyncStorage.getItem(getStorageKey(userId));
@@ -103,6 +111,7 @@ export async function removeLearnedCategory(
 
   if (memoryCache[userId]) {
     delete memoryCache[userId][norm];
+    cacheVersion += 1;
   }
 
   try {

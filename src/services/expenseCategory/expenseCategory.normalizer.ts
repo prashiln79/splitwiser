@@ -158,6 +158,9 @@ function isPureNoiseToken(token: string): boolean {
   return BANK_NOISE_TOKENS.has(token) || STOPWORDS.has(token);
 }
 
+const ANALYZE_CACHE_LIMIT = 400;
+const analyzeCache = new Map<string, CleanedExpenseText>();
+
 /**
  * Normalizes and tokenizes expense text into unigrams, bigrams, and clean merchant-candidate tokens.
  */
@@ -180,6 +183,12 @@ export function analyzeExpenseText(
       merchantNormalized: '',
       noiseRatio: 1,
     };
+  }
+
+  const canCache = joinedRaw.length <= 200;
+  if (canCache) {
+    const cached = analyzeCache.get(joinedRaw);
+    if (cached) return cached;
   }
 
   const normalized = stripTransactionNoise(joinedRaw);
@@ -217,7 +226,7 @@ export function analyzeExpenseText(
   );
 
   const totalRaw = Math.max(1, rawTokens.length);
-  return {
+  const result: CleanedExpenseText = {
     raw: joinedRaw,
     cleaned: unigrams.join(' '),
     unigrams,
@@ -227,6 +236,15 @@ export function analyzeExpenseText(
     merchantNormalized: merchantTokens.join(' '),
     noiseRatio: droppedCount / totalRaw,
   };
+
+  if (canCache) {
+    if (analyzeCache.size >= ANALYZE_CACHE_LIMIT) {
+      analyzeCache.clear();
+    }
+    analyzeCache.set(joinedRaw, result);
+  }
+
+  return result;
 }
 
 /**

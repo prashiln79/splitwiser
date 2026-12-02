@@ -373,7 +373,7 @@ interface CategoryIconProps {
   size?: number;
 }
 
-export const CategoryIcon: React.FC<CategoryIconProps> = ({
+export const CategoryIcon: React.FC<CategoryIconProps> = React.memo(({
   category,
   description = '',
   tags,
@@ -451,7 +451,7 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
       <IconComp size={iconSize} color={finalColor} strokeWidth={2.2} />
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

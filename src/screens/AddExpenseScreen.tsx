@@ -259,25 +259,48 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
     [group]
   );
 
-  // Preload offline user category learning cache once per user
+  // Preload offline user category learning cache after initial paint
   useEffect(() => {
     if (!user?.uid) return;
-    expenseCategoryService.warmupUserLearning(user.uid).catch(() => {});
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const rafId = requestAnimationFrame(() => {
+      timerId = setTimeout(() => {
+        if (cancelled) return;
+        expenseCategoryService.warmupUserLearning(user.uid).catch(() => {});
+      }, 30);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
+    };
   }, [user?.uid]);
 
   // Context-aware hybrid prediction (User History + Merchant Matcher + TF-IDF + Naive Bayes + Rules)
-  const expensePrediction = useMemo(
-    () =>
-      predictGroupExpenseCategory({
-        description,
-        notes,
-        amount: parseFloat(amount) || undefined,
-        source: isEditing ? 'edit' : isPersonal ? 'personal' : 'group',
-        userId: user?.uid,
-        group,
-      }),
-    [description, notes, amount, isEditing, isPersonal, user?.uid, group]
-  );
+  const expensePrediction = useMemo(() => {
+    if (manualCategory || (!description.trim() && !notes.trim())) {
+      return {
+        categoryId: null,
+        categoryName: null,
+        confidence: 0,
+        confidenceLevel: 'low' as const,
+        shouldAutoSelect: false,
+        requiresConfirmation: false,
+        alternatives: [],
+        matchedBy: 'fallback' as const,
+        explanation: 'Prediction skipped while manual category is selected or input is empty.',
+      };
+    }
+    return predictGroupExpenseCategory({
+      description,
+      notes,
+      amount: parseFloat(amount) || undefined,
+      source: isEditing ? 'edit' : isPersonal ? 'personal' : 'group',
+      userId: user?.uid,
+      group,
+    });
+  }, [manualCategory, description, notes, amount, isEditing, isPersonal, user?.uid, group]);
 
   // Respect explicit user category unconditionally; only auto-preselect when prediction confidence is medium/high
   const predictedFallbackId =
@@ -317,20 +340,40 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
     return () => clearTimeout(timer);
   }, [isEditing]);
 
-  // Load local-first expense history asynchronously for duplicate detection & description autocomplete
+  // Load group history immediately for duplicate checks, and defer full-history autocomplete after transition
   useEffect(() => {
     if (!user?.uid) return;
     let cancelled = false;
-    Promise.all([
-      groupId ? getGroupExpensesLocal(groupId).catch(() => []) : Promise.resolve([]),
-      getAllUserExpensesLocal(user.uid).catch(() => []),
-    ]).then(([gExps, allExps]) => {
-      if (cancelled) return;
-      setGroupExpenses(gExps);
-      setDescriptionHistory(buildDescriptionHistory(gExps, allExps, groupId));
+    let latestGroupExps: Expense[] = [];
+
+    if (groupId) {
+      getGroupExpensesLocal(groupId)
+        .then((gExps) => {
+          if (cancelled) return;
+          latestGroupExps = gExps;
+          setGroupExpenses(gExps);
+          setDescriptionHistory(buildDescriptionHistory(gExps, [], groupId));
+        })
+        .catch(() => {});
+    }
+
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const rafId = requestAnimationFrame(() => {
+      timerId = setTimeout(() => {
+        if (cancelled) return;
+        getAllUserExpensesLocal(user.uid)
+          .then((allExps) => {
+            if (cancelled) return;
+            setDescriptionHistory(buildDescriptionHistory(latestGroupExps, allExps, groupId));
+          })
+          .catch(() => {});
+      }, 40);
     });
+
     return () => {
       cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
     };
   }, [groupId, user?.uid]);
 
@@ -561,22 +604,37 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         }
       });
 
-      getGroupById(groupId)
-        .then((g) => {
-          if (g) applyGroupCurrencyFallback(g);
-        })
-        .catch(() => {});
+      let cancelled = false;
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+      const rafId = requestAnimationFrame(() => {
+        timerId = setTimeout(() => {
+          if (cancelled) return;
+          getGroupById(groupId)
+            .then((g) => {
+              if (!cancelled && g) applyGroupCurrencyFallback(g);
+            })
+            .catch(() => {});
 
-      getGroupMembers(groupId)
-        .then((memberList) => {
-          if (memberList && memberList.length > 0) {
-            initMemberList(memberList, true);
-          }
-        })
-        .catch((e) => {
-          console.warn('[AddExpenseScreen] Remote members fetch skipped:', e.message);
-        })
-        .finally(() => setIsLoading(false));
+          getGroupMembers(groupId)
+            .then((memberList) => {
+              if (!cancelled && memberList && memberList.length > 0) {
+                initMemberList(memberList, true);
+              }
+            })
+            .catch((e) => {
+              console.warn('[AddExpenseScreen] Remote members fetch skipped:', e.message);
+            })
+            .finally(() => {
+              if (!cancelled) setIsLoading(false);
+            });
+        }, 0);
+      });
+
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(rafId);
+        if (timerId) clearTimeout(timerId);
+      };
     }
   }, [groupId, user, isDirectFriendExpense, friendId, friendName]);
 

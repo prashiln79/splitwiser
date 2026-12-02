@@ -12,12 +12,9 @@ import {
   Platform,
   Modal,
   ScrollView,
-  Image,
   useWindowDimensions,
   NativeSyntheticEvent,
   NativeScrollEvent,
-  TextInput,
-  KeyboardAvoidingView,
   Animated,
   BackHandler,
 } from 'react-native';
@@ -29,9 +26,6 @@ import {
   CheckCircle2,
   Receipt,
   X,
-  Trash2,
-  Camera,
-  Pencil,
   ArrowLeft,
   Sparkles,
   Calendar,
@@ -43,8 +37,6 @@ import {
   ArrowRight,
   Wallet,
   Check,
-  SendHorizontal,
-  ImagePlus,
   Gem,
   RefreshCw,
   Share2,
@@ -55,9 +47,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { getGroupById, getGroupMembers } from '../services/groups';
 import { getLocalGroupById, getLocalGroupMembers, upsertRemoteGroups, upsertRemoteMembers } from '../repositories/groupRepository';
-import { getGroupExpensesLocal, deleteExpenseLocal } from '../repositories/expenseRepository';
+import { getGroupExpensesLocal } from '../repositories/expenseRepository';
 import { getGroupSettlementsLocal } from '../repositories/settlementRepository';
-import { getExpenseCommentsLocal, addExpenseCommentLocal } from '../repositories/commentRepository';
 import { syncService } from '../sync/syncService';
 import { syncQueue } from '../sync/syncQueue';
 import {
@@ -78,11 +69,12 @@ import { useAppTheme, ThemeColors } from '../theme';
 import { resolveProfilePicture } from '../utils/profilePhotoHelper';
 import { MemberAvatar } from '../components/common/MemberAvatar';
 import { ExpenseListItem } from '../components/common/ExpenseListItem';
+import { ExpenseDetailModal } from '../components/expense/ExpenseDetailModal';
 import { GroupDetailsSkeleton } from '../components/common/Skeleton';
-import { CategoryIcon, detectCategory } from '../components/common/CategoryIcon';
 import { HierarchicalCategoryBreakdown } from '../components/common/HierarchicalCategoryBreakdown';
 import {
   buildGroupCategoryBreakdown,
+  GroupCategorySummary,
   isSettlementOrTransferExpense,
 } from '../services/categoryDetector';
 import { MonthlyTrendsChart, MonthTrendItem } from '../components/common/MonthlyTrendsChart';
@@ -97,7 +89,6 @@ import {
 } from '../components/common/GroupCoverHeader';
 import { GroupCoverPhotoModal } from '../components/common/GroupCoverPhotoModal';
 import { SettleUpModal } from '../components/common/SettleUpModal';
-import { ConfirmationDialog } from '../components/common/ConfirmationDialog';
 import { EmptyState } from '../components/common/EmptyState';
 import {
   Expense,
@@ -154,6 +145,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
 
   const [group, setGroup] = useState<Group | null>(null);
   const isPersonal = useMemo(() => Boolean(group?.type === 'personal' || group?.isPersonal), [group]);
+  const isChartsTabActive = isPersonal ? activeTabIndex === 2 : activeTabIndex === 4;
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [recordedSettlements, setRecordedSettlements] = useState<Settlement[]>([]);
@@ -177,17 +169,8 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [isSearchActive, setIsSearchActive] = useState(false);
   const [expenseSearchQuery, setExpenseSearchQuery] = useState('');
 
-  // Expense details modal state
+  // Expense details modal state (comments, receipt viewer & trend details live inside ExpenseDetailModal)
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
-  const [isDeletingExpense, setIsDeletingExpense] = useState(false);
-  const [confirmDeleteExpenseVisible, setConfirmDeleteExpenseVisible] = useState(false);
-  const [viewReceiptModalVisible, setViewReceiptModalVisible] = useState(false);
-
-  const selectedExpenseReceiptUri = useMemo(() => {
-    if (!selectedExpense?.tags) return null;
-    const tag = selectedExpense.tags.find((t) => t.startsWith('receipt:'));
-    return tag ? tag.replace(/^receipt:/, '') : null;
-  }, [selectedExpense]);
 
   const groupCurrency = group?.currency || user?.currency || 'INR';
   const formatAmount = useCallback(
@@ -195,104 +178,27 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     [groupCurrency]
   );
 
-  // Comments per expense (persisted to SQLite)
-  const [commentText, setCommentText] = useState('');
-  const [expenseComments, setExpenseComments] = useState<
-    Record<string, Array<{ id: string; author: string; text: string; time: string }>>
-  >({});
-
-  useEffect(() => {
-    if (selectedExpense?.id) {
-      getExpenseCommentsLocal(selectedExpense.id)
-        .then((comments) => {
-          setExpenseComments((prev) => ({
-            ...prev,
-            [selectedExpense.id]: comments.map((c) => ({
-              id: c.id,
-              author: c.userName,
-              text: c.text,
-              time: c.createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            })),
-          }));
-        })
-        .catch((err) => console.warn('[GroupDetails] load comments failed:', err));
-    }
-  }, [selectedExpense?.id]);
-
-  const handleAddComment = async () => {
-    if (!commentText.trim() || !selectedExpense) return;
-    const author = user?.name || 'You';
-    const trimmed = commentText.trim();
-    try {
-      const saved = await addExpenseCommentLocal(
-        selectedExpense.id,
-        user?.uid || 'guest',
-        author,
-        trimmed
-      );
-      const newComment = {
-        id: saved.id,
-        author: saved.userName,
-        text: saved.text,
-        time: saved.createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-      setExpenseComments((prev) => ({
-        ...prev,
-        [selectedExpense.id]: [...(prev[selectedExpense.id] || []), newComment],
-      }));
-      setCommentText('');
-      if (Platform.OS !== 'web') {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      }
-    } catch (err) {
-      console.warn('[GroupDetails] save comment failed:', err);
-    }
-  };
-
-  // Spending trends for the selected expense category (last 3 months)
-  const categoryTrends = useMemo(() => {
-    if (!selectedExpense) return { categoryName: 'General', data: [] };
-    const cat = detectCategory(selectedExpense.description, selectedExpense.tags);
-
-    const expDate = new Date(selectedExpense.createdAt);
-    const months: { monthLabel: string; year: number; monthIdx: number; total: number }[] = [];
-
-    for (let i = 2; i >= 0; i--) {
-      const d = new Date(expDate.getFullYear(), expDate.getMonth() - i, 1);
-      months.push({
-        monthLabel: d.toLocaleDateString('en-US', { month: 'short' }),
-        year: d.getFullYear(),
-        monthIdx: d.getMonth(),
-        total: 0,
-      });
-    }
-
-    expenses.forEach((e) => {
-      const eCat = detectCategory(e.description, e.tags);
-      if (eCat === cat) {
-        const d = new Date(e.createdAt);
-        const item = months.find(
-          (m) => m.monthIdx === d.getMonth() && m.year === d.getFullYear()
-        );
-        if (item) {
-          item.total += e.amount || 0;
-        }
-      }
-    });
-
-    const maxSpend = Math.max(...months.map((m) => m.total), 1);
-
-    return {
-      categoryName: cat,
-      data: months.map((m) => ({
-        ...m,
-        percentage: Math.max(0, Math.min(100, (m.total / maxSpend) * 100)),
-      })),
-    };
-  }, [selectedExpense, expenses]);
+  // Coalesce local reloads & skip state updates when snapshot rows are unchanged
+  const isLoadingLocalRef = useRef(false);
+  const pendingLocalReloadRef = useRef(false);
+  const hasMountedFocusRef = useRef(false);
+  const lastQueueCountRef = useRef<number | null>(null);
+  const dataSigRef = useRef({
+    group: '',
+    members: '',
+    expenses: '',
+    settlements: '',
+    conversions: '',
+    budget: '',
+  });
 
   // Load from local SQLite immediately
-  const loadLocalData = async () => {
+  const loadLocalData = useCallback(async () => {
+    if (isLoadingLocalRef.current) {
+      pendingLocalReloadRef.current = true;
+      return;
+    }
+    isLoadingLocalRef.current = true;
     try {
       const [localG, localM, localExp, localSet, localConv, localBudget] = await Promise.all([
         getLocalGroupById(groupId),
@@ -302,8 +208,23 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         getGroupConversionsLocal(groupId),
         getGroupBudgetLocal(groupId).catch(() => null),
       ]);
-      setGroupBudget(localBudget);
-      if (localG) setGroup(localG);
+
+      const budgetSig = localBudget
+        ? `${localBudget.id}:${localBudget.amount}:${localBudget.updatedAt?.getTime?.() || 0}:${localBudget.categoryBudgets?.length || 0}`
+        : 'null';
+      if (budgetSig !== dataSigRef.current.budget) {
+        dataSigRef.current.budget = budgetSig;
+        setGroupBudget(localBudget);
+      }
+
+      if (localG) {
+        const groupSig = `${localG.id}:${localG.name}:${localG.type || ''}:${localG.currency}:${localG.updatedAt?.getTime?.() || 0}:${localG.coverPhoto?.imageUrl || localG.bannerUrl || ''}:${localG.settings?.simplifyDebts ?? true}:${localG.settings?.categoryProfile?.updatedAt || 0}`;
+        if (groupSig !== dataSigRef.current.group) {
+          dataSigRef.current.group = groupSig;
+          setGroup(localG);
+        }
+      }
+
       if (localM && localM.length > 0) {
         const currentUserPhoto = user
           ? resolveProfilePicture(user).displayUrl || user.imageUrl || user.photoURL || user.googlePhotoUrl
@@ -319,10 +240,26 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                 : m
             )
           : localM;
-        setMembers(normalized);
+        const memberSig = normalized
+          .map((m) => `${m.userId}:${m.userName}:${m.role}:${m.imageUrl || ''}`)
+          .join('|');
+        if (memberSig !== dataSigRef.current.members) {
+          dataSigRef.current.members = memberSig;
+          setMembers(normalized);
+        }
       }
+
       if (localExp) {
-        setExpenses(localExp);
+        let expSig = `${localExp.length}:`;
+        for (let i = 0; i < localExp.length; i++) {
+          const e = localExp[i];
+          const u = e.updatedAt ? new Date(e.updatedAt).getTime() : 0;
+          expSig += `${e.id}@${u}:${e.amount}:${e.syncStatus || ''};`;
+        }
+        if (expSig !== dataSigRef.current.expenses) {
+          dataSigRef.current.expenses = expSig;
+          setExpenses(localExp);
+        }
         if (initialExpenseId && !consumedInitialExpenseRef.current) {
           const targetExp = localExp.find((e) => e.id === initialExpenseId);
           if (targetExp) {
@@ -331,13 +268,38 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           }
         }
       }
-      if (localSet) setRecordedSettlements(localSet);
-      if (localConv) setRecordedConversions(localConv);
+
+      if (localSet) {
+        const setSig = localSet
+          .map((s) => `${s.id}:${s.amount}:${s.currency || ''}:${new Date(s.createdAt).getTime()}:${s.syncStatus || ''}`)
+          .join('|');
+        if (setSig !== dataSigRef.current.settlements) {
+          dataSigRef.current.settlements = setSig;
+          setRecordedSettlements(localSet);
+        }
+      }
+
+      if (localConv) {
+        const convSig = localConv
+          .map((c) => `${c.id}:${c.sourceAmountMinor}:${c.targetAmountMinor}`)
+          .join('|');
+        if (convSig !== dataSigRef.current.conversions) {
+          dataSigRef.current.conversions = convSig;
+          setRecordedConversions(localConv);
+        }
+      }
+
       setIsLoading(false);
     } catch (e) {
       console.warn('[GroupDetails] local load failed:', e);
+    } finally {
+      isLoadingLocalRef.current = false;
+      if (pendingLocalReloadRef.current) {
+        pendingLocalReloadRef.current = false;
+        loadLocalData();
+      }
     }
-  };
+  }, [groupId, user, initialExpenseId]);
 
   // Load group details & members from remote in background
   const fetchGroupData = async () => {
@@ -374,28 +336,55 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   };
 
   useEffect(() => {
+    dataSigRef.current = {
+      group: '',
+      members: '',
+      expenses: '',
+      settlements: '',
+      conversions: '',
+      budget: '',
+    };
     loadLocalData();
-    fetchGroupData();
+
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const rafId = requestAnimationFrame(() => {
+      timerId = setTimeout(() => {
+        fetchGroupData();
+      }, 0);
+    });
 
     const unsubSync = syncService.subscribeToActiveGroup(groupId, () => {
       loadLocalData();
     });
 
-    const unsubQueue = syncQueue.subscribe(() => {
-      loadLocalData();
+    const unsubQueue = syncQueue.subscribe((pendingCount) => {
+      if (lastQueueCountRef.current === null) {
+        lastQueueCountRef.current = pendingCount;
+        return;
+      }
+      if (pendingCount !== lastQueueCountRef.current) {
+        lastQueueCountRef.current = pendingCount;
+        loadLocalData();
+      }
     });
 
     return () => {
+      cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
       unsubSync();
       unsubQueue();
     };
   }, [groupId]);
 
   useEffect(() => {
+    if (!hasMountedFocusRef.current) {
+      hasMountedFocusRef.current = true;
+      return;
+    }
     if (isFocused) {
       loadLocalData();
     }
-  }, [isFocused]);
+  }, [isFocused, loadLocalData]);
 
   useEffect(() => {
     if (members.length > 0) {
@@ -439,37 +428,26 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     });
   };
 
-  const handleShareSelectedExpense = async () => {
-    if (!selectedExpense || !group) return;
-    if (Platform.OS !== 'web') {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
-    const selectedPayers = parseExpensePayers(selectedExpense);
-    const payerName =
-      selectedPayers.length > 1
-        ? selectedPayers
-            .map((p) => `${p.userId === user?.uid ? 'You' : getMemberName(p.userId)} (${formatAmount(p.amount, selectedExpense.currency)})`)
-            .join(', ')
-        : (selectedPayers[0]?.userId || selectedExpense.createdBy) === user?.uid
-        ? 'You'
-        : getMemberName(selectedPayers[0]?.userId || selectedExpense.createdBy);
+  const handleEditExpense = useCallback(
+    (exp: Expense) => {
+      setSelectedExpense(null);
+      navigation.navigate('AddExpense', {
+        groupId,
+        expenseToEdit: exp,
+        initialGroup: group,
+        initialMembers: members,
+      });
+    },
+    [navigation, groupId, group, members]
+  );
 
-    const message = shareService.buildExpenseShareMessage({
-      groupName: group.name,
-      description: selectedExpense.description,
-      amount: selectedExpense.amount,
-      currency: selectedExpense.currency,
-      paidByName: payerName,
-      date: selectedExpense.createdAt,
-      splitCount: selectedExpense.splits?.length || 1,
-    });
+  const handleSelectExpense = useCallback((exp: Expense) => {
+    setSelectedExpense(exp);
+  }, []);
 
-    await shareService.shareWithOptions({
-      message,
-      title: `Expense: ${selectedExpense.description}`,
-      dialogTitle: 'Share Expense Details',
-    });
-  };
+  const handleCloseExpenseDetail = useCallback(() => {
+    setSelectedExpense(null);
+  }, []);
 
   const handleShareSettlementRecord = async (rec: any) => {
     if (!group) return;
@@ -510,36 +488,6 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     }
   };
 
-  const handleEditSelectedExpense = () => {
-    if (!selectedExpense) return;
-    const exp = selectedExpense;
-    setSelectedExpense(null);
-    navigation.navigate('AddExpense', {
-      groupId,
-      expenseToEdit: exp,
-      initialGroup: group,
-      initialMembers: members,
-    });
-  };
-
-  const handleDeleteSelectedExpense = async () => {
-    if (!selectedExpense) return;
-    setIsDeletingExpense(true);
-    try {
-      await deleteExpenseLocal(groupId, selectedExpense.id);
-      await loadLocalData();
-      if (Platform.OS !== 'web') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      }
-      setConfirmDeleteExpenseVisible(false);
-      setSelectedExpense(null);
-    } catch (e: any) {
-      Alert.alert('Error', e.message || 'Failed to delete expense.');
-    } finally {
-      setIsDeletingExpense(false);
-    }
-  };
-
   // Member map for quick name resolution
   const memberMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -562,6 +510,32 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     () => filterGroupExpenses(expenses, expenseSearchQuery, getMemberName),
     [expenses, expenseSearchQuery, getMemberName]
   );
+
+  // Precompute month headers and resolved payer names once per list update to keep FlatList frames light
+  const filteredExpenseEntries = useMemo(() => {
+    let prevMonthYear: string | null = null;
+    return filteredExpenses.map((item) => {
+      const monthYear = new Date(item.createdAt).toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+      });
+      const showMonthHeader = monthYear !== prevMonthYear;
+      prevMonthYear = monthYear;
+
+      const payers = parseExpensePayers(item);
+      const payerName =
+        payers.length > 1
+          ? `${payers.length} people`
+          : getMemberName(payers[0]?.userId || item.createdBy);
+
+      return {
+        expense: item,
+        showMonthHeader,
+        monthHeaderLabel: monthYear,
+        payerName,
+      };
+    });
+  }, [filteredExpenses, getMemberName]);
 
   // Multi-currency net balances for current user
   const myCurrencyBalances = useMemo(() => {
@@ -655,8 +629,9 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     }, 0);
   }, [expenses, user]);
 
-  // Chart Timeframe Filtered Expenses (active, non-deleted, non-settlement/transfer)
+  // Chart Timeframe Filtered Expenses (lazy: computed only when Charts tab is active)
   const chartFilteredExpenses = useMemo(() => {
+    if (!isChartsTabActive) return [];
     const active = expenses.filter((e) => !e.isDeleted && !isSettlementOrTransferExpense(e));
     if (chartTimeframe === 'ALL') return active;
     const now = new Date();
@@ -668,15 +643,16 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     }
     const cutoffTime = cutoff.getTime();
     return active.filter((e) => new Date(e.createdAt).getTime() >= cutoffTime);
-  }, [expenses, chartTimeframe]);
+  }, [isChartsTabActive, expenses, chartTimeframe]);
 
   const availableChartCurrencies = useMemo(() => {
+    if (!isChartsTabActive) return [];
     const set = new Set<string>();
     chartFilteredExpenses.forEach((e) => {
       set.add(normalizeCurrencyCode(e.currency || groupCurrency));
     });
     return Array.from(set);
-  }, [chartFilteredExpenses, groupCurrency]);
+  }, [isChartsTabActive, chartFilteredExpenses, groupCurrency]);
 
   const activeChartCurrency = useMemo(() => {
     if (selectedChartCurrency && availableChartCurrencies.includes(selectedChartCurrency)) {
@@ -690,37 +666,45 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   // Strict currency isolation for Charts tab calculations
   const chartCurrencyExpenses = useMemo(
     () =>
-      chartFilteredExpenses.filter(
-        (e) => normalizeCurrencyCode(e.currency || groupCurrency) === activeChartCurrency
-      ),
-    [chartFilteredExpenses, groupCurrency, activeChartCurrency]
+      isChartsTabActive
+        ? chartFilteredExpenses.filter(
+            (e) => normalizeCurrencyCode(e.currency || groupCurrency) === activeChartCurrency
+          )
+        : [],
+    [isChartsTabActive, chartFilteredExpenses, groupCurrency, activeChartCurrency]
   );
 
   // Context-Aware Group Category Breakdown (Donut + Subcategories + Custom Categories + Drilldown)
-  const groupChartSummary = useMemo(
-    () =>
-      buildGroupCategoryBreakdown(chartCurrencyExpenses, {
-        group,
-        userId: user?.uid || '',
+  const groupChartSummary = useMemo<GroupCategorySummary<Expense>>(() => {
+    if (!isChartsTabActive) {
+      return {
         currency: activeChartCurrency,
-        fallbackCurrency: groupCurrency,
-      }),
-    [chartCurrencyExpenses, group, user?.uid, activeChartCurrency, groupCurrency]
-  );
+        totalSpending: 0,
+        categories: [],
+      };
+    }
+    return buildGroupCategoryBreakdown(chartCurrencyExpenses, {
+      group,
+      userId: user?.uid || '',
+      currency: activeChartCurrency,
+      fallbackCurrency: groupCurrency,
+    });
+  }, [isChartsTabActive, chartCurrencyExpenses, group, user?.uid, activeChartCurrency, groupCurrency]);
 
   const hierarchicalChartCategories = groupChartSummary.categories;
   const filteredTotalExpensesAmount = groupChartSummary.totalSpending;
 
   const filteredMyShareAmount = useMemo(() => {
-    if (!user) return 0;
+    if (!isChartsTabActive || !user) return 0;
     return chartCurrencyExpenses.reduce((sum, e) => {
       const mySplit = e.splits?.find((s) => s.userId === user.uid);
       return sum + (mySplit ? mySplit.amount : 0);
     }, 0);
-  }, [chartCurrencyExpenses, user]);
+  }, [isChartsTabActive, chartCurrencyExpenses, user]);
 
   // 6-month historical spending trends (currency-isolated)
   const monthlyTrendsData = useMemo<MonthTrendItem[]>(() => {
+    if (!isChartsTabActive) return [];
     const now = new Date();
     const months: MonthTrendItem[] = [];
 
@@ -751,7 +735,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       });
 
     return months;
-  }, [expenses, groupCurrency, activeChartCurrency]);
+  }, [isChartsTabActive, expenses, groupCurrency, activeChartCurrency]);
 
   // Per-member breakdown & net balance calculation
   const memberBalances = useMemo(() => {
@@ -823,6 +807,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
 
   // Filtered member spending for Charts tab (distinguishing cash disbursed vs fair share)
   const filteredMemberSpending = useMemo(() => {
+    if (!isChartsTabActive) return [];
     const paidMap = new Map<string, number>();
     const shareMap = new Map<string, number>();
 
@@ -866,7 +851,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         isMe,
       };
     });
-  }, [members, chartCurrencyExpenses, filteredTotalExpensesAmount, user]);
+  }, [isChartsTabActive, members, chartCurrencyExpenses, filteredTotalExpensesAmount, user]);
 
   // Member balances grouped by currency
   const memberBalancesByCurrency = useMemo(() => {
@@ -1002,14 +987,21 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   }, [isSearchActive, handleCloseSearch]);
 
   // Page navigation handling
-  const handleTabPress = (index: number) => {
-    if (Platform.OS !== 'web') {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
-    setActiveTabIndex(index);
-    setIsStickyActive(false);
-    scrollY.setValue(0);
-  };
+  const handleTabPress = useCallback(
+    (index: number) => {
+      if (Platform.OS !== 'web') {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
+      setActiveTabIndex(index);
+      setIsStickyActive(false);
+      scrollY.setValue(0);
+    },
+    [scrollY]
+  );
+
+  const handleViewCharts = useCallback(() => {
+    handleTabPress(isPersonal ? 2 : 4);
+  }, [handleTabPress, isPersonal]);
 
   const openQuickSettle = (
     toUserId?: string,
@@ -1023,6 +1015,25 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     setSettleModalVisible(true);
   };
 
+  const renderExpenseRow = useCallback(
+    ({ item }: { item: (typeof filteredExpenseEntries)[number] }) => (
+      <View>
+        {item.showMonthHeader && (
+          <View style={styles.monthHeaderContainer}>
+            <Text style={styles.monthHeaderText}>{item.monthHeaderLabel}</Text>
+          </View>
+        )}
+        <ExpenseListItem
+          expense={item.expense}
+          currentUserId={user?.uid || ''}
+          payerName={item.payerName}
+          onPressExpense={handleSelectExpense}
+        />
+      </View>
+    ),
+    [styles.monthHeaderContainer, styles.monthHeaderText, user?.uid, handleSelectExpense]
+  );
+
   // Section 0: Expenses (Default)
   const renderExpensesSection = () => {
     const isSearching = expenseSearchQuery.trim().length > 0;
@@ -1030,10 +1041,14 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     return (
       <FlatList
         style={{ flex: 1 }}
-        data={filteredExpenses}
-        keyExtractor={(item) => item.id}
+        data={filteredExpenseEntries}
+        keyExtractor={(item) => item.expense.id}
         ListHeaderComponent={renderSharedHeader}
         keyboardShouldPersistTaps="handled"
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
         contentContainerStyle={[
           styles.pageScrollContent,
           {
@@ -1046,41 +1061,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           { useNativeDriver }
         )}
         scrollEventThrottle={16}
-        renderItem={({ item, index }) => {
-          const dateObj = new Date(item.createdAt);
-          const currentMonthYear = dateObj.toLocaleDateString('en-US', {
-            month: 'long',
-            year: 'numeric',
-          });
-          const prevMonthYear =
-            index > 0
-              ? new Date(filteredExpenses[index - 1].createdAt).toLocaleDateString('en-US', {
-                  month: 'long',
-                  year: 'numeric',
-                })
-              : null;
-          const showMonthHeader = currentMonthYear !== prevMonthYear;
-
-          return (
-            <View>
-              {showMonthHeader && (
-                <View style={styles.monthHeaderContainer}>
-                  <Text style={styles.monthHeaderText}>{currentMonthYear}</Text>
-                </View>
-              )}
-              <ExpenseListItem
-                expense={item}
-                currentUserId={user?.uid || ''}
-                payerName={(() => {
-                  const payers = parseExpensePayers(item);
-                  if (payers.length > 1) return `${payers.length} people`;
-                  return getMemberName(payers[0]?.userId || item.createdBy);
-                })()}
-                onPress={() => setSelectedExpense(item)}
-              />
-            </View>
-          );
-        }}
+        renderItem={renderExpenseRow}
         ListEmptyComponent={
           isSearching ? (
             <EmptyState
@@ -2013,319 +1994,22 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         }}
       />
 
-      {/* Full-Screen Expense Detail Screen (Matching Reference Design) */}
-      {selectedExpense && (
-        <Modal
-          visible={!!selectedExpense}
-          animationType="slide"
-          presentationStyle="fullScreen"
-          onRequestClose={() => setSelectedExpense(null)}
-        >
-          <KeyboardAvoidingView
-            style={{ flex: 1, backgroundColor: colors.background }}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          >
-            {/* Top Mint Header Bar (Splitwise Screenshot Design) */}
-            <View style={[styles.expDetailTopBar, { paddingTop: insets.top + 8, backgroundColor: isDark ? colors.surfaceSecondary : '#DCEDE2' }]}>
-              <View style={styles.expDetailNavRow}>
-                <TouchableOpacity
-                  onPress={() => setSelectedExpense(null)}
-                  style={styles.expDetailIconBtn}
-                  activeOpacity={0.7}
-                  accessibilityLabel="Back"
-                >
-                  <ArrowLeft size={22} color={colors.textPrimary} strokeWidth={2.4} />
-                </TouchableOpacity>
-
-                <View style={styles.expDetailRightActions}>
-                  <TouchableOpacity
-                    onPress={handleShareSelectedExpense}
-                    style={styles.expDetailIconBtn}
-                    activeOpacity={0.7}
-                    accessibilityLabel="Share expense"
-                  >
-                    <Share2 size={22} color={colors.textPrimary} strokeWidth={2.2} />
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    onPress={() => {
-                      if (selectedExpenseReceiptUri) {
-                        setViewReceiptModalVisible(true);
-                      } else {
-                        Alert.alert(
-                          'No Receipt Attached',
-                          'You can edit this expense to attach a receipt photo.',
-                          [
-                            { text: 'Cancel', style: 'cancel' },
-                            { text: 'Edit Expense', onPress: handleEditSelectedExpense },
-                          ]
-                        );
-                      }
-                    }}
-                    style={styles.expDetailIconBtn}
-                    activeOpacity={0.7}
-                    accessibilityLabel="Receipt photo"
-                  >
-                    <ImagePlus size={22} color={colors.textPrimary} strokeWidth={2.2} />
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    onPress={() => setConfirmDeleteExpenseVisible(true)}
-                    style={styles.expDetailIconBtn}
-                    activeOpacity={0.7}
-                    accessibilityLabel="Delete expense"
-                  >
-                    <Trash2 size={22} color={colors.textPrimary} strokeWidth={2.2} />
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    onPress={handleEditSelectedExpense}
-                    style={styles.expDetailIconBtn}
-                    activeOpacity={0.7}
-                    accessibilityLabel="Edit expense"
-                  >
-                    <Pencil size={22} color={colors.textPrimary} strokeWidth={2.2} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* Category Icon Placed Inside Mint Header Bar */}
-              <View style={styles.expDetailHeaderIconRow}>
-                <CategoryIcon
-                  description={selectedExpense.description}
-                  tags={selectedExpense.tags}
-                  size={46}
-                />
-              </View>
-            </View>
-
-            <ScrollView
-              style={{ flex: 1 }}
-              contentContainerStyle={[
-                styles.expDetailScrollContent,
-                { paddingBottom: Math.max(insets.bottom + 80, 100) },
-              ]}
-              showsVerticalScrollIndicator={false}
-            >
-              {/* Title, Amount & Date */}
-              <View style={[styles.expDetailHeroSection, { backgroundColor: colors.surface }]}>
-                <Text style={[styles.expDetailTitleText, { color: colors.textPrimary }]}>{selectedExpense.description}</Text>
-                <Text style={[styles.expDetailAmountText, { color: colors.textPrimary }]}>
-                  {formatAmount(selectedExpense.amount, selectedExpense.currency)}
-                </Text>
-                <Text style={[styles.expDetailAddedDate, { color: colors.textMuted }]}>
-                  Added by{' '}
-                  {(() => {
-                    const creatorId =
-                      selectedExpense.createdBy ||
-                      parseExpensePayers(selectedExpense)[0]?.userId ||
-                      '';
-                    return creatorId === user?.uid ? 'you' : getMemberName(creatorId);
-                  })()}{' '}
-                  on{' '}
-                  {new Date(selectedExpense.createdAt).toLocaleDateString('en-GB', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  })}
-                </Text>
-              </View>
-
-              {/* Payer and Tree Splits Breakdown */}
-              <View style={[styles.expDetailTreeSection, { borderTopColor: colors.border }]}>
-                {/* Payer Row */}
-                {(() => {
-                  const detailPayers = parseExpensePayers(selectedExpense);
-                  if (detailPayers.length > 1) {
-                    return detailPayers.map((p) => (
-                      <View key={`payer-row-${p.userId}`} style={styles.treePayerRow}>
-                        <MemberAvatar
-                          name={getMemberName(p.userId)}
-                          imageUrl={memberPhotoMap.get(p.userId)}
-                          size={42}
-                        />
-                        <Text style={[styles.treePayerText, { color: colors.textPrimary }]}>
-                          {p.userId === user?.uid ? 'You' : getMemberName(p.userId)}{' '}
-                          paid {formatAmount(p.amount, selectedExpense.currency)}
-                        </Text>
-                      </View>
-                    ));
-                  }
-                  const singlePayerId =
-                    detailPayers[0]?.userId || selectedExpense.createdBy;
-                  return (
-                    <View style={styles.treePayerRow}>
-                      <MemberAvatar
-                        name={getMemberName(singlePayerId)}
-                        imageUrl={memberPhotoMap.get(singlePayerId)}
-                        size={42}
-                      />
-                      <Text style={[styles.treePayerText, { color: colors.textPrimary }]}>
-                        {singlePayerId === user?.uid ? 'You' : getMemberName(singlePayerId)}{' '}
-                        paid {formatAmount(selectedExpense.amount, selectedExpense.currency)}
-                      </Text>
-                    </View>
-                  );
-                })()}
-
-                {/* Tree Branches for Splits */}
-                <View style={styles.treeBranchesContainer}>
-                  {selectedExpense.splits.map((s, idx) => {
-                    const isMe = s.userId === user?.uid;
-                    const memberName = getMemberName(s.userId);
-                    const isLast = idx === selectedExpense.splits.length - 1;
-
-                    return (
-                      <View key={s.userId} style={styles.treeBranchRow}>
-                        <View style={styles.treeBranchLines}>
-                          <View
-                            style={[
-                              styles.treeVerticalLine,
-                              { backgroundColor: colors.border },
-                              isLast && { height: 16 },
-                            ]}
-                          />
-                          <View style={[styles.treeHorizontalLine, { backgroundColor: colors.border }]} />
-                        </View>
-                        <Text style={[styles.treeSplitText, { color: colors.textPrimary }]}>
-                          {isMe ? 'You owe' : `${memberName} owes`}{' '}
-                          <Text style={{ fontWeight: '600' }}>{formatAmount(s.amount, selectedExpense.currency)}</Text>
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* Spending Trends Section */}
-              <View style={[styles.spendingTrendsSection, { borderTopColor: colors.border }]}>
-                <Text style={[styles.spendingTrendsTitle, { color: colors.textPrimary }]}>
-                  Spending trends for {group?.name || 'Group'} :: {categoryTrends.categoryName}
-                </Text>
-
-                <View style={styles.trendsChartCard}>
-                  {categoryTrends.data.map((m, idx) => (
-                    <View key={`trend-${m.monthLabel}-${idx}`} style={styles.trendMonthRow}>
-                      <Text style={[styles.trendMonthLabel, { color: colors.textMuted }]}>{m.monthLabel}</Text>
-                      <View style={[styles.trendAxisLine, { backgroundColor: colors.border }]} />
-                      <View style={styles.trendBarContainer}>
-                        <View
-                          style={[
-                            styles.trendBarFill,
-                            isDark && { backgroundColor: colors.surfaceSecondary },
-                            { width: `${Math.min(100, Math.max(m.total > 0 ? 8 : 0, m.percentage))}%` },
-                          ]}
-                        />
-                      </View>
-                      <Text style={[styles.trendMonthAmount, { color: colors.textPrimary }]}>{formatAmount(m.total)}</Text>
-                    </View>
-                  ))}
-                </View>
-
-                {/* Violet "View more charts" Button */}
-                <TouchableOpacity
-                  style={styles.viewMoreChartsBtn}
-                  onPress={() => {
-                    setSelectedExpense(null);
-                    handleTabPress(2); // Switches smoothly to Charts tab
-                  }}
-                  activeOpacity={0.85}
-                >
-                  <Gem size={15} color="#FFFFFF" strokeWidth={2.2} style={{ marginRight: 8 }} />
-                  <Text style={styles.viewMoreChartsBtnText}>View more charts</Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* Comments Display (if any) */}
-              {expenseComments[selectedExpense.id]?.length > 0 && (
-                <View style={[styles.commentsListSection, { borderTopColor: colors.border }]}>
-                  <Text style={[styles.commentsSectionHeader, { color: colors.textPrimary }]}>Comments</Text>
-                  {expenseComments[selectedExpense.id].map((c) => (
-                    <View key={c.id} style={[styles.commentItem, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }]}>
-                      <View style={styles.commentHeaderRow}>
-                        <Text style={[styles.commentAuthor, { color: colors.textPrimary }]}>{c.author}</Text>
-                        <Text style={[styles.commentTime, { color: colors.textMuted }]}>{c.time}</Text>
-                      </View>
-                      <Text style={[styles.commentText, { color: colors.textPrimary }]}>{c.text}</Text>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </ScrollView>
-
-            {/* Bottom Add Comment Bar */}
-            <View
-              style={[
-                styles.bottomCommentBar,
-                { backgroundColor: colors.surface, borderTopColor: colors.border, paddingBottom: Math.max(insets.bottom, Platform.OS === 'android' ? 24 : 16) + 8 },
-              ]}
-            >
-              <View style={[styles.commentInputWrapper, { backgroundColor: colors.inputBackground, borderColor: colors.border }]}>
-                <TextInput
-                  style={[styles.commentInput, { color: colors.textPrimary }]}
-                  placeholder="Add a comment"
-                  placeholderTextColor={colors.textMuted}
-                  value={commentText}
-                  onChangeText={setCommentText}
-                  onSubmitEditing={handleAddComment}
-                />
-                <TouchableOpacity
-                  onPress={handleAddComment}
-                  style={styles.commentSendBtn}
-                  activeOpacity={0.7}
-                  disabled={!commentText.trim()}
-                >
-                  <SendHorizontal
-                    size={20}
-                    color={commentText.trim() ? colors.primary : colors.textMuted}
-                    strokeWidth={2.2}
-                  />
-                </TouchableOpacity>
-              </View>
-            </View>
-          </KeyboardAvoidingView>
-        </Modal>
-      )}
-
-      {/* Full-Screen Local Receipt Viewer Modal */}
-      {selectedExpenseReceiptUri && (
-        <Modal
-          visible={viewReceiptModalVisible}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setViewReceiptModalVisible(false)}
-        >
-          <View style={styles.modalBackdrop}>
-            <View style={[styles.modalDialog, { maxHeight: '85%' }]}>
-              <View style={styles.modalHeaderRow}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Camera size={20} color="#059669" />
-                  <Text style={{ fontSize: 16, fontWeight: '700', color: colors.textPrimary }}>
-                    Receipt Photo
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => setViewReceiptModalVisible(false)}
-                  style={styles.closeBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel="Close receipt photo"
-                >
-                  <X size={20} color="#6B6B6B" />
-                </TouchableOpacity>
-              </View>
-
-              <Image
-                source={{ uri: selectedExpenseReceiptUri }}
-                style={styles.receiptFullImage}
-                resizeMode="contain"
-              />
-              <Text style={styles.receiptLocalNotice}>
-                Stored locally on this device only (not uploaded to cloud)
-              </Text>
-            </View>
-          </View>
-        </Modal>
-      )}
+      {/* Isolated Full-Screen Expense Detail Modal */}
+      <ExpenseDetailModal
+        expense={selectedExpense}
+        group={group}
+        groupId={groupId}
+        expenses={expenses}
+        currentUserId={user?.uid || ''}
+        currentUserName={user?.name || 'You'}
+        groupCurrency={groupCurrency}
+        getMemberName={getMemberName}
+        memberPhotoMap={memberPhotoMap}
+        onClose={handleCloseExpenseDetail}
+        onEdit={handleEditExpense}
+        onDeleted={loadLocalData}
+        onViewCharts={handleViewCharts}
+      />
 
       {/* Splitwise Prompt: Only Member in Group */}
       {!isPersonal && (
@@ -2375,19 +2059,6 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           </TouchableOpacity>
         </Modal>
       )}
-
-      {/* Delete Expense Confirmation */}
-      <ConfirmationDialog
-        visible={confirmDeleteExpenseVisible}
-        onDismiss={() => setConfirmDeleteExpenseVisible(false)}
-        onConfirm={handleDeleteSelectedExpense}
-        title="Delete Expense?"
-        message="Are you sure you want to delete this expense? Balances will be recalculated."
-        confirmLabel="Delete"
-        isDestructive
-        isLoading={isDeletingExpense}
-        icon="trash"
-      />
     </View>
   );
 };
@@ -3486,252 +3157,6 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
     fontSize: 11,
     fontWeight: '700',
     color: '#DC2626',
-  },
-
-  // Full-Screen Expense Detail Screen Styles (Reference Matching)
-  expDetailTopBar: {
-    backgroundColor: isDark ? colors.surfaceSecondary : '#DCEDE2',
-    paddingHorizontal: 16,
-    paddingBottom: 16,
-  },
-  expDetailNavRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  expDetailIconBtn: {
-    width: 38,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  expDetailRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  expDetailHeaderIconRow: {
-    paddingTop: 12,
-    paddingHorizontal: 4,
-  },
-  expDetailScrollContent: {
-    paddingBottom: 24,
-  },
-  expDetailHeroSection: {
-    paddingHorizontal: 20,
-    paddingTop: 18,
-    paddingBottom: 20,
-    backgroundColor: colors.surface,
-  },
-  expDetailCategoryIconWrapper: {
-    marginBottom: 8,
-  },
-  expDetailTitleText: {
-    fontSize: 26,
-    lineHeight: 32,
-    fontWeight: '700',
-    color: colors.textPrimary,
-    letterSpacing: -0.3,
-  },
-  expDetailAmountText: {
-    fontSize: 34,
-    lineHeight: 42,
-    fontWeight: '700',
-    color: colors.textPrimary,
-    marginTop: 2,
-    marginBottom: 6,
-    fontVariant: ['tabular-nums'],
-  },
-  expDetailAddedDate: {
-    fontSize: 13,
-    color: colors.textMuted,
-    fontWeight: '400',
-  },
-  expDetailTreeSection: {
-    paddingHorizontal: 20,
-    paddingVertical: 18,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  treePayerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  treePayerText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.textPrimary,
-  },
-  treeBranchesContainer: {
-    marginTop: 4,
-  },
-  treeBranchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 34,
-  },
-  treeBranchLines: {
-    width: 42,
-    height: 34,
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  treeVerticalLine: {
-    position: 'absolute',
-    left: 20,
-    top: 0,
-    bottom: 0,
-    width: 1.5,
-    backgroundColor: colors.border,
-  },
-  treeHorizontalLine: {
-    position: 'absolute',
-    left: 20,
-    top: 16,
-    width: 18,
-    height: 1.5,
-    backgroundColor: colors.border,
-  },
-  treeSplitText: {
-    fontSize: 14,
-    color: colors.textSecondary,
-  },
-  spendingTrendsSection: {
-    paddingHorizontal: 20,
-    paddingTop: 24,
-    paddingBottom: 20,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  spendingTrendsTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.textPrimary,
-    marginBottom: 16,
-  },
-  trendsChartCard: {
-    marginBottom: 8,
-  },
-  trendMonthRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  trendMonthLabel: {
-    width: 38,
-    fontSize: 13,
-    color: colors.textSecondary,
-    fontWeight: '500',
-  },
-  trendAxisLine: {
-    width: 1.5,
-    height: 24,
-    backgroundColor: colors.border,
-    marginRight: 10,
-  },
-  trendBarContainer: {
-    flex: 1,
-    height: 22,
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  trendBarFill: {
-    height: 20,
-    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.3)' : '#D1FAE5',
-    borderRadius: 4,
-  },
-  trendMonthAmount: {
-    minWidth: 70,
-    textAlign: 'right',
-    fontSize: 13,
-    color: colors.textSecondary,
-    fontWeight: '600',
-  },
-  viewMoreChartsBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#6D28D9',
-    paddingVertical: 11,
-    paddingHorizontal: 22,
-    borderRadius: 8,
-    alignSelf: 'center',
-    marginTop: 20,
-    shadowColor: '#6D28D9',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  viewMoreChartsBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  commentsListSection: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  commentsSectionHeader: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.textPrimary,
-    marginBottom: 10,
-  },
-  commentItem: {
-    backgroundColor: isDark ? colors.surfaceSecondary : '#F9FAFB',
-    borderRadius: 12,
-    padding: 10,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  commentHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 3,
-  },
-  commentAuthor: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.textPrimary,
-  },
-  commentTime: {
-    fontSize: 10,
-    color: colors.textMuted,
-  },
-  commentText: {
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  bottomCommentBar: {
-    backgroundColor: colors.surface,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  commentInputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: isDark ? colors.surfaceSecondary : '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 24,
-    paddingHorizontal: 16,
-    paddingVertical: Platform.OS === 'ios' ? 8 : 4,
-  },
-  commentInput: {
-    flex: 1,
-    fontSize: 14,
-    color: colors.textPrimary,
-    paddingVertical: 4,
-  },
-  commentSendBtn: {
-    padding: 6,
   },
 });
 

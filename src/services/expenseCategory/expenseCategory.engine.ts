@@ -188,8 +188,18 @@ export class ExpenseCategoryEngine {
     }
   }
 
-  public clearCaches(): void {
-    this.userClassifiers.clear();
+  public hasCachedUserStateVersion(userId: string, version: number): boolean {
+    if (!version) return false;
+    const cached = this.userClassifiers.get(userId);
+    return Boolean(cached && cached.version === version);
+  }
+
+  public clearCaches(userId?: string): void {
+    if (userId) {
+      this.userClassifiers.delete(userId);
+    } else {
+      this.userClassifiers.clear();
+    }
   }
 
   public trainUserExamples(

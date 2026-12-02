@@ -29,7 +29,10 @@ export class ExpenseCategoryService {
 
   public async warmupUserLearning(userId: string): Promise<UserLearningState> {
     const state = await loadUserLearningState(userId);
-    this.engine.clearCaches();
+    const version = state.updatedAt || state.trainingExamples.length;
+    if (version > 0 && !this.engine.hasCachedUserStateVersion(userId, version)) {
+      this.engine.clearCaches(userId);
+    }
     return state;
   }
 

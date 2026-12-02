@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { Clock, AlertCircle } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { CategoryIcon } from './CategoryIcon';
@@ -17,6 +17,7 @@ interface ExpenseListItemProps {
   currentUserId: string;
   payerName: string;
   onPress?: () => void;
+  onPressExpense?: (expense: Expense) => void;
 }
 
 export const ExpenseListItem: React.FC<ExpenseListItemProps> = React.memo(({
@@ -24,13 +25,23 @@ export const ExpenseListItem: React.FC<ExpenseListItemProps> = React.memo(({
   currentUserId,
   payerName,
   onPress,
+  onPressExpense,
 }) => {
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const handlePress = () => {
+    if (onPressExpense) {
+      if (Platform.OS !== 'web') {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
+      onPressExpense(expense);
+      return;
+    }
     if (onPress) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      if (Platform.OS !== 'web') {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
       onPress();
     }
   };
@@ -65,7 +76,7 @@ export const ExpenseListItem: React.FC<ExpenseListItemProps> = React.memo(({
     <TouchableOpacity
       style={[styles.container, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}
       onPress={handlePress}
-      disabled={!onPress}
+      disabled={!onPress && !onPressExpense}
       activeOpacity={0.6}
       accessibilityRole="button"
       accessibilityLabel={`Expense ${expense.description}, amount ${formatCurrency(expense.amount, expCurrency)}`}

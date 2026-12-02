@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, InteractionManager } from 'react-native';
 import { useAuth } from './AuthContext';
 import {
   InAppNotification,
@@ -88,7 +88,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   // ─── Initial Load & Refresh ────────────────────────────────────────────────
   const refreshNotifications = useCallback(async () => {
     if (!user?.uid) return;
-    setIsLoading(true);
+    if (notificationsRef.current.length === 0) {
+      setIsLoading(true);
+    }
     try {
       getAllLocalMemberNames().then(updateMemberNameCache).catch(() => {});
       const [res, prefs] = await Promise.all([
@@ -196,52 +198,70 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       return;
     }
 
-    refreshNotifications();
+    const uid = user.uid;
+    let isCancelled = false;
+    let unsubSummary: (() => void) | null = null;
+    let unsubStream: (() => void) | null = null;
+    let delayTimer: ReturnType<typeof setTimeout> | null = null;
 
-    // Request OS notification permission now that the user has completed onboarding
-    // and is on the main app. This avoids asking during onboarding screens.
-    requestNotificationPermission().catch(() => {});
+    // Defer notification hydration and Firestore listeners until after initial screen
+    // transition & local SQLite first paint settle cleanly.
+    const interactionTask = InteractionManager.runAfterInteractions(() => {
+      if (isCancelled) return;
+      delayTimer = setTimeout(() => {
+        if (isCancelled) return;
 
-    // 1. Subscribe to atomic summary doc (unread badge count)
-    const unsubSummary = subscribeToNotificationSummary(user.uid, (summary: NotificationSummary) => {
-      setUnreadCount(summary.unreadCount);
-    });
+        refreshNotifications();
 
-    // 2. Subscribe to new incoming notifications for native local notification dispatch
-    const unsubStream = subscribeToUserNotifications(
-      user.uid,
-      (newNotif: InAppNotification) => {
-        // Prepend to active list if not already present
-        setNotifications((prev) => {
-          if (prev.some((n) => n.id === newNotif.id)) return prev;
-          return [newNotif, ...prev];
+        // Request OS notification permission now that the user has completed onboarding
+        // and is on the main app. This avoids asking during onboarding screens.
+        requestNotificationPermission().catch(() => {});
+
+        // 1. Subscribe to atomic summary doc (unread badge count)
+        unsubSummary = subscribeToNotificationSummary(uid, (summary: NotificationSummary) => {
+          setUnreadCount(summary.unreadCount);
         });
-        // Dispatched exclusively via native local Android notification (in-app top banner suppressed)
-        triggerLocalNotification(newNotif).catch(() => {});
-      },
-      (modifiedNotif: InAppNotification) => {
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === modifiedNotif.id ? modifiedNotif : n))
+
+        // 2. Subscribe to new incoming notifications for native local notification dispatch
+        unsubStream = subscribeToUserNotifications(
+          uid,
+          (newNotif: InAppNotification) => {
+            // Prepend to active list if not already present
+            setNotifications((prev) => {
+              if (prev.some((n) => n.id === newNotif.id)) return prev;
+              return [newNotif, ...prev];
+            });
+            // Dispatched exclusively via native local Android notification (in-app top banner suppressed)
+            triggerLocalNotification(newNotif).catch(() => {});
+          },
+          (modifiedNotif: InAppNotification) => {
+            setNotifications((prev) =>
+              prev.map((n) => (n.id === modifiedNotif.id ? modifiedNotif : n))
+            );
+          },
+          (removedId: string) => {
+            setNotifications((prev) => prev.filter((n) => n.id !== removedId));
+          }
         );
-      },
-      (removedId: string) => {
-        setNotifications((prev) => prev.filter((n) => n.id !== removedId));
-      }
-    );
+      }, 120);
+    });
 
     // 3. App State listener: sync missed notifications on resume
     const appStateSub = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
       if (appStateRef.current.match(/inactive|background/) && nextAppState === 'active') {
         // App returned to foreground: refresh and reconcile
         refreshNotifications();
-        reconcileUnreadCount(user.uid);
+        reconcileUnreadCount(uid);
       }
       appStateRef.current = nextAppState;
     });
 
     return () => {
-      unsubSummary();
-      unsubStream();
+      isCancelled = true;
+      interactionTask?.cancel?.();
+      if (delayTimer) clearTimeout(delayTimer);
+      unsubSummary?.();
+      unsubStream?.();
       appStateSub.remove();
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     };
