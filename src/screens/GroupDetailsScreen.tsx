@@ -41,6 +41,8 @@ import {
   RefreshCw,
   Share2,
   Search,
+  Pencil,
+  Trash2,
 } from 'lucide-react-native';
 import { shareService } from '../services/shareService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -48,7 +50,7 @@ import * as Haptics from 'expo-haptics';
 import { getGroupById, getGroupMembers } from '../services/groups';
 import { getLocalGroupById, getLocalGroupMembers, upsertRemoteGroups, upsertRemoteMembers } from '../repositories/groupRepository';
 import { getGroupExpensesLocal } from '../repositories/expenseRepository';
-import { getGroupSettlementsLocal } from '../repositories/settlementRepository';
+import { getGroupSettlementsLocal, deleteSettlementLocal } from '../repositories/settlementRepository';
 import { syncService } from '../sync/syncService';
 import { syncQueue } from '../sync/syncQueue';
 import {
@@ -94,6 +96,7 @@ import {
 import { GroupCoverPhotoModal } from '../components/common/GroupCoverPhotoModal';
 import { SettleUpModal } from '../components/common/SettleUpModal';
 import { EmptyState } from '../components/common/EmptyState';
+import { ConfirmationDialog } from '../components/common/ConfirmationDialog';
 import {
   Expense,
   Group,
@@ -165,6 +168,9 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [conversionModalVisible, setConversionModalVisible] = useState(false);
   const [settleCurrency, setSettleCurrency] = useState<string>('INR');
   const [settlements, setSettlements] = useState<OptimizedSettlement[]>([]);
+  const [editingSettlement, setEditingSettlement] = useState<Settlement | null>(null);
+  const [settlementToDelete, setSettlementToDelete] = useState<Settlement | null>(null);
+  const [isDeletingSettlement, setIsDeletingSettlement] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [settleModalVisible, setSettleModalVisible] = useState(false);
@@ -1212,19 +1218,41 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                         day: 'numeric',
                         year: 'numeric',
                       })}
+                      {rec.note ? ` · ${rec.note}` : ''}
                     </Text>
                   </View>
                   <Text style={styles.settledHistoryAmount}>
                     {formatAmount(rec.amount, rec.currency)}
                   </Text>
-                  <TouchableOpacity
-                    onPress={() => handleShareSettlementRecord(rec)}
-                    style={{ padding: 6, marginLeft: 8 }}
-                    activeOpacity={0.7}
-                    accessibilityLabel="Share payment receipt"
-                  >
-                    <Share2 size={16} color={colors.textMuted} />
-                  </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 4 }}>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setEditingSettlement(rec);
+                        setSettleModalVisible(true);
+                      }}
+                      style={{ padding: 6 }}
+                      activeOpacity={0.7}
+                      accessibilityLabel="Edit payment"
+                    >
+                      <Pencil size={15} color={colors.textMuted} />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => setSettlementToDelete(rec)}
+                      style={{ padding: 6 }}
+                      activeOpacity={0.7}
+                      accessibilityLabel="Delete payment"
+                    >
+                      <Trash2 size={15} color={colors.danger || '#EF4444'} />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => handleShareSettlementRecord(rec)}
+                      style={{ padding: 6 }}
+                      activeOpacity={0.7}
+                      accessibilityLabel="Share payment receipt"
+                    >
+                      <Share2 size={15} color={colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
                 </View>
               ))
             )}
@@ -1874,6 +1902,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         onDismiss={() => {
           setSettleModalVisible(false);
           setSettlePrefill({});
+          setEditingSettlement(null);
         }}
         groupId={groupId}
         settlements={settlements}
@@ -1881,10 +1910,42 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         groupCurrency={settleCurrency || group?.currency || 'INR'}
         members={members}
         prefill={settlePrefill}
+        settlementToEdit={editingSettlement}
         onSuccess={() => {
           fetchGroupData();
           loadLocalData();
         }}
+      />
+
+      <ConfirmationDialog
+        visible={Boolean(settlementToDelete)}
+        onDismiss={() => {
+          if (!isDeletingSettlement) setSettlementToDelete(null);
+        }}
+        onConfirm={async () => {
+          if (!settlementToDelete) return;
+          setIsDeletingSettlement(true);
+          try {
+            await deleteSettlementLocal(groupId, settlementToDelete.id);
+            setSettlementToDelete(null);
+            fetchGroupData();
+            loadLocalData();
+          } catch (err: any) {
+            Alert.alert('Error', err?.message || 'Failed to delete settlement.');
+          } finally {
+            setIsDeletingSettlement(false);
+          }
+        }}
+        title="Delete Settlement?"
+        message={
+          settlementToDelete
+            ? `Remove this ${formatAmount(settlementToDelete.amount, settlementToDelete.currency)} payment record and recalculate group balances?`
+            : ''
+        }
+        confirmLabel="Delete Payment"
+        isDestructive
+        isLoading={isDeletingSettlement}
+        icon="trash"
       />
 
       {/* Multi-Currency Conversion Modal */}

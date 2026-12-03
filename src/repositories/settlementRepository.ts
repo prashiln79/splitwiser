@@ -188,6 +188,138 @@ export async function recordSettlementLocal(
 }
 
 /**
+ * Updates an existing settlement locally inside an atomic transaction and enqueues remote sync.
+ */
+export async function updateSettlementLocal(
+  groupId: string,
+  settlementId: string,
+  updates: {
+    amount?: number;
+    currency?: string;
+    note?: string;
+  }
+): Promise<Settlement> {
+  const database = await getDatabase();
+  const existing = await database.getFirstAsync<LocalSettlementRow>(
+    `SELECT * FROM local_settlements WHERE id = ? AND is_deleted = 0`,
+    [settlementId]
+  );
+  if (!existing) {
+    throw new Error('Settlement record not found.');
+  }
+
+  let isPersonalGroup = false;
+  let rosterIds: string[] = [];
+  try {
+    const groupRow = await database.getFirstAsync<{
+      is_personal: number;
+      group_type: string | null;
+      member_ids_json: string | null;
+    }>(
+      `SELECT is_personal, group_type, member_ids_json FROM local_groups WHERE id = ?`,
+      [groupId]
+    );
+    if (groupRow) {
+      isPersonalGroup = Boolean(groupRow.is_personal === 1 || groupRow.group_type === 'personal');
+      const parsedIds: string[] = JSON.parse(groupRow.member_ids_json || '[]');
+      if (Array.isArray(parsedIds)) rosterIds.push(...parsedIds);
+    }
+    const memberRows = await database.getAllAsync<{ user_id: string }>(
+      `SELECT user_id FROM local_group_members WHERE group_id = ?`,
+      [groupId]
+    );
+    for (const r of memberRows) {
+      if (r.user_id && !rosterIds.includes(r.user_id)) rosterIds.push(r.user_id);
+    }
+  } catch {}
+
+  const nextAmount = updates.amount !== undefined ? updates.amount : existing.amount;
+  const nextCurrency = updates.currency ?? existing.currency ?? 'INR';
+  const nextNote = updates.note !== undefined ? updates.note : existing.note ?? undefined;
+
+  const guard = validateSettlementTargetAndAmount({
+    groupId,
+    fromUserId: existing.from_user_id,
+    toUserId: existing.to_user_id,
+    amount: nextAmount,
+    currency: nextCurrency,
+    isPersonalGroup,
+    groupMemberIds: rosterIds,
+  });
+  if (!guard.isValid) {
+    throw new Error(guard.errorMessage || 'Invalid settlement update.');
+  }
+
+  const now = Date.now();
+  await runInTransaction(async (txDb) => {
+    await txDb.runAsync(
+      `UPDATE local_settlements
+       SET amount = ?, currency = ?, note = ?, updated_at = ?, sync_status = 'pending'
+       WHERE id = ?`,
+      [guard.roundedAmount, guard.normalizedCurrency, nextNote ?? null, now, settlementId]
+    );
+
+    await syncQueue.enqueueInTransaction(txDb, 'settlement', settlementId, 'UPDATE_SETTLEMENT', {
+      id: settlementId,
+      groupId,
+      fromUserId: existing.from_user_id,
+      toUserId: existing.to_user_id,
+      amount: guard.roundedAmount,
+      currency: guard.normalizedCurrency,
+      note: nextNote ?? null,
+      updatedAt: now,
+    });
+  });
+  syncQueue.kick();
+
+  return {
+    id: settlementId,
+    groupId,
+    fromUserId: existing.from_user_id,
+    toUserId: existing.to_user_id,
+    fromUserName: existing.from_user_name,
+    toUserName: existing.to_user_name,
+    amount: guard.roundedAmount,
+    currency: guard.normalizedCurrency,
+    status: existing.status,
+    note: nextNote,
+    createdAt: new Date(existing.created_at),
+    syncStatus: 'pending',
+    isDeleted: false,
+  };
+}
+
+/**
+ * Soft-deletes a settlement locally inside an atomic transaction and enqueues remote deletion.
+ */
+export async function deleteSettlementLocal(
+  groupId: string,
+  settlementId: string
+): Promise<void> {
+  const database = await getDatabase();
+  const existing = await database.getFirstAsync<LocalSettlementRow>(
+    `SELECT * FROM local_settlements WHERE id = ?`,
+    [settlementId]
+  );
+  if (!existing || existing.is_deleted === 1) return;
+
+  const now = Date.now();
+  await runInTransaction(async (txDb) => {
+    await txDb.runAsync(
+      `UPDATE local_settlements SET is_deleted = 1, sync_status = 'pending', updated_at = ? WHERE id = ?`,
+      [now, settlementId]
+    );
+
+    await syncQueue.enqueueInTransaction(txDb, 'settlement', settlementId, 'DELETE_SETTLEMENT', {
+      id: settlementId,
+      groupId,
+      updatedAt: now,
+    });
+  });
+  syncQueue.kick();
+}
+
+/**
  * Reads all active settlements for a group from SQLite.
  */
 export async function getGroupSettlementsLocal(groupId: string): Promise<Settlement[]> {

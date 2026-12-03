@@ -1,4 +1,4 @@
-import { doc, setDoc, deleteDoc, deleteField, updateDoc, arrayRemove, collection, getDocs, getDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { doc, setDoc, deleteDoc, deleteField, updateDoc, arrayRemove, arrayUnion, collection, getDocs, getDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import * as Crypto from 'expo-crypto';
 import { db } from '../config/firebase';
 import { getDatabase } from '../db/sqlite';
@@ -20,6 +20,8 @@ export type QueueOperation =
   | 'UPDATE_EXPENSE'
   | 'DELETE_EXPENSE'
   | 'RECORD_SETTLEMENT'
+  | 'UPDATE_SETTLEMENT'
+  | 'DELETE_SETTLEMENT'
   | 'RECORD_CONVERSION'
   | 'SAVE_BUDGET'
   | 'DELETE_BUDGET'
@@ -27,6 +29,9 @@ export type QueueOperation =
   | 'UPDATE_GROUP'
   | 'DELETE_GROUP'
   | 'LEAVE_GROUP'
+  | 'ADD_MEMBER'
+  | 'UPDATE_MEMBER_ROLE'
+  | 'TRANSFER_OWNERSHIP'
   | 'CREATE_FRIENDSHIP'
   | 'DELETE_FRIENDSHIP'
   | 'UPDATE_USER_PROFILE'
@@ -135,6 +140,34 @@ class SyncQueue {
       }
     }
 
+    // Cancel unsent offline settlement creation when deleted before upload
+    if (entityType === 'settlement' && operation === 'DELETE_SETTLEMENT') {
+      const unsentSettlement = await database.getFirstAsync<{ id: string }>(
+        `SELECT id FROM sync_queue
+         WHERE entity_type = 'settlement'
+           AND entity_id = ?
+           AND operation = 'RECORD_SETTLEMENT'
+           AND status = 'pending'
+           AND attempts = 0`,
+        [entityId]
+      );
+      if (unsentSettlement) {
+        await database.runAsync(
+          `DELETE FROM sync_queue
+           WHERE entity_type = 'settlement'
+             AND entity_id = ?
+             AND status = 'pending'
+             AND attempts = 0`,
+          [entityId]
+        );
+        await database.runAsync(
+          `UPDATE local_settlements SET sync_status = 'synced', updated_at = ? WHERE id = ?`,
+          [now, entityId]
+        );
+        return unsentSettlement.id;
+      }
+    }
+
     await database.runAsync(
       `INSERT INTO sync_queue (
         id, entity_type, entity_id, operation, payload_json, created_at, attempts, status
@@ -187,6 +220,7 @@ class SyncQueue {
 
     this.isProcessing = true;
     const database = await getDatabase();
+    let shouldContinueBatch = false;
 
     try {
       // Recover any rows orphaned in 'processing' if the app closed mid-sync
@@ -207,6 +241,7 @@ class SyncQueue {
 
       const now = Date.now();
       const blockedEntityKeys = new Set<string>();
+      let executedAny = false;
 
       for (const item of items) {
         const decision = shouldExecuteQueueItem(item, now, blockedEntityKeys);
@@ -222,6 +257,7 @@ class SyncQueue {
 
         try {
           await this.executeItem(item);
+          executedAny = true;
 
           // Success: remove from sync_queue
           await database.runAsync(`DELETE FROM sync_queue WHERE id = ?`, [item.id]);
@@ -245,9 +281,18 @@ class SyncQueue {
           }
         }
       }
+
+      if (items.length === 20 && executedAny) {
+        shouldContinueBatch = true;
+      }
     } finally {
       this.isProcessing = false;
       this.notifyListeners();
+      if (shouldContinueBatch && networkMonitor.isCurrentlyOnline()) {
+        this.scheduledTimer = setTimeout(() => {
+          this.processQueue();
+        }, 15);
+      }
     }
   }
 
@@ -391,6 +436,29 @@ class SyncQueue {
             }).catch(() => {});
           }
         } catch {}
+        break;
+      }
+
+      case 'UPDATE_SETTLEMENT': {
+        const { id, groupId, amount, currency, note, updatedAt } = payload;
+        const ref = doc(db, 'splitwiser', 'data', 'groups', groupId, 'settlements', id);
+        await setDoc(
+          ref,
+          {
+            ...(amount !== undefined ? { amount } : {}),
+            ...(currency !== undefined ? { currency } : {}),
+            note: note ?? null,
+            updatedAt: toFirestoreTimestamp(updatedAt) ?? serverTimestamp(),
+          },
+          { merge: true }
+        );
+        break;
+      }
+
+      case 'DELETE_SETTLEMENT': {
+        const { id, groupId } = payload;
+        const ref = doc(db, 'splitwiser', 'data', 'groups', groupId, 'settlements', id);
+        await deleteDoc(ref);
         break;
       }
 
@@ -553,6 +621,65 @@ class SyncQueue {
             if (!hasAdmin) {
               await updateDoc(remainingSnap.docs[0].ref, { role: 'admin' }).catch(() => {});
             }
+          }
+        }
+        break;
+      }
+
+      case 'ADD_MEMBER': {
+        const { groupId, user: memberUser, role, groupName } = payload;
+        if (groupId && memberUser?.uid) {
+          const memberRef = doc(db, 'splitwiser', 'data', 'groups', groupId, 'members', memberUser.uid);
+          const groupRef = doc(db, 'splitwiser', 'data', 'groups', groupId);
+          await setDoc(
+            memberRef,
+            {
+              userId: memberUser.uid,
+              userName: memberUser.name || 'Member',
+              role: role || 'member',
+              imageUrl: memberUser.photoUrl || null,
+              joinedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          await updateDoc(groupRef, {
+            memberIds: arrayUnion(memberUser.uid),
+            updatedAt: serverTimestamp(),
+          });
+
+          dispatchNotificationEvent({
+            type: 'group_invitation',
+            actor: { id: 'admin', name: 'Group Admin' },
+            groupId,
+            groupName,
+            targetUserIds: [memberUser.uid],
+            params: {
+              actorName: 'Group Admin',
+              groupName: groupName || 'group',
+            },
+            dedupeKey: `group_invitation_${groupId}_${memberUser.uid}`,
+          }).catch(() => {});
+        }
+        break;
+      }
+
+      case 'UPDATE_MEMBER_ROLE': {
+        const { groupId, memberUid, role } = payload;
+        if (groupId && memberUid && role) {
+          const memberRef = doc(db, 'splitwiser', 'data', 'groups', groupId, 'members', memberUid);
+          await setDoc(memberRef, { role }, { merge: true });
+        }
+        break;
+      }
+
+      case 'TRANSFER_OWNERSHIP': {
+        const { groupId, currentAdminUid, newAdminUid } = payload;
+        if (groupId && newAdminUid) {
+          const newAdminRef = doc(db, 'splitwiser', 'data', 'groups', groupId, 'members', newAdminUid);
+          await setDoc(newAdminRef, { role: 'admin' }, { merge: true });
+          if (currentAdminUid && currentAdminUid !== newAdminUid) {
+            const oldAdminRef = doc(db, 'splitwiser', 'data', 'groups', groupId, 'members', currentAdminUid);
+            await setDoc(oldAdminRef, { role: 'member' }, { merge: true });
           }
         }
         break;

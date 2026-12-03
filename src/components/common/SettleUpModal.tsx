@@ -15,8 +15,8 @@ import {
 import { Check, X, ArrowRight, Edit3 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { MemberAvatar } from './MemberAvatar';
-import { OptimizedSettlement, GroupMember } from '../../types';
-import { recordSettlementLocal } from '../../repositories/settlementRepository';
+import { OptimizedSettlement, GroupMember, Settlement } from '../../types';
+import { recordSettlementLocal, updateSettlementLocal } from '../../repositories/settlementRepository';
 import {
   formatCurrency,
   isValidFinancialAmount,
@@ -44,6 +44,7 @@ interface SettleUpModalProps {
     amount?: number;
     currency?: string;
   };
+  settlementToEdit?: Settlement | null;
   onSuccess?: () => void;
 }
 
@@ -56,8 +57,10 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
   groupCurrency = 'INR',
   members,
   prefill,
+  settlementToEdit,
   onSuccess,
 }) => {
+  const isEditing = Boolean(settlementToEdit);
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const [selectedSettlement, setSelectedSettlement] = useState<OptimizedSettlement | null>(null);
@@ -97,6 +100,29 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
       return;
     }
 
+    if (settlementToEdit && !hasAutoSelected.current) {
+      hasAutoSelected.current = true;
+      const fromNameResolved =
+        members?.find((m) => m.userId === settlementToEdit.fromUserId)?.userName ||
+        settlementToEdit.fromUserName ||
+        'Member';
+      const toNameResolved =
+        members?.find((m) => m.userId === settlementToEdit.toUserId)?.userName ||
+        settlementToEdit.toUserName ||
+        'Member';
+      setSelectedSettlement({
+        fromUserId: settlementToEdit.fromUserId,
+        toUserId: settlementToEdit.toUserId,
+        fromUserName: fromNameResolved,
+        toUserName: toNameResolved,
+        amount: settlementToEdit.amount,
+        currency: normalizeCurrencyCode(settlementToEdit.currency || groupCurrency || 'INR'),
+      });
+      setCustomAmount(String(settlementToEdit.amount));
+      setNote(settlementToEdit.note || '');
+      return;
+    }
+
     if (!hasAutoSelected.current && displaySettlements.length > 0) {
       if (prefill?.fromUserId || prefill?.toUserId) {
         const matched = displaySettlements.find((s) => {
@@ -122,7 +148,7 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
         setCustomAmount(String(s.amount));
       }
     }
-  }, [visible, displaySettlements, prefill, groupCurrency]);
+  }, [visible, displaySettlements, prefill, groupCurrency, settlementToEdit, members]);
 
   const handleSelect = (s: OptimizedSettlement) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -140,6 +166,20 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
     isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
+      if (settlementToEdit) {
+        await updateSettlementLocal(groupId, settlementToEdit.id, {
+          amount: roundedAmount,
+          currency: settlementCurrency,
+          note: note.trim() || undefined,
+        });
+        if (Platform.OS !== 'web') {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        }
+        onDismiss();
+        if (onSuccess) onSuccess();
+        return;
+      }
+
       await recordSettlementLocal(
         groupId,
         selectedSettlement.fromUserId,
@@ -191,7 +231,7 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
     const amountNum = validation.value;
 
     const minUnit = getCurrencyMinUnit(settlementCurrency);
-    if (amountNum - selectedSettlement.amount >= minUnit) {
+    if (!isEditing && amountNum - selectedSettlement.amount >= minUnit) {
       Alert.alert(
         'Overpayment Warning',
         `${formatCurrency(amountNum, settlementCurrency)} is more than the remaining balance of ${formatCurrency(selectedSettlement.amount, settlementCurrency)}. Record this overpayment anyway?`,
@@ -226,7 +266,7 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
         <View style={styles.modalContent}>
           {/* Header */}
           <View style={styles.headerRow}>
-            <Text style={styles.modalTitle}>Record a payment</Text>
+            <Text style={styles.modalTitle}>{isEditing ? 'Edit payment' : 'Record a payment'}</Text>
             <TouchableOpacity
               onPress={onDismiss}
               style={styles.closeButton}
@@ -237,7 +277,7 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          {displaySettlements.length === 0 ? (
+          {!isEditing && displaySettlements.length === 0 ? (
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyText}>
                 All balances are completely settled in this group!
@@ -246,7 +286,7 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
           ) : (
             <>
               {/* If multiple settlements, show selection chips */}
-              {displaySettlements.length > 1 && (
+              {!isEditing && displaySettlements.length > 1 && (
                 <View style={styles.selectorContainer}>
                   <Text style={styles.sectionSubtitle}>Select balance to settle:</Text>
                   <ScrollView
@@ -390,7 +430,7 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
                       <ActivityIndicator color="#FFFFFF" size="small" />
                     ) : (
                       <Text style={styles.confirmButtonText}>
-                        Record Payment ({settlementCurrency})
+                        {isEditing ? `Save Changes (${settlementCurrency})` : `Record Payment (${settlementCurrency})`}
                       </Text>
                     )}
                   </TouchableOpacity>

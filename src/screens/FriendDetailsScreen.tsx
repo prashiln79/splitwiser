@@ -32,7 +32,7 @@ import { useAppTheme, ThemeColors } from '../theme';
 import { MemberAvatar } from '../components/common/MemberAvatar';
 import { getLocalGroups, getAllLocalGroupMembersGrouped } from '../repositories/groupRepository';
 import { getAllGroupExpensesGroupedLocal } from '../repositories/expenseRepository';
-import { getAllGroupSettlementsGroupedLocal, recordSettlementLocal } from '../repositories/settlementRepository';
+import { getAllGroupSettlementsGroupedLocal, recordSettlementLocal, deleteSettlementLocal } from '../repositories/settlementRepository';
 import {
   getDirectExpensesLocal,
   getDirectSettlementsLocal,
@@ -55,6 +55,7 @@ import { CurrencyBalance, Expense, Settlement } from '../types';
 import { shareService } from '../services/shareService';
 import { GroupDetailsSkeleton } from '../components/common/Skeleton';
 import { SettlementSuccessModal } from '../components/settlement/SettlementSuccessModal';
+import { ConfirmationDialog } from '../components/common/ConfirmationDialog';
 
 export const FriendDetailsScreen = ({ route, navigation }: any) => {
   const { friendId, friendName: initialFriendName, friendshipId, friendPhotoUrl } = route.params || {};
@@ -111,6 +112,8 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'bank' | 'other'>('upi');
   const [settleNote, setSettleNote] = useState('');
   const [isSubmittingSettle, setIsSubmittingSettle] = useState(false);
+  const [settlementToDelete, setSettlementToDelete] = useState<{ id: string; groupId: string | null; amount: number; currency?: string } | null>(null);
+  const [isDeletingSettlement, setIsDeletingSettlement] = useState(false);
   const [successData, setSuccessData] = useState<{
     amount: number;
     currency: string;
@@ -678,6 +681,23 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
                           {isPositive ? 'you are owed' : isNegative ? 'you owe' : 'settled'}
                         </Text>
                       </View>
+                      {!isExpense && (
+                        <TouchableOpacity
+                          onPress={() =>
+                            setSettlementToDelete({
+                              id: tx.id,
+                              groupId: tx.groupId,
+                              amount: tx.amount,
+                              currency: tx.currency,
+                            })
+                          }
+                          style={{ paddingLeft: 8, paddingVertical: 6 }}
+                          activeOpacity={0.7}
+                          accessibilityLabel="Delete settlement"
+                        >
+                          <Trash2 size={15} color={colors.danger || '#EF4444'} />
+                        </TouchableOpacity>
+                      )}
                     </View>
                   );
                 })}
@@ -892,6 +912,38 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
             dialogTitle: 'Share Payment Receipt',
           });
         }}
+      />
+
+      <ConfirmationDialog
+        visible={Boolean(settlementToDelete)}
+        onDismiss={() => {
+          if (!isDeletingSettlement) setSettlementToDelete(null);
+        }}
+        onConfirm={async () => {
+          if (!settlementToDelete || !user?.uid) return;
+          setIsDeletingSettlement(true);
+          try {
+            const targetGroupId =
+              settlementToDelete.groupId || getDirectGroupId(user.uid, friendId);
+            await deleteSettlementLocal(targetGroupId, settlementToDelete.id);
+            setSettlementToDelete(null);
+            await loadFriendData();
+          } catch (err: any) {
+            Alert.alert('Error', err?.message || 'Failed to delete settlement.');
+          } finally {
+            setIsDeletingSettlement(false);
+          }
+        }}
+        title="Delete Payment?"
+        message={
+          settlementToDelete
+            ? `Delete this ${formatCurrency(settlementToDelete.amount, settlementToDelete.currency)} settlement record and restore the prior balance?`
+            : ''
+        }
+        confirmLabel="Delete Payment"
+        isDestructive
+        isLoading={isDeletingSettlement}
+        icon="trash"
       />
     </View>
   );

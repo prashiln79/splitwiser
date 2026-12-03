@@ -2,6 +2,8 @@ import {
   collection,
   doc,
   addDoc,
+  setDoc,
+  deleteDoc,
   getDocs,
   query,
   orderBy,
@@ -103,6 +105,29 @@ export async function getGroupSettlements(groupId: string): Promise<Settlement[]
   return snap.docs
     .map((d) => mapSettlement(d.id, d.data()))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+}
+
+export async function updateSettlement(
+  groupId: string,
+  settlementId: string,
+  updates: { amount?: number; currency?: string; note?: string | null }
+): Promise<void> {
+  const ref = doc(db, 'splitwiser', 'data', 'groups', groupId, 'settlements', settlementId);
+  await setDoc(
+    ref,
+    {
+      ...(updates.amount !== undefined ? { amount: updates.amount } : {}),
+      ...(updates.currency !== undefined ? { currency: normalizeCurrencyCode(updates.currency) } : {}),
+      ...(updates.note !== undefined ? { note: updates.note ?? null } : {}),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
+export async function deleteSettlement(groupId: string, settlementId: string): Promise<void> {
+  const ref = doc(db, 'splitwiser', 'data', 'groups', groupId, 'settlements', settlementId);
+  await deleteDoc(ref);
 }
 
 export function subscribeToSettlements(

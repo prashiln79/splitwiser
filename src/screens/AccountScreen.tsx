@@ -35,6 +35,7 @@ import {
   Globe,
   Coins,
   FileSpreadsheet,
+  Trash2,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -47,6 +48,8 @@ import { MemberAvatar } from '../components/common/MemberAvatar';
 import { compressAvatarPhoto } from '../utils/imageCompressor';
 import { resolveProfilePicture } from '../utils/profilePhotoHelper';
 import { ConfirmationDialog } from '../components/common/ConfirmationDialog';
+import { TypedConfirmDialog } from '../components/common/TypedConfirmDialog';
+import { signInWithNativeGoogle } from '../services/useGoogleAuth';
 import { QrCodeModal } from '../components/common/QrCodeModal';
 import { ProfilePhotoModal } from '../components/common/ProfilePhotoModal';
 import { useAppTheme, ThemeColors } from '../theme';
@@ -62,7 +65,7 @@ import { generateAllUserDataCsv } from '../services/exportService';
 import { getAllUserExpensesLocal } from '../repositories/expenseRepository';
 
 export const AccountScreen = ({ navigation }: any) => {
-  const { user, signOut, updateProfile } = useAuth();
+  const { user, signOut, deleteAccount, updateProfile } = useAuth();
   const { isSecurityEnabled, isBiometricsEnabled, biometricType } = useSecurity();
   const { colors, isDark, themeMode, setThemeMode } = useAppTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
@@ -79,6 +82,10 @@ export const AccountScreen = ({ navigation }: any) => {
 
   const [confirmSignOutVisible, setConfirmSignOutVisible] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [confirmDeleteVisible, setConfirmDeleteVisible] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [reauthPasswordVisible, setReauthPasswordVisible] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState('');
 
   // Scan / QR Code Modal
   const [qrModalVisible, setQrModalVisible] = useState(false);
@@ -214,6 +221,64 @@ export const AccountScreen = ({ navigation }: any) => {
     }
   };
 
+  const handleDeleteAccountConfirm = async () => {
+    setIsDeletingAccount(true);
+    try {
+      await deleteAccount();
+      setConfirmDeleteVisible(false);
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/requires-recent-login') {
+        setConfirmDeleteVisible(false);
+        if (isGoogleLinked) {
+          const res = await signInWithNativeGoogle();
+          if (res.type === 'success') {
+            try {
+              await deleteAccount({
+                googleIdToken: res.tokens.idToken,
+                googleAccessToken: res.tokens.accessToken,
+              });
+              return;
+            } catch (retryErr: any) {
+              Alert.alert('Delete Account Failed', retryErr?.message || 'Could not delete account.');
+            }
+          } else if (res.type === 'error') {
+            Alert.alert('Re-authentication Failed', res.error?.message || 'Please log out and log back in, then try deleting your account.');
+          }
+        } else if (user?.email) {
+          setReauthPassword('');
+          setReauthPasswordVisible(true);
+        } else {
+          Alert.alert(
+            'Recent Sign-In Required',
+            'Please log out and sign back in, then confirm account deletion.'
+          );
+        }
+      } else {
+        Alert.alert('Delete Account Failed', err?.message || 'Could not delete account.');
+      }
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  };
+
+  const handlePasswordReauthDelete = async () => {
+    if (!reauthPassword.trim()) {
+      Alert.alert('Password Required', 'Please enter your current password to confirm account deletion.');
+      return;
+    }
+    setIsDeletingAccount(true);
+    try {
+      await deleteAccount({ password: reauthPassword });
+      setReauthPasswordVisible(false);
+      setReauthPassword('');
+    } catch (err: any) {
+      Alert.alert('Verification Failed', err?.message || 'Incorrect password or failed to delete account.');
+    } finally {
+      setIsDeletingAccount(false);
+    }
+  };
+
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const isFilteringSettings = normalizedSearch.length > 0;
   const matchesSetting = (...terms: string[]) =>
@@ -251,7 +316,15 @@ export const AccountScreen = ({ navigation }: any) => {
   const showHelpCenter = matchesSetting('Help Center', 'faq', 'offline');
   const showSupport = matchesSetting('Contact Splitwise support', 'support', 'feedback', 'contact');
   const showSupportSection = showHelpCenter || showSupport;
-  const hasAnySearchMatches = showScanCode || showPreferencesSection || showShareApp || showSupportSection;
+  const showDeleteAccount =
+    Boolean(user) &&
+    matchesSetting(
+      t('settings:deleteAccount', { defaultValue: 'Delete Account' }),
+      'delete',
+      'account',
+      'remove'
+    );
+  const hasAnySearchMatches = showScanCode || showPreferencesSection || showShareApp || showSupportSection || showDeleteAccount;
 
   return (
     <View style={styles.container}>
@@ -644,6 +717,22 @@ export const AccountScreen = ({ navigation }: any) => {
             <LogOut size={18} color="#E11D48" strokeWidth={2} style={{ marginRight: 8 }} />
             <Text style={styles.logOutBtnText}>
               {user?.isAnonymous ? 'Log Out (Guest)' : 'Log Out'}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Delete Account Button (Play Store Compliance & User Control) */}
+        {showDeleteAccount && (
+          <TouchableOpacity
+            style={styles.deleteAccountBtn}
+            onPress={() => setConfirmDeleteVisible(true)}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={t('settings:deleteAccount', { defaultValue: 'Delete Account' })}
+          >
+            <Trash2 size={17} color="#DC2626" strokeWidth={2} style={{ marginRight: 8 }} />
+            <Text style={styles.deleteAccountBtnText}>
+              {t('settings:deleteAccount', { defaultValue: 'Delete Account' })}
             </Text>
           </TouchableOpacity>
         )}
@@ -1209,6 +1298,66 @@ export const AccountScreen = ({ navigation }: any) => {
         visible={profilePhotoModalVisible}
         onClose={() => setProfilePhotoModalVisible(false)}
       />
+
+      {/* Permanent Account Deletion Confirmation */}
+      <TypedConfirmDialog
+        visible={confirmDeleteVisible}
+        title={t('settings:deleteAccount', { defaultValue: 'Delete Account' })}
+        description="This permanently deletes your profile, login credentials, and personal workspace. Shared groups with other members will remain intact for remaining members without your account."
+        expectedWord="DELETE"
+        confirmLabel={t('settings:deleteAccount', { defaultValue: 'Delete Account' })}
+        isLoading={isDeletingAccount}
+        onCancel={() => {
+          if (!isDeletingAccount) setConfirmDeleteVisible(false);
+        }}
+        onConfirm={handleDeleteAccountConfirm}
+      />
+
+      {/* Password Re-authentication Modal for Account Deletion */}
+      <Modal
+        visible={reauthPasswordVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!isDeletingAccount) setReauthPasswordVisible(false);
+        }}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.dialogCard}>
+            <Text style={styles.dialogTitle}>Verify Password</Text>
+            <Text style={styles.dialogSub}>
+              Enter your current password to permanently delete {user?.email || 'your account'}.
+            </Text>
+            <TextInput
+              style={[styles.feedbackInput, { minHeight: 46, textAlignVertical: 'center' }]}
+              placeholder="Current password"
+              placeholderTextColor={colors.textMuted}
+              value={reauthPassword}
+              onChangeText={setReauthPassword}
+              secureTextEntry
+              editable={!isDeletingAccount}
+            />
+            <TouchableOpacity
+              style={[styles.dialogPrimaryBtn, { backgroundColor: '#DC2626', marginTop: 12 }, isDeletingAccount && { opacity: 0.7 }]}
+              onPress={handlePasswordReauthDelete}
+              disabled={isDeletingAccount}
+            >
+              {isDeletingAccount ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.dialogPrimaryBtnText}>Delete Account Permanently</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.dialogCancelBtn}
+              onPress={() => setReauthPasswordVisible(false)}
+              disabled={isDeletingAccount}
+            >
+              <Text style={styles.dialogCancelBtnText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -1475,6 +1624,23 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       fontSize: 15,
       fontWeight: '700',
       color: '#E11D48',
+    },
+    deleteAccountBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? 'rgba(220, 38, 38, 0.12)' : '#FEF2F2',
+      marginHorizontal: 20,
+      marginBottom: 16,
+      paddingVertical: 12,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: isDark ? '#991B1B' : '#FECACA',
+    },
+    deleteAccountBtnText: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: '#DC2626',
     },
     versionText: {
       fontSize: 12,

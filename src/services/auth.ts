@@ -8,8 +8,11 @@ import {
   onAuthStateChanged,
   User as FirebaseUser,
   GoogleAuthProvider,
+  EmailAuthProvider,
   linkWithCredential,
   signInWithCredential,
+  reauthenticateWithCredential,
+  deleteUser,
   signOut,
 } from 'firebase/auth';
 import {
@@ -41,6 +44,10 @@ import {
 } from '../utils/profilePhotoHelper';
 import { normalizeCurrencyCode, setDefaultCurrency } from '../utils/currency';
 import { THEME_STORAGE_KEY } from '../theme/themeStorage';
+import {
+  classifyGroupForAccountDeletion,
+  shouldRequireRecentLoginForDeletion,
+} from '../utils/accountDeletionPolicy';
 
 // ─── Root path ────────────────────────────────────────────────────────────────
 // All Splitwiser data is nested under /splitwiser/data/...
@@ -1021,6 +1028,126 @@ export async function signOutUser(): Promise<void> {
   }
   await clearAllUserData();
   await signOut(auth);
+}
+
+async function deleteSubcollectionDocs(groupId: string, subcol: string): Promise<void> {
+  const snap = await getDocs(collection(db, 'splitwiser', 'data', 'groups', groupId, subcol));
+  if (snap.empty) return;
+  for (let i = 0; i < snap.docs.length; i += 400) {
+    const batch = writeBatch(db);
+    snap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+}
+
+export interface DeleteAccountReauthOptions {
+  password?: string;
+  googleIdToken?: string;
+  googleAccessToken?: string;
+}
+
+/**
+ * Permanently deletes the signed-in user's account and personal/solo data,
+ * cleanly exits shared multi-member groups without erasing other members' history,
+ * deletes the Firebase Auth account, and wipes local SQLite/AsyncStorage data.
+ */
+export async function deleteUserAccount(reauth?: DeleteAccountReauthOptions): Promise<void> {
+  const firebaseUser = auth.currentUser;
+  if (!firebaseUser) {
+    throw new Error('No active user session found.');
+  }
+
+  const hasPasswordReauth = Boolean(reauth?.password && firebaseUser.email);
+  const hasGoogleReauth = Boolean(reauth?.googleIdToken || reauth?.googleAccessToken);
+
+  if (hasPasswordReauth && firebaseUser.email && reauth?.password) {
+    const cred = EmailAuthProvider.credential(firebaseUser.email, reauth.password);
+    await reauthenticateWithCredential(firebaseUser, cred);
+  } else if (hasGoogleReauth) {
+    const cred = GoogleAuthProvider.credential(
+      reauth?.googleIdToken ?? null,
+      reauth?.googleAccessToken ?? null
+    );
+    await reauthenticateWithCredential(firebaseUser, cred);
+  } else if (
+    shouldRequireRecentLoginForDeletion({
+      isAnonymous: firebaseUser.isAnonymous,
+      hasReauthCredentials: false,
+      lastSignInTime: firebaseUser.metadata?.lastSignInTime,
+    })
+  ) {
+    const err = new Error('Please re-authenticate to confirm permanent account deletion.');
+    (err as any).code = 'auth/requires-recent-login';
+    throw err;
+  }
+
+  const uid = firebaseUser.uid;
+  try {
+    syncService.reset();
+  } catch {}
+
+  // Clean up Firestore memberships & personal/solo groups before deleting Auth credentials
+  try {
+    const groupsSnap = await getDocs(
+      query(groupsCol(), where('memberIds', 'array-contains', uid))
+    );
+    for (const gDoc of groupsSnap.docs) {
+      const data = gDoc.data();
+      const { action } = classifyGroupForAccountDeletion(
+        {
+          memberIds: data.memberIds,
+          isPersonal: data.isPersonal,
+          type: data.type,
+          icon: data.icon,
+        },
+        uid
+      );
+
+      if (action === 'delete_group') {
+        await Promise.all(
+          ['expenses', 'settlements', 'members', 'budgets', 'conversions', 'activities'].map((sub) =>
+            deleteSubcollectionDocs(gDoc.id, sub).catch(() => {})
+          )
+        );
+        await deleteDoc(gDoc.ref).catch(() => {});
+      } else if (action === 'leave_group') {
+        const membersRef = collection(db, 'splitwiser', 'data', 'groups', gDoc.id, 'members');
+        await deleteDoc(doc(membersRef, uid)).catch(() => {});
+        await updateDoc(gDoc.ref, { memberIds: arrayRemove(uid) }).catch(() => {});
+        const remainingSnap = await getDocs(membersRef).catch(() => null);
+        if (remainingSnap && !remainingSnap.empty) {
+          const hasAdmin = remainingSnap.docs.some((d) => d.data().role === 'admin');
+          if (!hasAdmin) {
+            await updateDoc(remainingSnap.docs[0].ref, { role: 'admin' }).catch(() => {});
+          }
+        }
+      }
+    }
+
+    const friendsSnap = await getDocs(
+      query(
+        collection(db, 'splitwiser', 'data', 'friendships'),
+        where('memberUids', 'array-contains', uid)
+      )
+    );
+    for (const fDoc of friendsSnap.docs) {
+      await deleteDoc(fDoc.ref).catch(() => {});
+    }
+
+    await deleteDoc(
+      doc(db, 'splitwiser', 'data', 'users', uid, 'metadata', 'categoryLearning')
+    ).catch(() => {});
+    await deleteDoc(usersPath(uid)).catch(() => {});
+  } catch (cleanupErr: any) {
+    console.warn('[deleteUserAccount] Remote cleanup notice:', cleanupErr?.message || cleanupErr);
+  }
+
+  await deleteUser(firebaseUser);
+
+  try {
+    await signOutNativeGoogle();
+  } catch {}
+  await clearAllUserData();
 }
 
 /**

@@ -51,6 +51,10 @@ import {
 } from '../src/utils/expenseFormValidation';
 import { validateSettlementTargetAndAmount } from '../src/utils/settlementValidation';
 import { resolveCategoryIconMeta } from '../src/utils/categoryIconResolver';
+import {
+  classifyGroupForAccountDeletion,
+  shouldRequireRecentLoginForDeletion,
+} from '../src/utils/accountDeletionPolicy';
 import { Expense, Group, GroupMember, Settlement } from '../src/types';
 
 console.log('\n====================================================================');
@@ -959,8 +963,156 @@ check('GroupDetailsScreen & GroupSettingsScreen isolate Member Spending Summary 
 check('SQLite repositories atomically persist entities + sync_queue inside runInTransaction', () => {
   const expRepoSrc = fs.readFileSync(path.join(root, 'src/repositories/expenseRepository.ts'), 'utf8');
   const setRepoSrc = fs.readFileSync(path.join(root, 'src/repositories/settlementRepository.ts'), 'utf8');
+  const grpRepoSrc = fs.readFileSync(path.join(root, 'src/repositories/groupRepository.ts'), 'utf8');
   assert.ok(expRepoSrc.includes('syncQueue.enqueueInTransaction('), 'expenseRepository must enqueue inside SQLite transaction');
   assert.ok(setRepoSrc.includes('syncQueue.enqueueInTransaction('), 'settlementRepository must enqueue inside SQLite transaction');
+  assert.ok(grpRepoSrc.includes('syncQueue.enqueueInTransaction('), 'groupRepository must enqueue inside SQLite transaction');
+});
+
+check('Offline group member addition, role update & ownership transfer enqueue atomic sync operations', () => {
+  const groupsSrc = fs.readFileSync(path.join(root, 'src/services/groups.ts'), 'utf8');
+  const grpRepoSrc = fs.readFileSync(path.join(root, 'src/repositories/groupRepository.ts'), 'utf8');
+  const syncSrc = fs.readFileSync(path.join(root, 'src/sync/syncQueue.ts'), 'utf8');
+
+  assert.ok(groupsSrc.includes('addMemberDirectLocal('), 'addMemberDirect delegates to transactional offline repository');
+  assert.ok(groupsSrc.includes('updateMemberRoleLocal('), 'updateMemberRole delegates to transactional offline repository');
+  assert.ok(groupsSrc.includes('transferOwnershipLocal('), 'transferOwnership delegates to transactional offline repository');
+  assert.ok(grpRepoSrc.includes("'ADD_MEMBER'") && grpRepoSrc.includes('member_ids_json'), 'addMemberDirectLocal updates member_ids_json and enqueues ADD_MEMBER');
+  assert.ok(syncSrc.includes("case 'ADD_MEMBER':"), 'SyncQueue handles ADD_MEMBER');
+  assert.ok(syncSrc.includes("case 'UPDATE_MEMBER_ROLE':"), 'SyncQueue handles UPDATE_MEMBER_ROLE');
+  assert.ok(syncSrc.includes("case 'TRANSFER_OWNERSHIP':"), 'SyncQueue handles TRANSFER_OWNERSHIP');
+  assert.ok(syncSrc.includes('shouldContinueBatch'), 'SyncQueue drains batches larger than 20 items cleanly');
+});
+
+check('Settlement edit & delete lifecycle recalculates balances & excludes deleted settlements from timeline', () => {
+  const setRepoSrc = fs.readFileSync(path.join(root, 'src/repositories/settlementRepository.ts'), 'utf8');
+  const setSvcSrc = fs.readFileSync(path.join(root, 'src/services/settlements.ts'), 'utf8');
+  const modalSrc = fs.readFileSync(path.join(root, 'src/components/common/SettleUpModal.tsx'), 'utf8');
+  const detailsSrc = fs.readFileSync(path.join(root, 'src/screens/GroupDetailsScreen.tsx'), 'utf8');
+  const friendSrc = fs.readFileSync(path.join(root, 'src/screens/FriendDetailsScreen.tsx'), 'utf8');
+  const syncSrc = fs.readFileSync(path.join(root, 'src/sync/syncQueue.ts'), 'utf8');
+
+  assert.ok(setRepoSrc.includes('updateSettlementLocal') && setRepoSrc.includes('deleteSettlementLocal'));
+  assert.ok(setSvcSrc.includes('updateSettlement') && setSvcSrc.includes('deleteSettlement'));
+  assert.ok(modalSrc.includes('settlementToEdit') && modalSrc.includes('updateSettlementLocal'));
+  assert.ok(detailsSrc.includes('deleteSettlementLocal') && detailsSrc.includes('setEditingSettlement'));
+  assert.ok(friendSrc.includes('deleteSettlementLocal'));
+  assert.ok(syncSrc.includes("case 'UPDATE_SETTLEMENT':") && syncSrc.includes("case 'DELETE_SETTLEMENT':"));
+
+  // Financial verification: initial ₹1000 debt, edited settlement ₹400 -> ₹700, then deleted
+  const baseExp = mkExpense({
+    id: 'exp_se_1',
+    groupId: GROUP_HOME.id,
+    amount: 2000,
+    paidBy: USER_A.id,
+    splits: [
+      { userId: USER_A.id, amount: 1000, type: 'equal' },
+      { userId: USER_B.id, amount: 1000, type: 'equal' },
+    ],
+  });
+  const settInitial: Settlement = {
+    id: 'set_edit_1',
+    groupId: GROUP_HOME.id,
+    fromUserId: USER_B.id,
+    toUserId: USER_A.id,
+    fromUserName: USER_B.name,
+    toUserName: USER_A.name,
+    amount: 400,
+    currency: 'INR',
+    status: 'completed',
+    createdAt: new Date(),
+  };
+  const settEdited: Settlement = { ...settInitial, amount: 700, note: 'Adjusted UPI' };
+  const settDeleted: Settlement = { ...settEdited, isDeleted: true };
+
+  const afterEdit = computeNetBalancesByCurrency([baseExp], MEMBERS_3.slice(0, 2), [settEdited]);
+  assert.strictEqual(toMinorUnit(afterEdit.get('INR')!.get(USER_A.id)!, 'INR'), 30000);
+  assert.strictEqual(toMinorUnit(afterEdit.get('INR')!.get(USER_B.id)!, 'INR'), -30000);
+
+  const afterDelete = computeNetBalancesByCurrency([baseExp], MEMBERS_3.slice(0, 2), [settDeleted]);
+  assert.strictEqual(toMinorUnit(afterDelete.get('INR')!.get(USER_A.id)!, 'INR'), 100000);
+  assert.strictEqual(toMinorUnit(afterDelete.get('INR')!.get(USER_B.id)!, 'INR'), -100000);
+
+  const timelineActive = buildActivityTimeline({
+    currentUserId: USER_A.id,
+    expenses: [baseExp],
+    settlements: [settEdited],
+    conversions: [],
+    groupActivities: [],
+    notifications: [],
+    groupsById: new Map([[GROUP_HOME.id, GROUP_HOME]]),
+    memberNameMap: new Map([[USER_A.id, USER_A.name], [USER_B.id, USER_B.name]]),
+  });
+  assert.strictEqual(timelineActive.some((t) => t.settlement?.id === 'set_edit_1'), true);
+
+  const timelineDeleted = buildActivityTimeline({
+    currentUserId: USER_A.id,
+    expenses: [baseExp],
+    settlements: [settDeleted],
+    conversions: [],
+    groupActivities: [],
+    notifications: [],
+    groupsById: new Map([[GROUP_HOME.id, GROUP_HOME]]),
+    memberNameMap: new Map([[USER_A.id, USER_A.name], [USER_B.id, USER_B.name]]),
+  });
+  assert.strictEqual(timelineDeleted.some((t) => t.settlement?.id === 'set_edit_1'), false);
+});
+
+check('In-app account deletion safely deletes personal/solo data, leaves shared groups intact & gates stale sessions', () => {
+  assert.strictEqual(
+    classifyGroupForAccountDeletion({ memberIds: [USER_A.id], isPersonal: true, type: 'personal' }, USER_A.id).action,
+    'delete_group'
+  );
+  assert.strictEqual(
+    classifyGroupForAccountDeletion({ memberIds: [USER_A.id], isPersonal: false, type: 'home' }, USER_A.id).action,
+    'delete_group'
+  );
+  const sharedRes = classifyGroupForAccountDeletion(
+    { memberIds: [USER_A.id, USER_B.id, USER_C.id], isPersonal: false, type: 'trip' },
+    USER_A.id
+  );
+  assert.strictEqual(sharedRes.action, 'leave_group');
+  assert.deepStrictEqual(sharedRes.remainingMemberIds, [USER_B.id, USER_C.id]);
+  assert.strictEqual(
+    classifyGroupForAccountDeletion({ memberIds: [USER_B.id], isPersonal: false }, USER_A.id).action,
+    'skip'
+  );
+
+  // Recent-login gate checks BEFORE mutating Firestore
+  assert.strictEqual(
+    shouldRequireRecentLoginForDeletion({
+      isAnonymous: false,
+      hasReauthCredentials: false,
+      lastSignInTime: 1_000_000,
+      nowMs: 1_000_000 + 6 * 60 * 1000,
+    }),
+    true
+  );
+  assert.strictEqual(
+    shouldRequireRecentLoginForDeletion({
+      isAnonymous: false,
+      hasReauthCredentials: true,
+      lastSignInTime: 1_000_000,
+      nowMs: 1_000_000 + 60 * 60 * 1000,
+    }),
+    false
+  );
+  assert.strictEqual(
+    shouldRequireRecentLoginForDeletion({
+      isAnonymous: true,
+      hasReauthCredentials: false,
+      lastSignInTime: 1_000_000,
+      nowMs: 1_000_000 + 60 * 60 * 1000,
+    }),
+    false
+  );
+
+  const authSrc = fs.readFileSync(path.join(root, 'src/services/auth.ts'), 'utf8');
+  const ctxSrc = fs.readFileSync(path.join(root, 'src/context/AuthContext.tsx'), 'utf8');
+  const acctSrc = fs.readFileSync(path.join(root, 'src/screens/AccountScreen.tsx'), 'utf8');
+  assert.ok(authSrc.includes('export async function deleteUserAccount(') && authSrc.includes('deleteUser(firebaseUser)'));
+  assert.ok(ctxSrc.includes('deleteAccount'));
+  assert.ok(acctSrc.includes('deleteAccount') && acctSrc.includes('TypedConfirmDialog'));
 });
 
 // ─── PHASE 16: SCALE BENCHMARK (100 / 1,000 / 5,000 EXPENSES) ─────────────────

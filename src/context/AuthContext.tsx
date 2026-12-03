@@ -26,6 +26,8 @@ import {
   signInWithGoogleCredential,
   migrateAnonymousDataToExistingGoogleAccount,
   signOutUser,
+  deleteUserAccount as serviceDeleteUserAccount,
+  DeleteAccountReauthOptions,
   clearAllUserData,
   getCachedUserProfile,
   saveCachedUserProfile,
@@ -78,6 +80,8 @@ interface AuthContextValue {
   ) => Promise<AppUser>;
   /** Sign out */
   signOut: () => Promise<void>;
+  /** Permanently delete user account & personal data */
+  deleteAccount: (reauth?: DeleteAccountReauthOptions) => Promise<void>;
   /** Reload profile */
   refreshUser: () => Promise<void>;
 }
@@ -363,6 +367,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUserIfChanged(null);
   }, [setUserIfChanged]);
 
+  const deleteAccount = useCallback(async (reauth?: DeleteAccountReauthOptions): Promise<void> => {
+    await serviceDeleteUserAccount(reauth);
+    initializedUidRef.current = null;
+    setUserIfChanged(null);
+  }, [setUserIfChanged]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -378,6 +388,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signInWithGoogle,
       migrateAnonymousDataToGoogle,
       signOut,
+      deleteAccount,
       refreshUser,
     }),
     [
@@ -394,6 +405,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signInWithGoogle,
       migrateAnonymousDataToGoogle,
       signOut,
+      deleteAccount,
       refreshUser,
     ]
   );

@@ -25,9 +25,11 @@ import {
   updateGroupLocal,
   deleteGroupLocal,
   removeMemberLocal,
+  addMemberDirectLocal,
+  updateMemberRoleLocal,
+  transferOwnershipLocal,
   leaveGroupLocal,
   upsertRemoteGroups,
-  upsertRemoteMembers,
   getLocalGroupById,
 } from '../repositories/groupRepository';
 import { networkMonitor } from '../sync/networkMonitor';
@@ -327,7 +329,7 @@ export async function updateMemberRole(
   memberUid: string,
   role: MemberRole
 ): Promise<void> {
-  await updateDoc(memberDoc(groupId, memberUid), { role });
+  await updateMemberRoleLocal(groupId, memberUid, role);
 }
 
 export async function addMemberDirect(
@@ -340,51 +342,7 @@ export async function addMemberDirect(
     throw new Error('Cannot add members to a personal group.');
   }
 
-  // 1. Immediately cache in SQLite
-  await upsertRemoteMembers(groupId, [
-    {
-      userId: user.uid,
-      userName: user.name,
-      role,
-      joinedAt: new Date(),
-      imageUrl: user.photoUrl,
-    },
-  ]);
-
-  // 2. Persist to Firestore if online
-  if (networkMonitor.isCurrentlyOnline()) {
-    try {
-      await setDoc(
-        memberDoc(groupId, user.uid),
-        {
-          userId: user.uid,
-          userName: user.name,
-          role,
-          imageUrl: user.photoUrl || null,
-          joinedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-      await updateDoc(groupDoc(groupId), {
-        memberIds: arrayUnion(user.uid),
-      });
-
-      // In-app notification to the invited/added member
-      dispatchNotificationEvent({
-        type: 'group_invitation',
-        actor: { id: 'admin', name: 'Group Admin' },
-        groupId,
-        targetUserIds: [user.uid],
-        params: {
-          actorName: 'Group Admin',
-          groupName: 'group',
-        },
-        dedupeKey: `group_invitation_${groupId}_${user.uid}`,
-      }).catch(() => {});
-    } catch (e: any) {
-      console.warn('[addMemberDirect] remote add failed:', e?.message);
-    }
-  }
+  await addMemberDirectLocal(groupId, user, role);
 }
 
 export async function transferOwnership(
@@ -392,12 +350,7 @@ export async function transferOwnership(
   currentAdminUid: string,
   newAdminUid: string
 ): Promise<void> {
-  if (networkMonitor.isCurrentlyOnline()) {
-    await updateDoc(memberDoc(groupId, newAdminUid), { role: 'admin' });
-    if (currentAdminUid !== newAdminUid) {
-      await updateDoc(memberDoc(groupId, currentAdminUid), { role: 'member' });
-    }
-  }
+  await transferOwnershipLocal(groupId, currentAdminUid, newAdminUid);
 }
 
 export async function leaveGroup(groupId: string, uid: string): Promise<void> {

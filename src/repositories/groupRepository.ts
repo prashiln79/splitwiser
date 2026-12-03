@@ -427,6 +427,128 @@ export async function deleteGroupLocal(groupId: string): Promise<void> {
   });
 }
 
+export async function addMemberDirectLocal(
+  groupId: string,
+  user: { uid: string; name: string; email?: string; photoUrl?: string },
+  role: MemberRole = 'member'
+): Promise<void> {
+  const now = Date.now();
+  let groupName: string | undefined;
+
+  await runInTransaction(async (txDb) => {
+    const groupRow = await txDb.getFirstAsync<LocalGroupRow>(
+      `SELECT name, is_personal, group_type, member_ids_json FROM local_groups WHERE id = ?`,
+      [groupId]
+    );
+    if (groupRow && (groupRow.is_personal === 1 || groupRow.group_type === 'personal')) {
+      throw new Error('Cannot add members to a personal group.');
+    }
+    groupName = groupRow?.name;
+
+    if (groupRow) {
+      const existingIds: string[] = JSON.parse(groupRow.member_ids_json || '[]');
+      if (!existingIds.includes(user.uid)) {
+        const updatedIds = [...existingIds, user.uid];
+        await txDb.runAsync(
+          `UPDATE local_groups SET member_ids_json = ?, updated_at = ? WHERE id = ?`,
+          [JSON.stringify(updatedIds), now, groupId]
+        );
+      }
+    }
+
+    await txDb.runAsync(
+      `INSERT INTO local_group_members (
+        group_id, user_id, user_name, role, joined_at, image_url
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(group_id, user_id) DO UPDATE SET
+        user_name = excluded.user_name,
+        role = excluded.role,
+        image_url = COALESCE(excluded.image_url, local_group_members.image_url)`,
+      [groupId, user.uid, user.name, role, now, user.photoUrl ?? null]
+    );
+
+    await syncQueue.enqueueInTransaction(
+      txDb,
+      'group',
+      `${groupId}_add_${user.uid}`,
+      'ADD_MEMBER',
+      {
+        groupId,
+        groupName,
+        user: {
+          uid: user.uid,
+          name: user.name,
+          email: user.email || null,
+          photoUrl: user.photoUrl || null,
+        },
+        role,
+      }
+    );
+  });
+
+  syncQueue.kick();
+}
+
+export async function updateMemberRoleLocal(
+  groupId: string,
+  memberUid: string,
+  role: MemberRole
+): Promise<void> {
+  await runInTransaction(async (txDb) => {
+    await txDb.runAsync(
+      `UPDATE local_group_members SET role = ? WHERE group_id = ? AND user_id = ?`,
+      [role, groupId, memberUid]
+    );
+
+    await syncQueue.enqueueInTransaction(
+      txDb,
+      'group',
+      `${groupId}_role_${memberUid}`,
+      'UPDATE_MEMBER_ROLE',
+      {
+        groupId,
+        memberUid,
+        role,
+      }
+    );
+  });
+
+  syncQueue.kick();
+}
+
+export async function transferOwnershipLocal(
+  groupId: string,
+  currentAdminUid: string,
+  newAdminUid: string
+): Promise<void> {
+  await runInTransaction(async (txDb) => {
+    await txDb.runAsync(
+      `UPDATE local_group_members SET role = 'admin' WHERE group_id = ? AND user_id = ?`,
+      [groupId, newAdminUid]
+    );
+    if (currentAdminUid && currentAdminUid !== newAdminUid) {
+      await txDb.runAsync(
+        `UPDATE local_group_members SET role = 'member' WHERE group_id = ? AND user_id = ?`,
+        [groupId, currentAdminUid]
+      );
+    }
+
+    await syncQueue.enqueueInTransaction(
+      txDb,
+      'group',
+      `${groupId}_owner_${newAdminUid}`,
+      'TRANSFER_OWNERSHIP',
+      {
+        groupId,
+        currentAdminUid,
+        newAdminUid,
+      }
+    );
+  });
+
+  syncQueue.kick();
+}
+
 /**
  * Removes a member from a group locally.
  */
