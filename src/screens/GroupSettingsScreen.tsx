@@ -59,7 +59,7 @@ import { getGroupSettlementsLocal } from '../repositories/settlementRepository';
 import { getGroupBudgetLocal } from '../repositories/budgetRepository';
 import { canUserManageGroupBudget } from '../utils/budgetCalculator';
 import { networkMonitor } from '../sync/networkMonitor';
-import { getOptimizedSettlements, calculateGroupSettlements } from '../utils/balanceCalculator';
+import { getOptimizedSettlements, calculateGroupSettlements, getCurrencyMinUnit } from '../utils/balanceCalculator';
 import { useAuth } from '../context/AuthContext';
 import { useAppTheme, ThemeColors } from '../theme';
 import { resolveProfilePicture } from '../utils/profilePhotoHelper';
@@ -268,10 +268,12 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
     }
   }, [group?.settings?.simplifyDebts]);
 
-  // Check if target user has unsettled debts
+  // Check if target user has unsettled debts (currency-aware min unit: e.g. 0.001 KWD, 1 JPY, 0.01 INR/USD)
   const checkMemberHasUnsettled = (targetUserId: string): boolean => {
     return settlements.some(
-      (s) => (s.fromUserId === targetUserId || s.toUserId === targetUserId) && s.amount > 0.01
+      (s) =>
+        (s.fromUserId === targetUserId || s.toUserId === targetUserId) &&
+        s.amount >= getCurrencyMinUnit(s.currency || group?.currency)
     );
   };
 
@@ -492,7 +494,9 @@ const GroupSettingsScreen = ({ route, navigation }: any) => {
 
   // Delete group
   const handleDeleteGroup = async () => {
-    const hasAnyUnsettled = settlements.some((s) => s.amount > 0.01);
+    const hasAnyUnsettled = settlements.some(
+      (s) => s.amount >= getCurrencyMinUnit(s.currency || group?.currency)
+    );
     if (hasAnyUnsettled) {
       Alert.alert(
         'Cannot Delete Group',

@@ -341,29 +341,26 @@ import {
   detectCategoryDetailed,
 } from '../../services/categoryDetector';
 
+import {
+  resolveCategoryIconMeta,
+  resolveTransportIconKey,
+} from '../../utils/categoryIconResolver';
+
 export { detectCategoryDetailed };
 
 export function detectCategory(description: string, tags?: string[]): ExpenseCategory {
   return detectCategoryEngine(description, tags);
 }
 
-const METRO_SUBWAY_RE = /\b(metro|subway|tram|underground|tube|mrt|lrt|dmrc|monorail)\b|地铁|電車/i;
-const TRAIN_RAIL_RE = /\b(train|trains|rail|railway|irctc|shinkansen|express|tren|kereta|قطار)\b|高铁|新幹線/i;
-const BUS_RE = /\b(bus|buses|coach|autobus|onibus)\b|公交车|バス|حافلة/i;
-
 export function resolveTransportIcon(
   description: string = '',
   tags?: string[]
 ): React.ComponentType<{ size: number; color: string; strokeWidth?: number }> {
-  const combined = [description, ...(tags || [])].join(' ').trim();
-  if (!combined) return Car;
-  if (METRO_SUBWAY_RE.test(combined)) return TramFront;
-  if (TRAIN_RAIL_RE.test(combined)) return TrainFront;
-  if (BUS_RE.test(combined)) return Bus;
-  return Car;
+  const key = resolveTransportIconKey(description, tags);
+  return ICON_KEY_MAP[key] || Car;
 }
 
-interface CategoryIconProps {
+export interface CategoryIconProps {
   category?: string;
   description?: string;
   tags?: string[];
@@ -371,6 +368,21 @@ interface CategoryIconProps {
   color?: string;
   bgColor?: string;
   size?: number;
+}
+
+export function resolveCategoryIconComponent(params: Omit<CategoryIconProps, 'size'>): {
+  category: string;
+  IconComp: React.ComponentType<{ size: number; color: string; strokeWidth?: number }>;
+  finalColor: string;
+  finalBgColor: string;
+} {
+  const meta = resolveCategoryIconMeta(params);
+  return {
+    category: meta.category,
+    IconComp: ICON_KEY_MAP[meta.iconKey] || Receipt,
+    finalColor: meta.color,
+    finalBgColor: meta.bgColor,
+  };
 }
 
 export const CategoryIcon: React.FC<CategoryIconProps> = React.memo(({
@@ -382,58 +394,14 @@ export const CategoryIcon: React.FC<CategoryIconProps> = React.memo(({
   bgColor,
   size = 40,
 }) => {
-  const extracted = tags && tags.length > 0 ? extractExpenseCategoryMeta({ tags }) : {};
-  const customMeta = extracted.customMeta;
-  const resolvedTagCat = extracted.explicitSubcategoryId || extracted.explicitCategoryId;
-
-  const cat =
-    category ||
-    resolvedTagCat ||
-    detectCategory(description, tags);
-
-  const subDef = SUBCATEGORY_DEFINITIONS.find((s) => s.id === cat);
-  const canonicalSub = getCanonicalSubcategoryEntry(cat);
-  const canonicalCat = getCanonicalCategoryEntry(cat);
-  const mainCfg = MAIN_CATEGORIES_CONFIG[cat as keyof typeof MAIN_CATEGORIES_CONFIG];
-
-  const baseConfig =
-    CATEGORIES_CONFIG[cat] ||
-    (canonicalSub
-      ? {
-          color: canonicalSub.color,
-          bgColor: canonicalSub.bgColor,
-          icon: ICON_KEY_MAP[canonicalSub.iconKey] || SUBCATEGORY_ICONS[cat] || Receipt,
-          label: canonicalSub.label,
-        }
-      : undefined) ||
-    (canonicalCat
-      ? {
-          color: canonicalCat.color,
-          bgColor: canonicalCat.bgColor,
-          icon: ICON_KEY_MAP[canonicalCat.iconKey] || Receipt,
-          label: canonicalCat.label,
-        }
-      : undefined) ||
-    (subDef
-      ? { color: subDef.color, bgColor: subDef.bgColor, icon: SUBCATEGORY_ICONS[cat] || Receipt, label: subDef.label }
-      : undefined) ||
-    (mainCfg ? { color: mainCfg.color, bgColor: mainCfg.bgColor, icon: Receipt, label: mainCfg.label } : undefined) ||
-    (customMeta
-      ? {
-          color: customMeta.color || '#0891B2',
-          bgColor: '#E0F2FE',
-          icon: ICON_KEY_MAP[customMeta.iconKey] || Tag,
-          label: customMeta.label,
-        }
-      : undefined) ||
-    CATEGORIES_CONFIG.General;
-
-  const finalColor = color || baseConfig.color;
-  const finalBgColor = bgColor || (color ? `${color}1A` : baseConfig.bgColor);
-  const IconComp =
-    (iconKey ? ICON_KEY_MAP[iconKey] : undefined) ||
-    SUBCATEGORY_ICONS[cat] ||
-    (cat === 'Transport' ? resolveTransportIcon(description, tags) : baseConfig.icon);
+  const { IconComp, finalColor, finalBgColor } = resolveCategoryIconComponent({
+    category,
+    description,
+    tags,
+    iconKey,
+    color,
+    bgColor,
+  });
   const iconSize = Math.round(size * 0.52);
 
   return (

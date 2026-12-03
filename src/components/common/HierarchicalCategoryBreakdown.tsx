@@ -469,7 +469,12 @@ export function HierarchicalCategoryBreakdown<T extends Expense = Expense>({
                     }}
                     activeOpacity={0.72}
                   >
-                    <CategoryIcon description={exp.description} tags={exp.tags} size={36} />
+                    <CategoryIcon
+                      category={exp.subcategoryId || exp.categoryId}
+                      description={exp.description}
+                      tags={exp.tags}
+                      size={36}
+                    />
                     <View style={styles.txInfo}>
                       <Text style={styles.txDesc} numberOfLines={1}>
                         {exp.description || 'Untitled expense'}

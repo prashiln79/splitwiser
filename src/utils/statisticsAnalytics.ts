@@ -12,7 +12,7 @@ import {
   isCategoryClassificationTag,
   isSettlementOrTransferExpense,
 } from '../services/categoryDetector/groupTemplates';
-import { normalizeCurrencyCode } from './currency';
+import { normalizeCurrencyCode, toMinorUnit, fromMinorUnit } from './currency';
 
 export type {
   MainCategoryBreakdownItem,
@@ -170,25 +170,30 @@ export function aggregateMonthlyStats(
     };
   }
 
-  let totalSpending = 0;
-  let totalYouPaid = 0;
-  let totalYourShare = 0;
-  let sharedTotalForGroups = 0;
+  const targetCurrency = normalizeCurrencyCode(
+    validExpenses[0]?.currency || options?.fallbackCurrency || 'INR'
+  );
+  let totalSpendingMinor = 0;
+  let totalYouPaidMinor = 0;
+  let totalYourShareMinor = 0;
+  let sharedTotalForGroupsMinor = 0;
 
   let hasExplicitCategoryTag = false;
   const hasGroupsMap = Boolean(options?.groupsById && options.groupsById.size > 0);
 
   const catMap = hasGroupsMap
     ? null
-    : new Map<ExpenseCategory, { total: number; yourShare: number; count: number }>();
-  const grpMap = new Map<string, { groupName: string; total: number; yourShare: number }>();
+    : new Map<ExpenseCategory, { totalMinor: number; yourShareMinor: number; count: number }>();
+  const grpMap = new Map<string, { groupName: string; totalMinor: number; yourShareMinor: number }>();
 
   for (const exp of validExpenses) {
-    totalSpending += exp.amount;
-    const paid = getUserPaidForExpense(exp, userId);
-    const share = getUserShareForExpense(exp, userId);
-    totalYouPaid += paid;
-    totalYourShare += share;
+    const expCurr = normalizeCurrencyCode(exp.currency || targetCurrency);
+    const amtMinor = toMinorUnit(exp.amount || 0, expCurr);
+    const paidMinor = toMinorUnit(getUserPaidForExpense(exp, userId), expCurr);
+    const shareMinor = toMinorUnit(getUserShareForExpense(exp, userId), expCurr);
+    totalSpendingMinor += amtMinor;
+    totalYouPaidMinor += paidMinor;
+    totalYourShareMinor += shareMinor;
 
     if (!hasGroupsMap) {
       if (
@@ -202,13 +207,13 @@ export function aggregateMonthlyStats(
       if (!hasExplicitCategoryTag && catMap) {
         const prevCat = catMap.get(exp.category);
         if (prevCat) {
-          prevCat.total += exp.amount;
-          prevCat.yourShare += share;
+          prevCat.totalMinor += amtMinor;
+          prevCat.yourShareMinor += shareMinor;
           prevCat.count += 1;
         } else {
           catMap.set(exp.category, {
-            total: exp.amount,
-            yourShare: share,
+            totalMinor: amtMinor,
+            yourShareMinor: shareMinor,
             count: 1,
           });
         }
@@ -217,30 +222,35 @@ export function aggregateMonthlyStats(
 
     // Exclude personal expenses from shared group breakdown
     if (!exp.isPersonal) {
-      sharedTotalForGroups += exp.amount;
+      sharedTotalForGroupsMinor += amtMinor;
       const gId = exp.groupId;
       const prevGrp = grpMap.get(gId);
       if (prevGrp) {
-        prevGrp.total += exp.amount;
-        prevGrp.yourShare += share;
+        prevGrp.totalMinor += amtMinor;
+        prevGrp.yourShareMinor += shareMinor;
       } else {
         const gName = exp.groupName || options?.groupsById?.get(gId)?.name || 'Group';
         grpMap.set(gId, {
           groupName: gName,
-          total: exp.amount,
-          yourShare: share,
+          totalMinor: amtMinor,
+          yourShareMinor: shareMinor,
         });
       }
     }
   }
 
+  const totalSpending = fromMinorUnit(totalSpendingMinor, targetCurrency);
+  const totalYouPaid = fromMinorUnit(totalYouPaidMinor, targetCurrency);
+  const totalYourShare = fromMinorUnit(totalYourShareMinor, targetCurrency);
+
   const groupBreakdown: GroupSpending[] = Array.from(grpMap.entries())
     .map(([groupId, data]) => ({
       groupId,
       groupName: data.groupName,
-      totalAmount: data.total,
-      yourShare: data.yourShare,
-      percentage: sharedTotalForGroups > 0 ? (data.total / sharedTotalForGroups) * 100 : 0,
+      totalAmount: fromMinorUnit(data.totalMinor, targetCurrency),
+      yourShare: fromMinorUnit(data.yourShareMinor, targetCurrency),
+      percentage:
+        sharedTotalForGroupsMinor > 0 ? (data.totalMinor / sharedTotalForGroupsMinor) * 100 : 0,
     }))
     .sort((a, b) => b.totalAmount - a.totalAmount);
 
@@ -277,10 +287,10 @@ export function aggregateMonthlyStats(
         .map(([category, data]) => ({
           category,
           label: category,
-          totalAmount: data.total,
-          yourShare: data.yourShare,
+          totalAmount: fromMinorUnit(data.totalMinor, targetCurrency),
+          yourShare: fromMinorUnit(data.yourShareMinor, targetCurrency),
           count: data.count,
-          percentage: totalSpending > 0 ? (data.total / totalSpending) * 100 : 0,
+          percentage: totalSpendingMinor > 0 ? (data.totalMinor / totalSpendingMinor) * 100 : 0,
         }))
         .sort((a, b) => b.totalAmount - a.totalAmount);
 

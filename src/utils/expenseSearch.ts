@@ -18,33 +18,70 @@ export function filterGroupExpenses(
   const tokens = trimmed.split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return expenses;
 
+  const memberNameCache = new Map<string, string>();
+  const resolveMemberName = (uid: string): string => {
+    const cached = memberNameCache.get(uid);
+    if (cached !== undefined) return cached;
+    const name = (getMemberName(uid) || '').toLowerCase();
+    memberNameCache.set(uid, name);
+    return name;
+  };
+
   return expenses.filter((expense) => {
-    const category = detectCategory(expense.description, expense.tags);
-    const categoryLabel = CATEGORIES_METADATA[category]?.label || '';
+    const descLower = (expense.description || '').toLowerCase();
+    const amountNum = Number(expense.amount) || 0;
+    const amountStr = String(expense.amount);
+    const amountFixed = amountNum.toFixed(2);
+    const currLower = (expense.currency || 'INR').toLowerCase();
     const payerId = expense.paidBy || expense.createdBy;
-    const payerName = payerId ? getMemberName(payerId) : '';
-    const participantNames = (expense.splits || [])
-      .map((s) => getMemberName(s.userId))
-      .join(' ');
-    const noteText = (expense.tags || [])
-      .filter((t) => typeof t === 'string' && t.startsWith('note:'))
-      .map((t) => t.slice(5))
-      .join(' ');
+    const payerName = payerId ? resolveMemberName(payerId) : '';
 
-    const searchable = [
-      expense.description || '',
-      String(expense.amount),
-      expense.amount.toFixed(2),
-      expense.currency || 'INR',
-      category,
-      categoryLabel,
-      payerName,
-      participantNames,
-      noteText,
-    ]
-      .join(' ')
-      .toLowerCase();
+    let participantNames = '';
+    if (expense.splits && expense.splits.length > 0) {
+      participantNames = expense.splits.map((s) => resolveMemberName(s.userId)).join(' ');
+    }
 
-    return tokens.every((token) => searchable.includes(token));
+    let noteText = '';
+    if (expense.tags && expense.tags.length > 0) {
+      const notes: string[] = [];
+      for (const t of expense.tags) {
+        if (typeof t === 'string' && t.startsWith('note:')) {
+          notes.push(t.slice(5).toLowerCase());
+        }
+      }
+      if (notes.length > 0) noteText = notes.join(' ');
+    }
+
+    const fastMatchesAll = tokens.every(
+      (token) =>
+        descLower.includes(token) ||
+        amountStr.includes(token) ||
+        amountFixed.includes(token) ||
+        currLower.includes(token) ||
+        payerName.includes(token) ||
+        participantNames.includes(token) ||
+        noteText.includes(token)
+    );
+    if (fastMatchesAll) {
+      return true;
+    }
+
+    // Only run category inference on rows not already matched by fast text fields
+    const category = detectCategory(expense.description, expense.tags);
+    const catLower = category.toLowerCase();
+    const categoryLabel = (CATEGORIES_METADATA[category]?.label || '').toLowerCase();
+
+    return tokens.every(
+      (token) =>
+        descLower.includes(token) ||
+        amountStr.includes(token) ||
+        amountFixed.includes(token) ||
+        currLower.includes(token) ||
+        payerName.includes(token) ||
+        participantNames.includes(token) ||
+        noteText.includes(token) ||
+        catLower.includes(token) ||
+        categoryLabel.includes(token)
+    );
   });
 }

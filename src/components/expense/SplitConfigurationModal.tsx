@@ -45,6 +45,7 @@ import {
   ItemizedBillItem,
 } from '../../utils/splitMath';
 import { getCurrencyDecimals } from '../../utils/currency';
+import { APP_LIMITS } from '../../constants/limits';
 import { useAppTheme, ThemeColors } from '../../theme';
 
 export interface SplitConfigurationData {
@@ -750,7 +751,7 @@ export const SplitConfigurationModal: React.FC<SplitConfigurationModalProps> = (
                     <Text style={styles.bodySubheading}>
                       Total: {totalPercentage.toFixed(1)}% of 100%
                     </Text>
-                    {Math.abs(100 - totalPercentage) < 0.05 ? (
+                    {Math.abs(100 - totalPercentage) <= APP_LIMITS.SPLIT.PERCENTAGE_TOLERANCE ? (
                       <View style={[styles.statusBadge, styles.statusBadgeBalanced]}>
                         <Check size={12} color="#059669" strokeWidth={3} />
                         <Text style={[styles.statusBadgeText, { color: '#059669' }]}>100%</Text>

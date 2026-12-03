@@ -20,6 +20,8 @@ import { recordSettlementLocal } from '../../repositories/settlementRepository';
 import {
   formatCurrency,
   isValidFinancialAmount,
+  sanitizeCurrencyInput,
+  parseStrictFinancialAmount,
   getCurrencySymbol,
   normalizeCurrencyCode,
 } from '../../utils/currency';
@@ -180,12 +182,13 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
       return;
     }
 
-    const amountNum = customAmount.trim() ? parseFloat(customAmount) : selectedSettlement.amount;
-    const validation = isValidFinancialAmount(amountNum, settlementCurrency);
+    const rawAmount = customAmount.trim() ? customAmount.trim() : selectedSettlement.amount;
+    const validation = parseStrictFinancialAmount(rawAmount, settlementCurrency);
     if (!validation.isValid) {
       Alert.alert('Invalid Amount', validation.errorMessage || 'Please enter a valid settlement amount.');
       return;
     }
+    const amountNum = validation.value;
 
     const minUnit = getCurrencyMinUnit(settlementCurrency);
     if (amountNum - selectedSettlement.amount >= minUnit) {
@@ -337,7 +340,9 @@ export const SettleUpModal: React.FC<SettleUpModalProps> = ({
                         <TextInput
                           style={styles.amountInput}
                           value={customAmount}
-                          onChangeText={setCustomAmount}
+                          onChangeText={(text) =>
+                            setCustomAmount(sanitizeCurrencyInput(text, settlementCurrency))
+                          }
                           keyboardType="decimal-pad"
                           autoFocus
                           selectTextOnFocus

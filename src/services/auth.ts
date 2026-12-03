@@ -40,6 +40,7 @@ import {
   calculateGoogleSyncUpdates,
 } from '../utils/profilePhotoHelper';
 import { normalizeCurrencyCode, setDefaultCurrency } from '../utils/currency';
+import { THEME_STORAGE_KEY } from '../theme/themeStorage';
 
 // ─── Root path ────────────────────────────────────────────────────────────────
 // All Splitwiser data is nested under /splitwiser/data/...
@@ -998,7 +999,7 @@ export async function clearAllUserData(): Promise<void> {
     const preservedKeys = new Set([
       '@splitwiser_language',
       '@splitwiser_language_mode',
-      'splitwiser_appearance_mode',
+      THEME_STORAGE_KEY,
     ]);
     const keysToRemove = allKeys.filter((k) => !preservedKeys.has(k));
     if (keysToRemove.length > 0) {

@@ -253,6 +253,8 @@ export interface GroupBalance {
   groupId: string;
   groupName: string;
   balance: number;
+  currency?: string;
+  currencyBalances?: CurrencyBalance[];
 }
 
 export interface FriendBalance {
@@ -261,6 +263,7 @@ export interface FriendBalance {
   userEmail?: string;
   userPhotoUrl?: string;
   netBalance: number;
+  currencyBalances?: CurrencyBalance[];
   groups: GroupBalance[];
   directBalance?: number;
   friendshipId?: string;

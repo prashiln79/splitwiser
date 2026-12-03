@@ -94,7 +94,13 @@ export function isValidFinancialAmount(
   if (amount === undefined || amount === null || amount === '') {
     return { isValid: false, errorMessage: 'Amount cannot be empty.' };
   }
-  const num = typeof amount === 'number' ? amount : parseFloat(String(amount));
+  const str = typeof amount === 'string' ? amount.trim() : String(amount);
+  if (typeof amount === 'string') {
+    if (!str || !/^-?(\d+(\.\d+)?|\.\d+)$/.test(str)) {
+      return { isValid: false, errorMessage: 'Please enter a valid numeric amount.' };
+    }
+  }
+  const num = typeof amount === 'number' ? amount : Number(str);
   if (isNaN(num) || !isFinite(num)) {
     return { isValid: false, errorMessage: 'Please enter a valid numeric amount.' };
   }
@@ -111,7 +117,6 @@ export function isValidFinancialAmount(
 
   // Check decimal precision according to currency
   const decimals = getCurrencyDecimals(currency);
-  const str = String(amount);
   if (str.includes('.')) {
     const decimalPart = str.split('.')[1] || '';
     if (decimalPart.length > decimals) {
@@ -129,6 +134,48 @@ export function isValidFinancialAmount(
   }
 
   return { isValid: true };
+}
+
+/**
+ * Sanitizes text typed into a currency amount input according to currency precision.
+ */
+export function sanitizeCurrencyInput(text: string, currency = 'INR'): string {
+  const allowedDecimals = getCurrencyDecimals(currency);
+  if (allowedDecimals === 0) {
+    return text.replace(/[^0-9]/g, '');
+  }
+  const cleaned = text.replace(/[^0-9.]/g, '');
+  const parts = cleaned.split('.');
+  if (parts.length <= 1) return cleaned;
+  const intPart = parts[0];
+  const fracPart = parts.slice(1).join('').slice(0, allowedDecimals);
+  return `${intPart}.${fracPart}`;
+}
+
+/**
+ * Returns true when a raw numeric string has more fractional digits than the currency permits.
+ */
+export function hasExcessCurrencyDecimals(raw: string, currency = 'INR'): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed.includes('.')) return false;
+  const decimals = getCurrencyDecimals(currency);
+  const frac = trimmed.split('.')[1] || '';
+  return frac.length > decimals;
+}
+
+/**
+ * Strictly parses and validates a user-entered monetary string or number.
+ */
+export function parseStrictFinancialAmount(
+  raw: string | number,
+  currency = 'INR'
+): { isValid: boolean; value: number; errorMessage?: string } {
+  const validation = isValidFinancialAmount(raw, currency);
+  if (!validation.isValid) {
+    return { isValid: false, value: 0, errorMessage: validation.errorMessage };
+  }
+  const num = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  return { isValid: true, value: num };
 }
 
 /**

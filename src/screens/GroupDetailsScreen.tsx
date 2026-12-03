@@ -56,6 +56,7 @@ import {
   calculateGroupSettlementsByCurrency,
   computeNetBalancesByCurrency,
   getUserCurrencyBalances,
+  getCurrencyMinUnit,
   parseExpensePayers,
 } from '../utils/balanceCalculator';
 import { filterGroupExpenses } from '../utils/expenseSearch';
@@ -746,60 +747,6 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     return months;
   }, [isChartsTabActive, expenses, groupCurrency, activeChartCurrency]);
 
-  // Per-member breakdown & net balance calculation
-  const memberBalances = useMemo(() => {
-    const paidMap = new Map<string, number>();
-    const shareMap = new Map<string, number>();
-
-    members.forEach((m) => {
-      paidMap.set(m.userId, 0);
-      shareMap.set(m.userId, 0);
-    });
-
-    expenses.forEach((e) => {
-      if (e.isDeleted) return;
-      parseExpensePayers(e).forEach((p) => {
-        paidMap.set(p.userId, (paidMap.get(p.userId) || 0) + p.amount);
-      });
-      e.splits?.forEach((s) => {
-        shareMap.set(s.userId, (shareMap.get(s.userId) || 0) + s.amount);
-      });
-    });
-
-    const settlementNetMap = new Map<string, number>();
-    members.forEach((m) => settlementNetMap.set(m.userId, 0));
-    recordedSettlements.forEach((s) => {
-      settlementNetMap.set(s.fromUserId, (settlementNetMap.get(s.fromUserId) || 0) + s.amount);
-      settlementNetMap.set(s.toUserId, (settlementNetMap.get(s.toUserId) || 0) - s.amount);
-    });
-
-    const currentUserPhoto = user
-      ? resolveProfilePicture(user).displayUrl || user.imageUrl || user.photoURL || user.googlePhotoUrl
-      : null;
-
-    return members.map((m) => {
-      const totalPaid = paidMap.get(m.userId) || 0;
-      const totalShare = shareMap.get(m.userId) || 0;
-      const settlementAdj = settlementNetMap.get(m.userId) || 0;
-      const net = totalPaid - totalShare + settlementAdj;
-      const percentage = totalExpensesAmount > 0 ? (totalPaid / totalExpensesAmount) * 100 : 0;
-      const isMe = m.userId === user?.uid;
-      const name = isMe && user?.name ? user.name : m.userName;
-      const photo = isMe ? (currentUserPhoto || m.imageUrl) : m.imageUrl;
-
-      return {
-        userId: m.userId,
-        userName: name,
-        imageUrl: photo,
-        totalPaid,
-        totalShare,
-        net,
-        percentage,
-        isMe,
-      };
-    });
-  }, [members, expenses, recordedSettlements, totalExpensesAmount, user]);
-
   // Map of userId -> profile picture URL for fast lookup across the screen
   const memberPhotoMap = useMemo(() => {
     const map = new Map<string, string | undefined>();
@@ -926,10 +873,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         };
       });
 
+      const minUnit = getCurrencyMinUnit(curr);
       return {
         currency: curr,
         members: memberRows,
-        hasActivity: memberRows.some((m) => Math.abs(m.net) > 0.001 || m.totalPaid > 0),
+        hasActivity: memberRows.some((m) => Math.abs(m.net) >= minUnit || m.totalPaid >= minUnit),
       };
     }).filter((grp) => grp.hasActivity);
   }, [groupActiveCurrencies, members, expenses, group?.currency, recordedSettlements, recordedConversions, user]);
@@ -1559,8 +1507,9 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                 </View>
 
                 {currGroup.members.map((m) => {
-                  const isOwed = m.net > 0.01;
-                  const owes = m.net < -0.01;
+                  const minUnit = getCurrencyMinUnit(currGroup.currency);
+                  const isOwed = m.net >= minUnit;
+                  const owes = m.net <= -minUnit;
 
                   return (
                     <View key={`mbal-${currGroup.currency}-${m.userId}`} style={styles.memberBalanceRow}>
@@ -1708,48 +1657,104 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
             </View>
           )}
 
-          {/* Member Spending Summary */}
-          <View style={styles.chartBlockCard}>
-            <View style={styles.chartBlockHeader}>
-              <Users size={18} color="#059669" />
-              <Text style={styles.chartBlockTitle}>Member Spending Summary</Text>
-            </View>
-
-            {memberBalances.map((m) => (
-              <View key={`total-member-${m.userId}`} style={styles.breakdownRow}>
-                <MemberAvatar name={m.userName} imageUrl={m.imageUrl} size={36} />
-                <View style={styles.breakdownMiddle}>
-                  <View style={styles.breakdownLabelRow}>
-                    <Text style={styles.breakdownCategoryName}>
-                      {m.userName} {m.isMe ? '(You)' : ''}
-                    </Text>
-                    <Text style={styles.breakdownAmountText}>{formatAmount(m.totalPaid)}</Text>
-                  </View>
-                  <View style={styles.breakdownSubRow}>
-                    <Text style={styles.breakdownCountText}>
-                      Fair share: {formatAmount(m.totalShare)}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.breakdownPercentText,
-                        m.net > 0.01
-                          ? { color: '#059669' }
-                          : m.net < -0.01
-                          ? { color: '#DC2626' }
-                          : { color: '#6B7280' },
-                      ]}
-                    >
-                      {m.net > 0.01
-                        ? `+${formatAmount(m.net)}`
-                        : m.net < -0.01
-                        ? `-${formatAmount(Math.abs(m.net))}`
-                        : 'settled'}
-                    </Text>
-                  </View>
-                </View>
+          {/* Member Spending Summary (strictly isolated per currency) */}
+          {memberBalancesByCurrency.length === 0 ? (
+            <View style={styles.chartBlockCard}>
+              <View style={styles.chartBlockHeader}>
+                <Users size={18} color="#059669" />
+                <Text style={styles.chartBlockTitle}>Member Spending Summary</Text>
               </View>
-            ))}
-          </View>
+              {members.map((m) => {
+                const isMe = m.userId === user?.uid;
+                const displayName = isMe && user?.name ? user.name : m.userName;
+                return (
+                  <View key={`total-member-empty-${m.userId}`} style={styles.breakdownRow}>
+                    <MemberAvatar name={displayName} imageUrl={m.imageUrl} size={36} />
+                    <View style={styles.breakdownMiddle}>
+                      <View style={styles.breakdownLabelRow}>
+                        <Text style={styles.breakdownCategoryName}>
+                          {displayName} {isMe ? '(You)' : ''}
+                        </Text>
+                        <Text style={styles.breakdownAmountText}>
+                          {formatAmount(0, group?.currency)}
+                        </Text>
+                      </View>
+                      <View style={styles.breakdownSubRow}>
+                        <Text style={styles.breakdownCountText}>
+                          Fair share: {formatAmount(0, group?.currency)}
+                        </Text>
+                        <Text style={[styles.breakdownPercentText, { color: '#6B7280' }]}>
+                          settled
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          ) : (
+            memberBalancesByCurrency.map((currGroup) => {
+              const minUnit = getCurrencyMinUnit(currGroup.currency);
+              return (
+                <View key={`total-summary-${currGroup.currency}`} style={styles.chartBlockCard}>
+                  <View style={styles.currencyGroupHeaderRow}>
+                    <View style={styles.currencyGroupHeaderLeft}>
+                      <Users size={18} color="#059669" />
+                      <Text style={styles.chartBlockTitle}>
+                        Member Spending Summary{memberBalancesByCurrency.length > 1 ? ` · ${currGroup.currency}` : ''}
+                      </Text>
+                    </View>
+                    {memberBalancesByCurrency.length > 1 && (
+                      <View style={styles.currencyBadgeBox}>
+                        <Text style={styles.currencyBadgeBoxText}>{currGroup.currency}</Text>
+                      </View>
+                    )}
+                  </View>
+
+                  {currGroup.members.map((m) => {
+                    const isOwed = m.net >= minUnit;
+                    const owes = m.net <= -minUnit;
+                    return (
+                      <View key={`total-member-${currGroup.currency}-${m.userId}`} style={styles.breakdownRow}>
+                        <MemberAvatar name={m.userName} imageUrl={m.imageUrl} size={36} />
+                        <View style={styles.breakdownMiddle}>
+                          <View style={styles.breakdownLabelRow}>
+                            <Text style={styles.breakdownCategoryName}>
+                              {m.userName} {m.isMe ? '(You)' : ''}
+                            </Text>
+                            <Text style={styles.breakdownAmountText}>
+                              {formatAmount(m.totalPaid, currGroup.currency)}
+                            </Text>
+                          </View>
+                          <View style={styles.breakdownSubRow}>
+                            <Text style={styles.breakdownCountText}>
+                              Fair share: {formatAmount(m.totalShare, currGroup.currency)}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.breakdownPercentText,
+                                isOwed
+                                  ? { color: '#059669' }
+                                  : owes
+                                  ? { color: '#DC2626' }
+                                  : { color: '#6B7280' },
+                              ]}
+                            >
+                              {isOwed
+                                ? `+${formatAmount(m.net, currGroup.currency)}`
+                                : owes
+                                ? `-${formatAmount(Math.abs(m.net), currGroup.currency)}`
+                                : 'settled'}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              );
+            })
+          )}
       </View>
     );
   };

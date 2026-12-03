@@ -128,46 +128,48 @@ export async function createExpenseLocal(
     isDeleted: false,
   };
 
-  await database.runAsync(
-    `INSERT INTO local_expenses (
-      id, group_id, created_by, paid_by, description, amount, split_type, splits_json, currency, tags_json, category_id, subcategory_id, created_at, updated_at, sync_status, is_deleted
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
-    [
+  const cloudTags = (input.tags ?? []).filter((t: string) => !t.startsWith('receipt:'));
+  await runInTransaction(async (txDb) => {
+    await txDb.runAsync(
+      `INSERT INTO local_expenses (
+        id, group_id, created_by, paid_by, description, amount, split_type, splits_json, currency, tags_json, category_id, subcategory_id, created_at, updated_at, sync_status, is_deleted
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0)`,
+      [
+        id,
+        groupId,
+        createdBy,
+        input.paidBy,
+        input.description,
+        input.amount,
+        input.splitType,
+        JSON.stringify(input.splits),
+        resolvedCurrency,
+        JSON.stringify(input.tags ?? []),
+        resolvedCategoryId ?? null,
+        resolvedSubcategoryId ?? null,
+        createdAtMs,
+        now,
+      ]
+    );
+
+    await syncQueue.enqueueInTransaction(txDb, 'expense', id, 'CREATE_EXPENSE', {
       id,
       groupId,
       createdBy,
-      input.paidBy,
-      input.description,
-      input.amount,
-      input.splitType,
-      JSON.stringify(input.splits),
-      resolvedCurrency,
-      JSON.stringify(input.tags ?? []),
-      resolvedCategoryId ?? null,
-      resolvedSubcategoryId ?? null,
-      createdAtMs,
-      now,
-    ]
-  );
-
-  // Durable queue payload (exclude local-only tags like receipt images from cloud sync)
-  const cloudTags = (input.tags ?? []).filter((t: string) => !t.startsWith('receipt:'));
-  await syncQueue.enqueue('expense', id, 'CREATE_EXPENSE', {
-    id,
-    groupId,
-    createdBy,
-    paidBy: input.paidBy,
-    description: input.description,
-    amount: input.amount,
-    splits: input.splits,
-    splitType: input.splitType,
-    currency: resolvedCurrency,
-    tags: cloudTags,
-    categoryId: resolvedCategoryId ?? null,
-    subcategoryId: resolvedSubcategoryId ?? null,
-    createdAt: createdAtMs,
-    updatedAt: now,
+      paidBy: input.paidBy,
+      description: input.description,
+      amount: input.amount,
+      splits: input.splits,
+      splitType: input.splitType,
+      currency: resolvedCurrency,
+      tags: cloudTags,
+      categoryId: resolvedCategoryId ?? null,
+      subcategoryId: resolvedSubcategoryId ?? null,
+      createdAt: createdAtMs,
+      updatedAt: now,
+    });
   });
+  syncQueue.kick();
 
   // Dispatch in-app notification to group members involved (excluding creator)
   try {
@@ -271,53 +273,56 @@ export async function updateExpenseLocal(
     ? (updates.createdAt instanceof Date ? updates.createdAt.getTime() : Number(updates.createdAt))
     : existing.created_at;
 
-  await database.runAsync(
-    `UPDATE local_expenses SET
-      description = ?,
-      amount = ?,
-      paid_by = ?,
-      split_type = ?,
-      splits_json = ?,
-      currency = ?,
-      tags_json = ?,
-      category_id = ?,
-      subcategory_id = ?,
-      created_at = ?,
-      updated_at = ?,
-      sync_status = 'pending'
-    WHERE id = ?`,
-    [
-      updatedDescription,
-      updatedAmount,
-      updatedPaidBy,
-      updatedSplitType,
-      JSON.stringify(updatedSplits),
-      updatedCurrency,
-      JSON.stringify(updatedTags),
-      updatedCategoryId ?? null,
-      updatedSubcategoryId ?? null,
-      updatedCreatedAt,
-      now,
-      expenseId,
-    ]
-  );
-
   const cloudTags = updatedTags.filter((t: string) => !t.startsWith('receipt:'));
-  await syncQueue.enqueue('expense', expenseId, 'UPDATE_EXPENSE', {
-    id: expenseId,
-    groupId,
-    description: updatedDescription,
-    amount: updatedAmount,
-    paidBy: updatedPaidBy,
-    splitType: updatedSplitType,
-    splits: updatedSplits,
-    currency: updatedCurrency,
-    tags: cloudTags,
-    categoryId: updatedCategoryId ?? null,
-    subcategoryId: updatedSubcategoryId ?? null,
-    createdAt: updatedCreatedAt,
-    updatedAt: now,
+  await runInTransaction(async (txDb) => {
+    await txDb.runAsync(
+      `UPDATE local_expenses SET
+        description = ?,
+        amount = ?,
+        paid_by = ?,
+        split_type = ?,
+        splits_json = ?,
+        currency = ?,
+        tags_json = ?,
+        category_id = ?,
+        subcategory_id = ?,
+        created_at = ?,
+        updated_at = ?,
+        sync_status = 'pending'
+      WHERE id = ?`,
+      [
+        updatedDescription,
+        updatedAmount,
+        updatedPaidBy,
+        updatedSplitType,
+        JSON.stringify(updatedSplits),
+        updatedCurrency,
+        JSON.stringify(updatedTags),
+        updatedCategoryId ?? null,
+        updatedSubcategoryId ?? null,
+        updatedCreatedAt,
+        now,
+        expenseId,
+      ]
+    );
+
+    await syncQueue.enqueueInTransaction(txDb, 'expense', expenseId, 'UPDATE_EXPENSE', {
+      id: expenseId,
+      groupId,
+      description: updatedDescription,
+      amount: updatedAmount,
+      paidBy: updatedPaidBy,
+      splitType: updatedSplitType,
+      splits: updatedSplits,
+      currency: updatedCurrency,
+      tags: cloudTags,
+      categoryId: updatedCategoryId ?? null,
+      subcategoryId: updatedSubcategoryId ?? null,
+      createdAt: updatedCreatedAt,
+      updatedAt: now,
+    });
   });
+  syncQueue.kick();
 
   try {
     const targetUserIds = (updatedSplits ?? [])
@@ -379,15 +384,18 @@ export async function deleteExpenseLocal(groupId: string, expenseId: string): Pr
     [expenseId]
   );
 
-  await database.runAsync(
-    `UPDATE local_expenses SET is_deleted = 1, sync_status = 'pending', updated_at = ? WHERE id = ?`,
-    [now, expenseId]
-  );
+  await runInTransaction(async (txDb) => {
+    await txDb.runAsync(
+      `UPDATE local_expenses SET is_deleted = 1, sync_status = 'pending', updated_at = ? WHERE id = ?`,
+      [now, expenseId]
+    );
 
-  await syncQueue.enqueue('expense', expenseId, 'DELETE_EXPENSE', {
-    id: expenseId,
-    groupId,
+    await syncQueue.enqueueInTransaction(txDb, 'expense', expenseId, 'DELETE_EXPENSE', {
+      id: expenseId,
+      groupId,
+    });
   });
+  syncQueue.kick();
 
   try {
     if (existing) {

@@ -53,8 +53,8 @@ import { useAppTheme, ThemeColors } from '../theme';
 import { AppHeader } from '../components/common/AppHeader';
 import { MemberAvatar } from '../components/common/MemberAvatar';
 import { AddFriendModal } from '../components/common/AddFriendModal';
-import { FriendBalance } from '../types';
-import { formatCurrency } from '../utils/currency';
+import { CurrencyBalance, FriendBalance } from '../types';
+import { formatCurrency, getDefaultCurrency } from '../utils/currency';
 
 type FilterType = 'all' | 'owes_you' | 'you_owe' | 'settled';
 
@@ -227,16 +227,37 @@ export const FriendsScreen = ({ navigation }: any) => {
     setIsRefreshing(false);
   };
 
-  // Two separate non-combined balance figures: "You are owed" and "You owe"
-  const { totalYouAreOwed, totalYouOwe } = useMemo(() => {
-    let owed = 0;
-    let owes = 0;
+  const getActiveCurrencyBalances = useCallback(
+    (friend: FriendBalance): CurrencyBalance[] => {
+      if (friend.currencyBalances) {
+        return friend.currencyBalances;
+      }
+      if (Math.abs(friend.netBalance) >= 0.01) {
+        return [{ currency: user?.currency || getDefaultCurrency() || 'INR', balance: friend.netBalance }];
+      }
+      return [];
+    },
+    [user?.currency]
+  );
+
+  // Separate non-combined balance figures per currency: "You are owed" and "You owe"
+  const { owedByCurrency, oweByCurrency } = useMemo(() => {
+    const owedMap = new Map<string, number>();
+    const oweMap = new Map<string, number>();
     friends.forEach((f) => {
-      if (f.netBalance > 0.01) owed += f.netBalance;
-      else if (f.netBalance < -0.01) owes += Math.abs(f.netBalance);
+      getActiveCurrencyBalances(f).forEach((cb) => {
+        if (cb.balance > 0) {
+          owedMap.set(cb.currency, (owedMap.get(cb.currency) || 0) + cb.balance);
+        } else if (cb.balance < 0) {
+          oweMap.set(cb.currency, (oweMap.get(cb.currency) || 0) + Math.abs(cb.balance));
+        }
+      });
     });
-    return { totalYouAreOwed: owed, totalYouOwe: owes };
-  }, [friends]);
+    return {
+      owedByCurrency: Array.from(owedMap.entries()).map(([currency, amount]) => ({ currency, amount })),
+      oweByCurrency: Array.from(oweMap.entries()).map(([currency, amount]) => ({ currency, amount })),
+    };
+  }, [friends, getActiveCurrencyBalances]);
 
   // Filtered & Sorted Friends list
   const displayedFriends = useMemo(() => {
@@ -255,11 +276,11 @@ export const FriendsScreen = ({ navigation }: any) => {
 
     // Filter chips
     if (activeFilter === 'owes_you') {
-      result = result.filter((f) => f.netBalance > 0.01);
+      result = result.filter((f) => getActiveCurrencyBalances(f).some((cb) => cb.balance > 0));
     } else if (activeFilter === 'you_owe') {
-      result = result.filter((f) => f.netBalance < -0.01);
+      result = result.filter((f) => getActiveCurrencyBalances(f).some((cb) => cb.balance < 0));
     } else if (activeFilter === 'settled') {
-      result = result.filter((f) => Math.abs(f.netBalance) <= 0.01);
+      result = result.filter((f) => getActiveCurrencyBalances(f).length === 0);
     }
 
     // Default Sorting:
@@ -267,10 +288,12 @@ export const FriendsScreen = ({ navigation }: any) => {
     // 2. Friends you owe (amount desc)
     // 3. Settled friends
     result.sort((a, b) => {
-      const aOwesMe = a.netBalance > 0.01;
-      const bOwesMe = b.netBalance > 0.01;
-      const aIOwe = a.netBalance < -0.01;
-      const bIOwe = b.netBalance < -0.01;
+      const aBalances = getActiveCurrencyBalances(a);
+      const bBalances = getActiveCurrencyBalances(b);
+      const aOwesMe = aBalances.some((cb) => cb.balance > 0);
+      const bOwesMe = bBalances.some((cb) => cb.balance > 0);
+      const aIOwe = !aOwesMe && aBalances.some((cb) => cb.balance < 0);
+      const bIOwe = !bOwesMe && bBalances.some((cb) => cb.balance < 0);
 
       if (aOwesMe && !bOwesMe) return -1;
       if (!aOwesMe && bOwesMe) return 1;
@@ -284,7 +307,7 @@ export const FriendsScreen = ({ navigation }: any) => {
     });
 
     return result;
-  }, [friends, searchQuery, activeFilter]);
+  }, [friends, searchQuery, activeFilter, getActiveCurrencyBalances]);
 
   // Shimmer animation for loading
   const opacityAnim = useRef(new Animated.Value(0.3)).current;
@@ -299,10 +322,10 @@ export const FriendsScreen = ({ navigation }: any) => {
     return () => loop.stop();
   }, [opacityAnim]);
 
-  // Balance Summary Card showing two distinct figures (or settled minimal banner when no balances)
+  // Balance Summary Card showing non-mixed per-currency figures
   const renderBalanceSummary = () => (
     <View style={styles.summaryContainer}>
-      {totalYouAreOwed <= 0.01 && totalYouOwe <= 0.01 ? (
+      {owedByCurrency.length === 0 && oweByCurrency.length === 0 ? (
         <View style={[styles.settledBanner, { backgroundColor: colors.surface, borderColor: isDark ? colors.border : '#D1FAE5' }]}>
           <View style={[styles.settledIconWrap, isDark && { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }]}>
             <CheckCircle2 size={24} color={colors.primary} strokeWidth={2.4} />
@@ -316,39 +339,43 @@ export const FriendsScreen = ({ navigation }: any) => {
         </View>
       ) : (
         <View style={styles.summaryGrid}>
-          {totalYouAreOwed > 0.01 && (
+          {owedByCurrency.length > 0 && (
             <View
               style={[
                 styles.summaryCardOwed,
                 { backgroundColor: colors.surface, borderLeftColor: colors.income },
-                totalYouOwe <= 0.01 && { flex: 1 },
+                oweByCurrency.length === 0 && { flex: 1 },
               ]}
             >
               <View style={styles.summaryHeaderRow}>
                 <TrendingUp size={15} color={colors.income} style={{ marginRight: 6 }} />
                 <Text style={[styles.summaryLabelOwed, { color: colors.income }]}>You are owed</Text>
               </View>
-              <Text style={[styles.summaryAmountOwed, { color: colors.income }]}>
-                {formatCurrency(totalYouAreOwed)}
-              </Text>
+              {owedByCurrency.map((entry) => (
+                <Text key={`owed-${entry.currency}`} style={[styles.summaryAmountOwed, { color: colors.income }]}>
+                  {formatCurrency(entry.amount, entry.currency)}
+                </Text>
+              ))}
             </View>
           )}
 
-          {totalYouOwe > 0.01 && (
+          {oweByCurrency.length > 0 && (
             <View
               style={[
                 styles.summaryCardOwe,
                 { backgroundColor: colors.surface, borderLeftColor: colors.expense },
-                totalYouAreOwed <= 0.01 && { flex: 1 },
+                owedByCurrency.length === 0 && { flex: 1 },
               ]}
             >
               <View style={styles.summaryHeaderRow}>
                 <CreditCard size={15} color={colors.expense} style={{ marginRight: 6 }} />
                 <Text style={[styles.summaryLabelOwe, { color: colors.expense }]}>You owe</Text>
               </View>
-              <Text style={[styles.summaryAmountOwe, { color: colors.expense }]}>
-                {formatCurrency(totalYouOwe)}
-              </Text>
+              {oweByCurrency.map((entry) => (
+                <Text key={`owe-${entry.currency}`} style={[styles.summaryAmountOwe, { color: colors.expense }]}>
+                  {formatCurrency(entry.amount, entry.currency)}
+                </Text>
+              ))}
             </View>
           )}
         </View>
@@ -539,8 +566,19 @@ export const FriendsScreen = ({ navigation }: any) => {
 
   const renderFriendItem = useCallback(
     ({ item }: { item: FriendBalance }) => {
-      const isSettled = Math.abs(item.netBalance) < 0.01;
-      const owesMe = item.netBalance > 0.01;
+      const currBalances = getActiveCurrencyBalances(item);
+      const isSettled = currBalances.length === 0;
+      const primary = currBalances[0];
+      const owesMe = Boolean(primary && primary.balance > 0);
+      const summaryA11y = isSettled
+        ? 'Settled up'
+        : currBalances
+            .map((cb) =>
+              cb.balance > 0
+                ? `Owes you ${formatCurrency(cb.balance, cb.currency)}`
+                : `You owe ${formatCurrency(Math.abs(cb.balance), cb.currency)}`
+            )
+            .join(', ');
 
       return (
         <TouchableOpacity
@@ -558,7 +596,7 @@ export const FriendsScreen = ({ navigation }: any) => {
           }}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel={`${item.userName}. ${isSettled ? 'Settled up' : owesMe ? `Owes you ${formatCurrency(item.netBalance)}` : `You owe ${formatCurrency(Math.abs(item.netBalance))}`}`}
+          accessibilityLabel={`${item.userName}. ${summaryA11y}`}
         >
           <MemberAvatar name={item.userName} imageUrl={item.userPhotoUrl} size={44} />
 
@@ -576,19 +614,36 @@ export const FriendsScreen = ({ navigation }: any) => {
           <View style={styles.balanceRight}>
             {isSettled ? (
               <Text style={[styles.settledText, { color: colors.textMuted }]}>settled up</Text>
-            ) : owesMe ? (
-              <View style={styles.balanceColumn}>
-                <Text style={[styles.owesMeLabel, { color: colors.income }]}>owes you</Text>
-                <Text style={[styles.owesMeAmount, { color: colors.income }]}>
-                  {formatCurrency(item.netBalance)}
-                </Text>
-              </View>
+            ) : currBalances.length === 1 ? (
+              owesMe ? (
+                <View style={styles.balanceColumn}>
+                  <Text style={[styles.owesMeLabel, { color: colors.income }]}>owes you</Text>
+                  <Text style={[styles.owesMeAmount, { color: colors.income }]}>
+                    {formatCurrency(primary.balance, primary.currency)}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.balanceColumn}>
+                  <Text style={[styles.youOweLabel, { color: colors.expense }]}>you owe</Text>
+                  <Text style={[styles.youOweAmount, { color: colors.expense }]}>
+                    {formatCurrency(Math.abs(primary.balance), primary.currency)}
+                  </Text>
+                </View>
+              )
             ) : (
               <View style={styles.balanceColumn}>
-                <Text style={[styles.youOweLabel, { color: colors.expense }]}>you owe</Text>
-                <Text style={[styles.youOweAmount, { color: colors.expense }]}>
-                  {formatCurrency(Math.abs(item.netBalance))}
-                </Text>
+                {currBalances.map((cb) => (
+                  <Text
+                    key={`${item.userId}-${cb.currency}`}
+                    style={[
+                      cb.balance > 0 ? styles.owesMeAmount : styles.youOweAmount,
+                      { color: cb.balance > 0 ? colors.income : colors.expense, fontSize: 13 },
+                    ]}
+                  >
+                    {cb.balance > 0 ? '+' : '-'}
+                    {formatCurrency(Math.abs(cb.balance), cb.currency)}
+                  </Text>
+                ))}
               </View>
             )}
 
@@ -597,7 +652,7 @@ export const FriendsScreen = ({ navigation }: any) => {
         </TouchableOpacity>
       );
     },
-    [colors, navigation, styles]
+    [colors, navigation, styles, getActiveCurrencyBalances]
   );
 
   return (

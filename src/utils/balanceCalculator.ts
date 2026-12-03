@@ -1,4 +1,12 @@
-import { Expense, GroupMember, OptimizedSettlement, FriendBalance, Settlement, CurrencyConversionRecord } from '../types';
+import {
+  Expense,
+  GroupMember,
+  OptimizedSettlement,
+  FriendBalance,
+  Settlement,
+  CurrencyConversionRecord,
+  CurrencyBalance,
+} from '../types';
 import { normalizeCurrencyCode, fromMinorUnit, getCurrencyDecimals } from './currency';
 
 export function roundToCurrency(amount: number, currency?: string): number {
@@ -10,6 +18,22 @@ export function roundToCurrency(amount: number, currency?: string): number {
 export function getCurrencyMinUnit(currency?: string): number {
   const decimals = getCurrencyDecimals(currency);
   return 1 / Math.pow(10, decimals);
+}
+
+function buildCurrencyBalancesList(totalsByCurr: Map<string, number>): CurrencyBalance[] {
+  const list: CurrencyBalance[] = [];
+  totalsByCurr.forEach((rawAmt, curr) => {
+    const rounded = roundToCurrency(rawAmt, curr);
+    if (Math.abs(rounded) >= getCurrencyMinUnit(curr) / 2) {
+      list.push({ currency: curr, balance: rounded });
+    }
+  });
+  return list;
+}
+
+function addCurrencyDelta(map: Map<string, number>, currency: string | undefined, delta: number): void {
+  const curr = normalizeCurrencyCode(currency || 'INR');
+  map.set(curr, (map.get(curr) || 0) + delta);
 }
 
 /**
@@ -459,7 +483,14 @@ export function computeDetailedFriendBalance(
 ): {
   netBalance: number;
   directBalance: number;
-  groups: Array<{ groupId: string; groupName: string; balance: number }>;
+  currencyBalances: CurrencyBalance[];
+  groups: Array<{
+    groupId: string;
+    groupName: string;
+    balance: number;
+    currency?: string;
+    currencyBalances: CurrencyBalance[];
+  }>;
   transactions: Array<{
     id: string;
     type: 'expense' | 'settlement';
@@ -476,7 +507,14 @@ export function computeDetailedFriendBalance(
 } {
   let netBalance = 0;
   let directBalance = 0;
-  const groupBalances: Array<{ groupId: string; groupName: string; balance: number }> = [];
+  const totalByCurrency = new Map<string, number>();
+  const groupBalances: Array<{
+    groupId: string;
+    groupName: string;
+    balance: number;
+    currency?: string;
+    currencyBalances: CurrencyBalance[];
+  }> = [];
   const transactions: Array<{
     id: string;
     type: 'expense' | 'settlement';
@@ -515,6 +553,7 @@ export function computeDetailedFriendBalance(
       const impact = myPaid - myShare;
       directBalance += impact;
       netBalance += impact;
+      addCurrencyDelta(totalByCurrency, exp.currency, impact);
 
       transactions.push({
         id: exp.id,
@@ -556,6 +595,7 @@ export function computeDetailedFriendBalance(
 
     directBalance += impact;
     netBalance += impact;
+    addCurrencyDelta(totalByCurrency, exp.currency, impact);
 
     transactions.push({
       id: exp.id,
@@ -585,6 +625,7 @@ export function computeDetailedFriendBalance(
 
     directBalance += impact;
     netBalance += impact;
+    addCurrencyDelta(totalByCurrency, s.currency, impact);
 
     transactions.push({
       id: s.id,
@@ -606,6 +647,7 @@ export function computeDetailedFriendBalance(
     if (!isMemberFriend) return;
 
     let groupBilateralBalance = 0;
+    const groupByCurrency = new Map<string, number>();
 
     // Group Expenses
     expenses.forEach((exp) => {
@@ -629,13 +671,15 @@ export function computeDetailedFriendBalance(
         });
 
         // In bilateral group context, net delta between me and friend
-        const impact = myPaid > 0 && friendShare > 0 ? (myPaid / exp.amount) * friendShare : 0;
-        const reverseImpact = friendPaid > 0 && myShare > 0 ? (friendPaid / exp.amount) * myShare : 0;
+        const impact = myPaid > 0 && friendShare > 0 && exp.amount > 0 ? (myPaid / exp.amount) * friendShare : 0;
+        const reverseImpact = friendPaid > 0 && myShare > 0 && exp.amount > 0 ? (friendPaid / exp.amount) * myShare : 0;
         const netGroupImpact = impact - reverseImpact;
 
-        if (Math.abs(netGroupImpact) > 0.001) {
+        if (Math.abs(netGroupImpact) > 0.0005) {
           groupBilateralBalance += netGroupImpact;
           netBalance += netGroupImpact;
+          addCurrencyDelta(groupByCurrency, exp.currency, netGroupImpact);
+          addCurrencyDelta(totalByCurrency, exp.currency, netGroupImpact);
           transactions.push({
             id: exp.id,
             type: 'expense',
@@ -678,6 +722,8 @@ export function computeDetailedFriendBalance(
 
       groupBilateralBalance += impact;
       netBalance += impact;
+      addCurrencyDelta(groupByCurrency, exp.currency, impact);
+      addCurrencyDelta(totalByCurrency, exp.currency, impact);
 
       transactions.push({
         id: exp.id,
@@ -705,6 +751,8 @@ export function computeDetailedFriendBalance(
       const impact = isFromMe ? s.amount : -s.amount;
       groupBilateralBalance += impact;
       netBalance += impact;
+      addCurrencyDelta(groupByCurrency, s.currency, impact);
+      addCurrencyDelta(totalByCurrency, s.currency, impact);
 
       transactions.push({
         id: s.id,
@@ -721,19 +769,33 @@ export function computeDetailedFriendBalance(
       });
     });
 
+    const grpCurrencyList = buildCurrencyBalancesList(groupByCurrency);
+    const grpPrimaryCurrency =
+      grpCurrencyList.length === 1 ? grpCurrencyList[0].currency : undefined;
     groupBalances.push({
       groupId,
       groupName,
-      balance: Math.round(groupBilateralBalance * 100) / 100,
+      balance: grpPrimaryCurrency
+        ? roundToCurrency(groupBilateralBalance, grpPrimaryCurrency)
+        : Math.round(groupBilateralBalance * 1000) / 1000,
+      currency: grpPrimaryCurrency,
+      currencyBalances: grpCurrencyList,
     });
   });
 
   // Sort transactions in descending chronological order
   transactions.sort((a, b) => b.date.getTime() - a.date.getTime());
 
+  const currencyBalances = buildCurrencyBalancesList(totalByCurrency);
+  const singleCurrency =
+    currencyBalances.length === 1 ? currencyBalances[0].currency : undefined;
+
   return {
-    netBalance: Math.round(netBalance * 100) / 100,
-    directBalance: Math.round(directBalance * 100) / 100,
+    netBalance: singleCurrency
+      ? roundToCurrency(netBalance, singleCurrency)
+      : Math.round(netBalance * 1000) / 1000,
+    directBalance: Math.round(directBalance * 1000) / 1000,
+    currencyBalances,
     groups: groupBalances,
     transactions,
   };
@@ -771,7 +833,8 @@ export function computeFriendBalances(
       friendshipId?: string;
       netBalance: number;
       directBalance: number;
-      groups: Map<string, { name: string; balance: number }>;
+      byCurrency: Map<string, number>;
+      groups: Map<string, { name: string; balance: number; byCurrency: Map<string, number> }>;
     }
   >();
 
@@ -785,6 +848,7 @@ export function computeFriendBalances(
       friendshipId: f.friendshipId,
       netBalance: 0,
       directBalance: 0,
+      byCurrency: new Map(),
       groups: new Map(),
     });
   });
@@ -821,12 +885,14 @@ export function computeFriendBalances(
           userName: 'Friend',
           netBalance: 0,
           directBalance: 0,
+          byCurrency: new Map(),
           groups: new Map(),
         });
       }
       const f = friendMap.get(otherId)!;
       f.netBalance += contribution;
       f.directBalance += contribution;
+      addCurrencyDelta(f.byCurrency, exp.currency, contribution);
     });
   });
 
@@ -846,6 +912,7 @@ export function computeFriendBalances(
         userName: otherName || 'Friend',
         netBalance: 0,
         directBalance: 0,
+        byCurrency: new Map(),
         groups: new Map(),
       });
     }
@@ -853,6 +920,7 @@ export function computeFriendBalances(
     const f = friendMap.get(otherId)!;
     f.netBalance += delta;
     f.directBalance += delta;
+    addCurrencyDelta(f.byCurrency, s.currency, delta);
   });
 
   // 4. Add Group Expenses & Settlements
@@ -872,6 +940,7 @@ export function computeFriendBalances(
             userPhotoUrl: groupMember?.imageUrl,
             netBalance: 0,
             directBalance: 0,
+            byCurrency: new Map(),
             groups: new Map(),
           };
           friendMap.set(friendId, friend);
@@ -880,12 +949,16 @@ export function computeFriendBalances(
         }
 
         friend.netBalance += contribution;
+        addCurrencyDelta(friend.byCurrency, expense.currency, contribution);
 
         const existingGroup = friend.groups.get(groupId);
         if (existingGroup) {
           existingGroup.balance += contribution;
+          addCurrencyDelta(existingGroup.byCurrency, expense.currency, contribution);
         } else {
-          friend.groups.set(groupId, { name: groupName, balance: contribution });
+          const gCurr = new Map<string, number>();
+          addCurrencyDelta(gCurr, expense.currency, contribution);
+          friend.groups.set(groupId, { name: groupName, balance: contribution, byCurrency: gCurr });
         }
       });
     });
@@ -909,6 +982,7 @@ export function computeFriendBalances(
           userPhotoUrl: groupMember?.imageUrl,
           netBalance: 0,
           directBalance: 0,
+          byCurrency: new Map(),
           groups: new Map(),
         };
         friendMap.set(friendId, friend);
@@ -917,28 +991,49 @@ export function computeFriendBalances(
       }
 
       friend.netBalance += delta;
+      addCurrencyDelta(friend.byCurrency, settlement.currency, delta);
 
       const existingGroup = friend.groups.get(groupId);
       if (existingGroup) {
         existingGroup.balance += delta;
+        addCurrencyDelta(existingGroup.byCurrency, settlement.currency, delta);
       } else {
-        friend.groups.set(groupId, { name: groupName, balance: delta });
+        const gCurr = new Map<string, number>();
+        addCurrencyDelta(gCurr, settlement.currency, delta);
+        friend.groups.set(groupId, { name: groupName, balance: delta, byCurrency: gCurr });
       }
     });
   });
 
-  return Array.from(friendMap.entries()).map(([userId, data]) => ({
-    userId,
-    userName: data.userName,
-    userEmail: data.userEmail,
-    userPhotoUrl: data.userPhotoUrl,
-    friendshipId: data.friendshipId,
-    netBalance: Math.round(data.netBalance * 100) / 100,
-    directBalance: Math.round(data.directBalance * 100) / 100,
-    groups: Array.from(data.groups.entries()).map(([groupId, g]) => ({
-      groupId,
-      groupName: g.name,
-      balance: Math.round(g.balance * 100) / 100,
-    })),
-  }));
+  return Array.from(friendMap.entries()).map(([userId, data]) => {
+    const currencyBalances = buildCurrencyBalancesList(data.byCurrency);
+    const singleCurrency =
+      currencyBalances.length === 1 ? currencyBalances[0].currency : undefined;
+
+    return {
+      userId,
+      userName: data.userName,
+      userEmail: data.userEmail,
+      userPhotoUrl: data.userPhotoUrl,
+      friendshipId: data.friendshipId,
+      netBalance: singleCurrency
+        ? roundToCurrency(data.netBalance, singleCurrency)
+        : Math.round(data.netBalance * 1000) / 1000,
+      currencyBalances,
+      directBalance: Math.round(data.directBalance * 1000) / 1000,
+      groups: Array.from(data.groups.entries()).map(([groupId, g]) => {
+        const gCurrencies = buildCurrencyBalancesList(g.byCurrency);
+        const gSingle = gCurrencies.length === 1 ? gCurrencies[0].currency : undefined;
+        return {
+          groupId,
+          groupName: g.name,
+          balance: gSingle
+            ? roundToCurrency(g.balance, gSingle)
+            : Math.round(g.balance * 1000) / 1000,
+          currency: gSingle,
+          currencyBalances: gCurrencies,
+        };
+      }),
+    };
+  });
 }

@@ -135,6 +135,7 @@ export const ActivityFeed: React.FC<ActivityFeedProps> = ({
             >
               <View style={styles.iconWrapper}>
                 <CategoryIcon
+                  category={expense.subcategoryId || expense.categoryId}
                   description={expense.description}
                   tags={expense.tags}
                   size={36}

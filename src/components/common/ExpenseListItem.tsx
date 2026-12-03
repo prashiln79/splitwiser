@@ -90,6 +90,7 @@ export const ExpenseListItem: React.FC<ExpenseListItemProps> = React.memo(({
       {/* Category icon */}
       <View style={styles.iconCol}>
         <CategoryIcon
+          category={expense.subcategoryId || expense.categoryId}
           description={expense.description}
           tags={expense.tags}
           size={36}

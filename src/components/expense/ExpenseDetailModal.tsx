@@ -416,6 +416,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = React.memo(
 
               <View style={styles.expDetailHeaderIconRow}>
                 <CategoryIcon
+                  category={expense.subcategoryId || expense.categoryId}
                   description={expense.description}
                   tags={expense.tags}
                   size={46}

@@ -78,8 +78,15 @@ import {
   normalizeCurrencyCode,
   getCurrencySymbol,
   getCurrencyDecimals,
+  hasExcessCurrencyDecimals,
+  sanitizeCurrencyInput,
 } from '../utils/currency';
 import { APP_LIMITS } from '../constants/limits';
+import {
+  hydrateItemizedEditState,
+  validateItemizedInputs,
+  validateMemberAmountMap,
+} from '../utils/expenseFormValidation';
 import { PayerSelectionModal } from '../components/expense/PayerSelectionModal';
 import {
   SplitConfigurationModal,
@@ -415,26 +422,23 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
       const initPayerAmounts: Record<string, string> = {};
       const initAdjustments: Record<string, string> = {};
 
+      const defaultInitCurrency = normalizeCurrencyCode(
+        expenseToEdit?.currency || currency || user?.currency || 'INR'
+      );
+      const defaultZeroStr = (0).toFixed(getCurrencyDecimals(defaultInitCurrency));
       normalizedList.forEach((m, index) => {
         initShares[m.userId] = '1';
         initPercentages[m.userId] = (
           basePercentage + (index < remainder ? 1 : 0)
         ).toString();
-        initExactAmounts[m.userId] = '0.00';
+        initExactAmounts[m.userId] = defaultZeroStr;
         initSelected[m.userId] = true;
-        initPayerAmounts[m.userId] = '0.00';
-        initAdjustments[m.userId] = '0.00';
+        initPayerAmounts[m.userId] = defaultZeroStr;
+        initAdjustments[m.userId] = defaultZeroStr;
       });
 
-      // Default itemized list
-      setItemizedItems([
-        {
-          id: '1',
-          title: 'Item 1',
-          amount: expenseToEdit ? String(expenseToEdit.amount) : '',
-          assignedMemberIds: normalizedList.map((m) => m.userId),
-        },
-      ]);
+      // Hydrate itemized lines from saved splits on Edit Expense, or default starter item
+      setItemizedItems(hydrateItemizedEditState(expenseToEdit, normalizedList, defaultInitCurrency));
 
       // If editing an existing expense, prefill splits & payers
       if (expenseToEdit && expenseToEdit.splits && expenseToEdit.splits.length > 0) {
@@ -708,17 +712,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
   }, [payerAmounts]);
 
   const handleAmountChange = (text: string) => {
-    const allowedDecimals = getCurrencyDecimals(currencyCode);
-    if (allowedDecimals === 0) {
-      const cleaned = text.replace(/[^0-9]/g, '');
-      setAmount(cleaned);
-      return;
-    }
-    const cleaned = text.replace(/[^0-9.]/g, '');
-    const parts = cleaned.split('.');
-    if (parts.length > 2) return;
-    if (parts[1] && parts[1].length > allowedDecimals) return;
-    setAmount(cleaned);
+    setAmount(sanitizeCurrencyInput(text, currencyCode));
   };
 
   const handlePickReceipt = async () => {
@@ -787,7 +781,8 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
       return;
     }
 
-    const amountValidation = isValidFinancialAmount(numericAmount, currencyCode);
+    const rawAmount = amount.trim();
+    const amountValidation = isValidFinancialAmount(rawAmount || numericAmount, currencyCode);
     if (!amountValidation.isValid) {
       Alert.alert('Invalid Amount', amountValidation.errorMessage || 'Please enter a valid amount.');
       return;
@@ -802,6 +797,18 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
     const totalExpenseCents = toCents(numericAmount, currencyCode);
 
     if (!isPersonal && effectivePayerId === '__MULTIPLE__') {
+      const payerValidation = validateMemberAmountMap(payerAmounts, currencyCode, {
+        allowNegative: false,
+        fieldLabel: 'Payer amount',
+        ignoreUntouchedZeroDefault: true,
+      });
+      if (!payerValidation.isValid) {
+        Alert.alert(
+          'Invalid Payer Amount',
+          payerValidation.errorMessage || `Payer amounts cannot exceed ${getCurrencyDecimals(currencyCode)} decimal places for ${currencyCode}.`
+        );
+        return;
+      }
       const totalPaidCents = Object.values(payerAmounts).reduce(
         (sum, v) => sum + toCents(v, currencyCode),
         0
@@ -876,6 +883,17 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           }));
         finalSplitType = 'shares';
       } else if (splitMethod === 'unequal') {
+        const exactCheck = validateMemberAmountMap(exactAmounts, currencyCode, {
+          allowNegative: false,
+          fieldLabel: 'Exact split amount',
+          ignoreUntouchedZeroDefault: true,
+        });
+        if (!exactCheck.isValid) {
+          throw new Error(
+            exactCheck.errorMessage ||
+              `${currencyCode} exact split amounts cannot exceed ${getCurrencyDecimals(currencyCode)} decimal places.`
+          );
+        }
         const exactSumCents = Object.values(exactAmounts).reduce(
           (sum, v) => sum + toCents(v, currencyCode),
           0
@@ -916,6 +934,14 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           }));
         finalSplitType = 'percentage';
       } else if (splitMethod === 'adjustment') {
+        const adjCheck = validateMemberAmountMap(adjustments, currencyCode, {
+          allowNegative: true,
+          fieldLabel: 'Adjustment amount',
+          ignoreUntouchedZeroDefault: true,
+        });
+        if (!adjCheck.isValid) {
+          throw new Error(adjCheck.errorMessage || 'Invalid adjustment amount.');
+        }
         const adjMap: Record<string, number> = {};
         members.forEach((m) => {
           adjMap[m.userId] = toCents(adjustments[m.userId] || '0', currencyCode);
@@ -938,6 +964,15 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           }));
         finalSplitType = 'adjustment';
       } else if (splitMethod === 'itemized') {
+        const itemValidation = validateItemizedInputs(
+          itemizedItems,
+          itemizedTax,
+          itemizedTip,
+          currencyCode
+        );
+        if (!itemValidation.isValid) {
+          throw new Error(itemValidation.errorMessage || 'Invalid itemized amount.');
+        }
         const billItems = itemizedItems.map((it) => ({
           id: it.id,
           title: it.title,
@@ -1533,9 +1568,9 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
               {/* Quick inline context summary */}
               <Text style={styles.equalSummaryText}>
                 {splitMethod === 'equal' && numericAmount > 0
-                  ? `(${currencySymbol}${equalSharePerPerson.toFixed(2)}/person · ${equalSplitsCount} included)`
+                  ? `(${formatCurrency(equalSharePerPerson, currencyCode)}/person · ${equalSplitsCount} included)`
                   : splitMethod === 'unequal'
-                  ? `(Exact amounts · ${currencySymbol}${exactTotal.toFixed(2)} allocated)`
+                  ? `(Exact amounts · ${formatCurrency(exactTotal, currencyCode)} allocated)`
                   : splitMethod === 'percentage'
                   ? `(Percentages · ${percentageTotal.toFixed(0)}% allocated)`
                   : splitMethod === 'shares'
@@ -1595,7 +1630,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                       <View style={styles.memberCheckRight}>
                         {isChecked && numericAmount > 0 && (
                           <Text style={styles.memberShareAmount}>
-                            {currencySymbol}{equalSharePerPerson.toFixed(2)}
+                            {formatCurrency(equalSharePerPerson, currencyCode)}
                           </Text>
                         )}
                         <View
@@ -1621,9 +1656,9 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
               <View>
                 <View style={styles.validationRow}>
                   <Text style={styles.validationText}>
-                    {currencySymbol}{exactTotal.toFixed(2)} of {currencySymbol}{numericAmount.toFixed(2)}
+                    {formatCurrency(exactTotal, currencyCode)} of {formatCurrency(numericAmount, currencyCode)}
                   </Text>
-                  {Math.abs(exactTotal - numericAmount) < 0.05 ? (
+                  {toCents(exactTotal, currencyCode) === toCents(numericAmount, currencyCode) ? (
                     <View style={[styles.validPill, styles.validPillSuccess]}>
                       <Check size={12} color={isDark ? '#34D399' : '#059669'} strokeWidth={2.5} />
                       <Text style={[styles.validPillText, styles.validPillSuccessText]}>
@@ -1634,7 +1669,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                     <View style={[styles.validPill, styles.validPillError]}>
                       <AlertCircle size={12} color={isDark ? '#FB7185' : '#E11D48'} strokeWidth={2.5} />
                       <Text style={[styles.validPillText, styles.validPillErrorText]}>
-                        {currencySymbol}{Math.abs(exactTotal - numericAmount).toFixed(2)} off
+                        {formatCents(Math.abs(toCents(exactTotal, currencyCode) - toCents(numericAmount, currencyCode)), currencySymbol, currencyCode)} off
                       </Text>
                     </View>
                   )}
@@ -1654,10 +1689,13 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                         style={styles.exactInput}
                         value={exactAmounts[m.userId] || ''}
                         onChangeText={(val) =>
-                          setExactAmounts((prev) => ({ ...prev, [m.userId]: val }))
+                          setExactAmounts((prev) => ({
+                            ...prev,
+                            [m.userId]: sanitizeCurrencyInput(val, currencyCode),
+                          }))
                         }
-                        keyboardType="decimal-pad"
-                        placeholder="0.00"
+                        keyboardType={getCurrencyDecimals(currencyCode) === 0 ? 'number-pad' : 'decimal-pad'}
+                        placeholder={(0).toFixed(getCurrencyDecimals(currencyCode))}
                         placeholderTextColor="#9CA3AF"
                       />
                     </View>
@@ -1673,7 +1711,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                   <Text style={styles.validationText}>
                     {percentageTotal.toFixed(1)}% of 100%
                   </Text>
-                  {Math.abs(percentageTotal - 100) < 0.1 ? (
+                  {Math.abs(percentageTotal - 100) <= APP_LIMITS.SPLIT.PERCENTAGE_TOLERANCE ? (
                     <View style={[styles.validPill, styles.validPillSuccess]}>
                       <Check size={12} color={isDark ? '#34D399' : '#059669'} strokeWidth={2.5} />
                       <Text style={[styles.validPillText, styles.validPillSuccessText]}>
@@ -1693,7 +1731,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                 </View>
 
                 {members.map((m) => {
-                  const pct = parseFloat(percentages[m.userId] || '0');
+                  const pct = parseFloat(percentages[m.userId] || '0') || 0;
                   const calculatedShare = (numericAmount * pct) / 100;
                   return (
                     <View key={m.userId} style={styles.memberCheckRow}>
@@ -1704,7 +1742,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                             {m.userId === user?.uid ? `${m.userName} (You)` : m.userName}
                           </Text>
                           <Text style={styles.calcShareText}>
-                            {currencySymbol}{calculatedShare.toFixed(2)}
+                            {formatCurrency(calculatedShare, currencyCode)}
                           </Text>
                         </View>
                       </View>
@@ -1765,7 +1803,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                             {m.userId === user?.uid ? `${m.userName} (You)` : m.userName}
                           </Text>
                           <Text style={styles.calcShareText}>
-                            {currencySymbol}{calculatedShare.toFixed(2)}
+                            {formatCurrency(calculatedShare, currencyCode)}
                           </Text>
                         </View>
                       </View>
@@ -1822,8 +1860,10 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
 
                 {members.map((m) => {
                   const isMe = m.userId === user?.uid;
+                  const isIncluded = equalSplitsCount === 0 || Boolean(selectedMembers[m.userId]);
+                  const baseVal = isIncluded ? equalSharePerPerson : 0;
                   const adj = parseFloat(adjustments[m.userId] || '0') || 0;
-                  const share = Math.max(0, equalSharePerPerson + adj);
+                  const share = isIncluded ? Math.max(0, baseVal + adj) : 0;
                   return (
                     <View key={m.userId} style={styles.memberCheckRow}>
                       <View style={styles.memberCheckLeft}>
@@ -1833,13 +1873,18 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                             {isMe ? `${m.userName} (You)` : m.userName}
                           </Text>
                           <Text style={styles.calcShareText}>
-                            Base: {currencySymbol}{equalSharePerPerson.toFixed(2)}{' '}
-                            {adj !== 0 ? `(${adj > 0 ? '+' : ''}${currencySymbol}${adj.toFixed(2)})` : ''}
+                            {isIncluded
+                              ? `Base: ${formatCurrency(baseVal, currencyCode)}${
+                                  adj !== 0
+                                    ? ` (${adj > 0 ? '+' : '-'}${formatCurrency(Math.abs(adj), currencyCode)})`
+                                    : ''
+                                }`
+                              : 'Excluded'}
                           </Text>
                         </View>
                       </View>
                       <Text style={styles.memberShareAmount}>
-                        {currencySymbol}{share.toFixed(2)}
+                        {formatCurrency(share, currencyCode)}
                       </Text>
                     </View>
                   );
@@ -2015,7 +2060,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
             ) : (
               <Text style={styles.saveCtaBtnText}>
                 {isEditing ? 'Save changes' : 'Save expense'}
-                {numericAmount > 0 ? ` · ${currencySymbol}${numericAmount.toFixed(2)}` : ''}
+                {numericAmount > 0 ? ` · ${formatCurrency(numericAmount, currencyCode)}` : ''}
               </Text>
             )}
           </TouchableOpacity>
@@ -2299,7 +2344,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
           setItemizedTax(data.itemizedTax);
           setItemizedTip(data.itemizedTip);
           if (newTotalAmount !== undefined && newTotalAmount > 0) {
-            setAmount(newTotalAmount.toFixed(2));
+            setAmount(newTotalAmount.toFixed(getCurrencyDecimals(currencyCode)));
           }
         }}
       />

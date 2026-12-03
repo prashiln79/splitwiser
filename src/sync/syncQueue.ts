@@ -6,6 +6,7 @@ import { networkMonitor } from './networkMonitor';
 import { dispatchNotificationEvent } from '../services/notificationService';
 import { formatCurrency } from '../utils/currency';
 import { parseOptionalFirestoreDate } from '../utils/firestoreDate';
+import { shouldExecuteQueueItem } from './queuePolicy';
 
 function toFirestoreTimestamp(value: unknown): Timestamp | null {
   if (value === null || value === undefined) return null;
@@ -48,6 +49,7 @@ type QueueListener = (pendingCount: number) => void;
 
 class SyncQueue {
   private isProcessing = false;
+  private hasRecoveredStaleProcessing = false;
   private listeners: Set<QueueListener> = new Set();
   private scheduledTimer: any = null;
 
@@ -91,6 +93,69 @@ class SyncQueue {
   }
 
   /**
+   * Enqueues an operation into the durable SQLite queue using a caller-provided DB/tx handle.
+   * Does not schedule remote processing until caller commits and invokes `kick()`.
+   */
+  public async enqueueInTransaction(
+    database: Awaited<ReturnType<typeof getDatabase>>,
+    entityType: 'expense' | 'settlement' | 'group' | 'friendship' | 'user' | 'conversion' | 'budget',
+    entityId: string,
+    operation: QueueOperation,
+    payload: Record<string, any>
+  ): Promise<string> {
+    const id = Crypto.randomUUID();
+    const now = Date.now();
+
+    // If deleting an expense that was created offline and never yet attempted to upload,
+    // cancel its unsent CREATE/UPDATE mutations directly so no ghost expense/notification syncs.
+    if (entityType === 'expense' && operation === 'DELETE_EXPENSE') {
+      const unsentCreate = await database.getFirstAsync<{ id: string }>(
+        `SELECT id FROM sync_queue
+         WHERE entity_type = 'expense'
+           AND entity_id = ?
+           AND operation = 'CREATE_EXPENSE'
+           AND status = 'pending'
+           AND attempts = 0`,
+        [entityId]
+      );
+      if (unsentCreate) {
+        await database.runAsync(
+          `DELETE FROM sync_queue
+           WHERE entity_type = 'expense'
+             AND entity_id = ?
+             AND status = 'pending'
+             AND attempts = 0`,
+          [entityId]
+        );
+        await database.runAsync(
+          `UPDATE local_expenses SET sync_status = 'synced', updated_at = ? WHERE id = ?`,
+          [now, entityId]
+        );
+        return unsentCreate.id;
+      }
+    }
+
+    await database.runAsync(
+      `INSERT INTO sync_queue (
+        id, entity_type, entity_id, operation, payload_json, created_at, attempts, status
+      ) VALUES (?, ?, ?, ?, ?, ?, 0, 'pending')`,
+      [id, entityType, entityId, operation, JSON.stringify(payload), now]
+    );
+
+    return id;
+  }
+
+  /**
+   * Notifies queue listeners and kicks background processing if currently online.
+   */
+  public kick(): void {
+    this.notifyListeners();
+    if (networkMonitor.isCurrentlyOnline()) {
+      this.processQueue();
+    }
+  }
+
+  /**
    * Enqueues an operation into the durable SQLite queue.
    */
   public async enqueue(
@@ -100,23 +165,8 @@ class SyncQueue {
     payload: Record<string, any>
   ): Promise<string> {
     const database = await getDatabase();
-    const id = Crypto.randomUUID();
-    const now = Date.now();
-
-    await database.runAsync(
-      `INSERT INTO sync_queue (
-        id, entity_type, entity_id, operation, payload_json, created_at, attempts, status
-      ) VALUES (?, ?, ?, ?, ?, ?, 0, 'pending')`,
-      [id, entityType, entityId, operation, JSON.stringify(payload), now]
-    );
-
-    this.notifyListeners();
-
-    // Trigger processing if online
-    if (networkMonitor.isCurrentlyOnline()) {
-      this.processQueue();
-    }
-
+    const id = await this.enqueueInTransaction(database, entityType, entityId, operation, payload);
+    this.kick();
     return id;
   }
 
@@ -139,6 +189,14 @@ class SyncQueue {
     const database = await getDatabase();
 
     try {
+      // Recover any rows orphaned in 'processing' if the app closed mid-sync
+      if (!this.hasRecoveredStaleProcessing) {
+        await database.runAsync(
+          `UPDATE sync_queue SET status = 'pending' WHERE status = 'processing'`
+        );
+        this.hasRecoveredStaleProcessing = true;
+      }
+
       // Fetch pending items
       const items = await database.getAllAsync<QueueItem>(
         `SELECT * FROM sync_queue 
@@ -148,12 +206,12 @@ class SyncQueue {
       );
 
       const now = Date.now();
+      const blockedEntityKeys = new Set<string>();
 
       for (const item of items) {
-        // Exponential backoff check: base 1.5s, max 60s
-        const backoffMs = Math.min(1500 * Math.pow(2, item.attempts), 60000);
-        if (item.last_attempt_at && now - item.last_attempt_at < backoffMs) {
-          continue; // Wait until backoff duration has passed
+        const decision = shouldExecuteQueueItem(item, now, blockedEntityKeys);
+        if (!decision.execute) {
+          continue; // Preserve per-entity FIFO ordering while earlier op waits/fails
         }
 
         // Mark as processing
@@ -171,6 +229,7 @@ class SyncQueue {
           // Mark local item as synced
           await this.markEntitySynced(item.entity_type, item.entity_id);
         } catch (err: any) {
+          blockedEntityKeys.add(decision.entityKey);
           console.warn(`[SyncQueue] Failed item ${item.id} (${item.operation}):`, err?.message || err);
 
           const newAttempts = item.attempts + 1;

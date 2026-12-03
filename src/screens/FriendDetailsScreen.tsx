@@ -47,8 +47,11 @@ import {
   getCurrencySymbol,
   normalizeCurrencyCode,
   isValidFinancialAmount,
+  sanitizeCurrencyInput,
+  parseStrictFinancialAmount,
+  getDefaultCurrency,
 } from '../utils/currency';
-import { Expense, Settlement } from '../types';
+import { CurrencyBalance, Expense, Settlement } from '../types';
 import { shareService } from '../services/shareService';
 import { GroupDetailsSkeleton } from '../components/common/Skeleton';
 import { SettlementSuccessModal } from '../components/settlement/SettlementSuccessModal';
@@ -69,7 +72,14 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
   const [balanceData, setBalanceData] = useState<{
     netBalance: number;
     directBalance: number;
-    groups: Array<{ groupId: string; groupName: string; balance: number }>;
+    currencyBalances: CurrencyBalance[];
+    groups: Array<{
+      groupId: string;
+      groupName: string;
+      balance: number;
+      currency?: string;
+      currencyBalances: CurrencyBalance[];
+    }>;
     transactions: Array<{
       id: string;
       type: 'expense' | 'settlement';
@@ -86,6 +96,7 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
   }>({
     netBalance: 0,
     directBalance: 0,
+    currencyBalances: [],
     groups: [],
     transactions: [],
   });
@@ -95,6 +106,7 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
 
   // Settle Up Modal State
   const [settleModalVisible, setSettleModalVisible] = useState(false);
+  const [settleCurrency, setSettleCurrency] = useState<string>('INR');
   const [settleAmount, setSettleAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'bank' | 'other'>('upi');
   const [settleNote, setSettleNote] = useState('');
@@ -188,11 +200,16 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
     return balanceData.transactions.filter((t) => t.type === 'settlement');
   }, [balanceData.transactions, filterTab]);
 
-  const isSettled = Math.abs(balanceData.netBalance) < 0.01;
-  const friendOwesMe = balanceData.netBalance > 0.01;
-  const iOweFriend = balanceData.netBalance < -0.01;
+  const unsettledCurrencyBalances = balanceData.currencyBalances;
+  const isSettled = unsettledCurrencyBalances.length === 0;
+  const primaryCurrencyBalance = unsettledCurrencyBalances[0];
+  const friendOwesMe = Boolean(primaryCurrencyBalance && primaryCurrencyBalance.balance > 0);
+  const iOweFriend = Boolean(primaryCurrencyBalance && primaryCurrencyBalance.balance < 0);
 
   const activeCurrency = useMemo(() => {
+    if (unsettledCurrencyBalances.length > 0) {
+      return unsettledCurrencyBalances[0].currency;
+    }
     const currencies = Array.from(
       new Set(
         balanceData.transactions
@@ -201,16 +218,26 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
       )
     );
     return normalizeCurrencyCode(
-      currencies.length === 1 ? currencies[0] : user?.currency || 'INR'
+      currencies.length === 1 ? currencies[0] : user?.currency || getDefaultCurrency() || 'INR'
     );
-  }, [balanceData.transactions, user?.currency]);
+  }, [unsettledCurrencyBalances, balanceData.transactions, user?.currency]);
+
+  const activeSettleBalance = useMemo(() => {
+    const matched = unsettledCurrencyBalances.find((cb) => cb.currency === settleCurrency);
+    return matched || unsettledCurrencyBalances[0] || { currency: activeCurrency, balance: 0 };
+  }, [unsettledCurrencyBalances, settleCurrency, activeCurrency]);
 
   // Settle up modal open
   const openSettleModal = () => {
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-    const defaultAmount = Math.abs(balanceData.netBalance);
+    const initialTarget = unsettledCurrencyBalances[0] || {
+      currency: activeCurrency,
+      balance: Math.abs(balanceData.netBalance),
+    };
+    const defaultAmount = Math.abs(initialTarget.balance);
+    setSettleCurrency(initialTarget.currency);
     setSettleAmount(defaultAmount > 0 ? defaultAmount.toString() : '');
     setSettleNote('');
     setSettleModalVisible(true);
@@ -218,18 +245,18 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
 
   // Confirm settlement
   const isSubmittingSettleRef = useRef(false);
-  const executeFriendSettlement = async (numAmount: number) => {
+  const executeFriendSettlement = async (numAmount: number, targetCurrency: string, targetBalance: number) => {
     if (isSubmittingSettleRef.current || !user) return;
-    const settleCurrency = activeCurrency;
-    const roundedAmount = roundToCurrency(numAmount, settleCurrency);
+    const roundedAmount = roundToCurrency(numAmount, targetCurrency);
+    const senderOwesFriend = targetBalance < 0;
 
     isSubmittingSettleRef.current = true;
     setIsSubmittingSettle(true);
     try {
-      const fromUserId = iOweFriend ? user.uid : friendId;
-      const toUserId = iOweFriend ? friendId : user.uid;
-      const fromUserName = iOweFriend ? (user.name || 'You') : friendName;
-      const toUserName = iOweFriend ? friendName : (user.name || 'You');
+      const fromUserId = senderOwesFriend ? user.uid : friendId;
+      const toUserId = senderOwesFriend ? friendId : user.uid;
+      const fromUserName = senderOwesFriend ? (user.name || 'You') : friendName;
+      const toUserName = senderOwesFriend ? friendName : (user.name || 'You');
 
       const directGid = getDirectGroupId(user.uid, friendId);
       const noteText = `${paymentMethod.toUpperCase()}${settleNote.trim() ? ` · ${settleNote.trim()}` : ''}`;
@@ -241,7 +268,7 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
         fromUserName,
         toUserName,
         roundedAmount,
-        settleCurrency,
+        targetCurrency,
         noteText
       );
 
@@ -276,25 +303,26 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
       return;
     }
 
-    const numAmount = parseFloat(settleAmount);
-    const validation = isValidFinancialAmount(numAmount, activeCurrency);
+    const targetCurrency = activeSettleBalance.currency;
+    const validation = parseStrictFinancialAmount(settleAmount, targetCurrency);
     if (!validation.isValid) {
       Alert.alert('Invalid Amount', validation.errorMessage || 'Please enter a valid payment amount.');
       return;
     }
+    const numAmount = validation.value;
 
-    const remainingDebt = roundToCurrency(Math.abs(balanceData.netBalance), activeCurrency);
-    const minUnit = getCurrencyMinUnit(activeCurrency);
+    const remainingDebt = roundToCurrency(Math.abs(activeSettleBalance.balance), targetCurrency);
+    const minUnit = getCurrencyMinUnit(targetCurrency);
     if (remainingDebt > 0 && numAmount - remainingDebt >= minUnit) {
       Alert.alert(
         'Overpayment Warning',
-        `${formatCurrency(numAmount, activeCurrency)} is more than the remaining balance of ${formatCurrency(remainingDebt, activeCurrency)}. Record this overpayment anyway?`,
+        `${formatCurrency(numAmount, targetCurrency)} is more than the remaining balance of ${formatCurrency(remainingDebt, targetCurrency)}. Record this overpayment anyway?`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
             text: 'Record Payment',
             onPress: () => {
-              void executeFriendSettlement(numAmount);
+              void executeFriendSettlement(numAmount, targetCurrency, activeSettleBalance.balance);
             },
           },
         ]
@@ -302,7 +330,7 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
       return;
     }
 
-    await executeFriendSettlement(numAmount);
+    await executeFriendSettlement(numAmount, targetCurrency, activeSettleBalance.balance);
   };
 
   const handleRemoveFriend = () => {
@@ -383,19 +411,44 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
                 <CheckCircle2 size={16} color={colors.primary} style={{ marginRight: 6 }} />
                 <Text style={[styles.settledBadgeText, { color: colors.primary }]}>You are all settled up</Text>
               </View>
-            ) : friendOwesMe ? (
-              <View style={styles.balanceCol}>
-                <Text style={[styles.owesMeSubtitle, { color: colors.income }]}>{friendName} owes you</Text>
-                <Text style={[styles.owesMeMainAmount, { color: colors.income }]}>
-                  {formatCurrency(balanceData.netBalance, activeCurrency)}
-                </Text>
-              </View>
+            ) : unsettledCurrencyBalances.length === 1 ? (
+              friendOwesMe ? (
+                <View style={styles.balanceCol}>
+                  <Text style={[styles.owesMeSubtitle, { color: colors.income }]}>{friendName} owes you</Text>
+                  <Text style={[styles.owesMeMainAmount, { color: colors.income }]}>
+                    {formatCurrency(unsettledCurrencyBalances[0].balance, unsettledCurrencyBalances[0].currency)}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.balanceCol}>
+                  <Text style={[styles.youOweSubtitle, { color: colors.expense }]}>You owe {friendName}</Text>
+                  <Text style={[styles.youOweMainAmount, { color: colors.expense }]}>
+                    {formatCurrency(Math.abs(unsettledCurrencyBalances[0].balance), unsettledCurrencyBalances[0].currency)}
+                  </Text>
+                </View>
+              )
             ) : (
-              <View style={styles.balanceCol}>
-                <Text style={[styles.youOweSubtitle, { color: colors.expense }]}>You owe {friendName}</Text>
-                <Text style={[styles.youOweMainAmount, { color: colors.expense }]}>
-                  {formatCurrency(Math.abs(balanceData.netBalance), activeCurrency)}
+              <View style={[styles.balanceCol, { gap: 4 }]}>
+                <Text style={[styles.sectionTitle, { color: colors.textSecondary, fontSize: 13 }]}>
+                  Multi-currency balances
                 </Text>
+                {unsettledCurrencyBalances.map((cb) => {
+                  const owesMeCurr = cb.balance > 0;
+                  return (
+                    <Text
+                      key={cb.currency}
+                      style={{
+                        fontSize: 16,
+                        fontWeight: '700',
+                        color: owesMeCurr ? colors.income : colors.expense,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {owesMeCurr ? `${friendName} owes you ` : `You owe ${friendName} `}
+                      {formatCurrency(Math.abs(cb.balance), cb.currency)}
+                    </Text>
+                  );
+                })}
               </View>
             )}
 
@@ -446,8 +499,10 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
 
               <View style={[styles.groupsCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 {balanceData.groups.map((grp, index) => {
-                  const gSettled = Math.abs(grp.balance) < 0.01;
-                  const gOwesMe = grp.balance > 0.01;
+                  const grpCurrs = grp.currencyBalances || [];
+                  const gSettled = grpCurrs.length === 0;
+                  const gPrimary = grpCurrs[0];
+                  const gOwesMe = gPrimary ? gPrimary.balance > 0 : grp.balance > 0;
 
                   return (
                     <TouchableOpacity
@@ -474,6 +529,8 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
                         <Text style={[styles.groupSubText, { color: colors.textMuted }]}>
                           {gSettled
                             ? 'settled up'
+                            : grpCurrs.length > 1
+                            ? `${grpCurrs.length} currencies`
                             : gOwesMe
                             ? `${friendName} owes you`
                             : 'you owe'}
@@ -481,18 +538,23 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
                       </View>
 
                       <View style={styles.groupAmountCol}>
-                        <Text
-                          style={[
-                            styles.groupAmountText,
-                            gSettled
-                              ? { color: colors.textMuted }
-                              : gOwesMe
-                              ? { color: colors.income }
-                              : { color: colors.expense },
-                          ]}
-                        >
-                          {gSettled ? '₹0.00' : formatCurrency(Math.abs(grp.balance))}
-                        </Text>
+                        {gSettled ? (
+                          <Text style={[styles.groupAmountText, { color: colors.textMuted }]}>
+                            {formatCurrency(0, grp.currency || activeCurrency)}
+                          </Text>
+                        ) : (
+                          grpCurrs.map((cb) => (
+                            <Text
+                              key={cb.currency}
+                              style={[
+                                styles.groupAmountText,
+                                { color: cb.balance > 0 ? colors.income : colors.expense },
+                              ]}
+                            >
+                              {formatCurrency(Math.abs(cb.balance), cb.currency)}
+                            </Text>
+                          ))
+                        )}
                         <ArrowRight size={14} color={colors.textMuted} style={{ marginTop: 2 }} />
                       </View>
                     </TouchableOpacity>
@@ -647,25 +709,62 @@ export const FriendDetailsScreen = ({ route, navigation }: any) => {
               </TouchableOpacity>
             </View>
 
+            {unsettledCurrencyBalances.length > 1 && (
+              <View style={[styles.methodSelectorRow, { marginBottom: 10 }]}>
+                {unsettledCurrencyBalances.map((cb) => {
+                  const isSelected = cb.currency === activeSettleBalance.currency;
+                  return (
+                    <TouchableOpacity
+                      key={`settle-curr-${cb.currency}`}
+                      style={[
+                        styles.methodPill,
+                        { backgroundColor: isDark ? colors.surfaceSecondary : '#F3F4F6' },
+                        isSelected && [
+                          styles.methodPillActive,
+                          { borderColor: colors.primary, backgroundColor: isDark ? colors.surfaceSecondary : '#ECFDF5' },
+                        ],
+                      ]}
+                      onPress={() => {
+                        setSettleCurrency(cb.currency);
+                        setSettleAmount(Math.abs(cb.balance).toString());
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.methodPillText,
+                          { color: colors.textMuted },
+                          isSelected && [styles.methodPillTextActive, { color: colors.primary }],
+                        ]}
+                      >
+                        {cb.currency}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+
             <Text style={[styles.modalSubtitle, { color: colors.textMuted }]}>
-              {iOweFriend
-                ? `You owe ${friendName} ${formatCurrency(Math.abs(balanceData.netBalance), activeCurrency)}`
-                : friendOwesMe
-                ? `${friendName} owes you ${formatCurrency(balanceData.netBalance, activeCurrency)}`
+              {activeSettleBalance.balance < 0
+                ? `You owe ${friendName} ${formatCurrency(Math.abs(activeSettleBalance.balance), activeSettleBalance.currency)}`
+                : activeSettleBalance.balance > 0
+                ? `${friendName} owes you ${formatCurrency(activeSettleBalance.balance, activeSettleBalance.currency)}`
                 : `Currently settled up`}
             </Text>
 
             {/* Amount input */}
             <Text style={[styles.modalInputLabel, { color: colors.textPrimary }]}>
-              Payment Amount ({getCurrencySymbol(activeCurrency)})
+              Payment Amount ({getCurrencySymbol(activeSettleBalance.currency)})
             </Text>
             <TextInput
               style={[styles.modalAmountInput, { backgroundColor: colors.inputBackground, borderColor: colors.border, color: colors.textPrimary }]}
-              placeholder="0.00"
+              placeholder={getCurrencySymbol(activeSettleBalance.currency)}
               placeholderTextColor={colors.textMuted}
               keyboardType="decimal-pad"
               value={settleAmount}
-              onChangeText={setSettleAmount}
+              onChangeText={(text) =>
+                setSettleAmount(sanitizeCurrencyInput(text, activeSettleBalance.currency))
+              }
               autoFocus
             />
 

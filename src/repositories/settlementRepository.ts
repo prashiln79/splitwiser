@@ -3,9 +3,14 @@ import { getDatabase, runInTransaction } from '../db/sqlite';
 import { Settlement, SettlementStatus, SyncStatus } from '../types';
 import { syncQueue } from '../sync/syncQueue';
 import { dispatchNotificationEvent } from '../services/notificationService';
-import { formatCurrency, normalizeCurrencyCode, isValidFinancialAmount } from '../utils/currency';
-import { roundToCurrency } from '../utils/balanceCalculator';
+import { formatCurrency, normalizeCurrencyCode } from '../utils/currency';
 import { parseFirestoreDate } from '../utils/firestoreDate';
+import {
+  SettlementTargetValidationInput,
+  validateSettlementTargetAndAmount,
+} from '../utils/settlementValidation';
+
+export { SettlementTargetValidationInput, validateSettlementTargetAndAmount };
 
 export interface LocalSettlementRow {
   id: string;
@@ -43,7 +48,7 @@ function rowToSettlement(row: LocalSettlementRow): Settlement {
 }
 
 /**
- * Records a settlement locally with 'pending' status, enqueues it,
+ * Records a settlement locally with 'pending' status, enqueues it atomically,
  * and returns immediately without network lag.
  */
 export async function recordSettlementLocal(
@@ -56,20 +61,48 @@ export async function recordSettlementLocal(
   currency: string = 'INR',
   note?: string
 ): Promise<Settlement> {
-  if (!fromUserId || !toUserId) {
-    throw new Error('Both payer and recipient are required.');
-  }
-  if (fromUserId === toUserId) {
-    throw new Error('Payer and recipient cannot be the same member.');
-  }
-  const normCurrency = normalizeCurrencyCode(currency);
-  const roundedAmount = roundToCurrency(amount, normCurrency);
-  const amountValidation = isValidFinancialAmount(roundedAmount, normCurrency);
-  if (!amountValidation.isValid) {
-    throw new Error(amountValidation.errorMessage || 'Invalid settlement amount.');
+  const database = await getDatabase();
+
+  let isPersonalGroup = false;
+  let rosterIds: string[] = [];
+  try {
+    const groupRow = await database.getFirstAsync<{
+      is_personal: number;
+      group_type: string | null;
+      member_ids_json: string | null;
+    }>(
+      `SELECT is_personal, group_type, member_ids_json FROM local_groups WHERE id = ?`,
+      [groupId]
+    );
+    if (groupRow) {
+      isPersonalGroup = Boolean(groupRow.is_personal === 1 || groupRow.group_type === 'personal');
+      const parsedIds: string[] = JSON.parse(groupRow.member_ids_json || '[]');
+      if (Array.isArray(parsedIds)) rosterIds.push(...parsedIds);
+    }
+    const memberRows = await database.getAllAsync<{ user_id: string }>(
+      `SELECT user_id FROM local_group_members WHERE group_id = ?`,
+      [groupId]
+    );
+    for (const r of memberRows) {
+      if (r.user_id && !rosterIds.includes(r.user_id)) rosterIds.push(r.user_id);
+    }
+  } catch {}
+
+  const guard = validateSettlementTargetAndAmount({
+    groupId,
+    fromUserId,
+    toUserId,
+    amount,
+    currency,
+    isPersonalGroup,
+    groupMemberIds: rosterIds,
+  });
+  if (!guard.isValid) {
+    throw new Error(guard.errorMessage || 'Invalid settlement.');
   }
 
-  const database = await getDatabase();
+  const normCurrency = guard.normalizedCurrency;
+  const roundedAmount = guard.roundedAmount;
   const id = Crypto.randomUUID();
   const now = Date.now();
 
@@ -89,38 +122,41 @@ export async function recordSettlementLocal(
     isDeleted: false,
   };
 
-  await database.runAsync(
-    `INSERT INTO local_settlements (
-      id, group_id, from_user_id, to_user_id, from_user_name, to_user_name, amount, currency, status, note, created_at, updated_at, sync_status, is_deleted
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, 'pending', 0)`,
-    [
+  await runInTransaction(async (txDb) => {
+    await txDb.runAsync(
+      `INSERT INTO local_settlements (
+        id, group_id, from_user_id, to_user_id, from_user_name, to_user_name, amount, currency, status, note, created_at, updated_at, sync_status, is_deleted
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, 'pending', 0)`,
+      [
+        id,
+        groupId,
+        fromUserId,
+        toUserId,
+        fromUserName,
+        toUserName,
+        roundedAmount,
+        normCurrency,
+        note ?? null,
+        now,
+        now,
+      ]
+    );
+
+    await syncQueue.enqueueInTransaction(txDb, 'settlement', id, 'RECORD_SETTLEMENT', {
       id,
       groupId,
       fromUserId,
       toUserId,
       fromUserName,
       toUserName,
-      roundedAmount,
-      normCurrency,
-      note ?? null,
-      now,
-      now,
-    ]
-  );
-
-  await syncQueue.enqueue('settlement', id, 'RECORD_SETTLEMENT', {
-    id,
-    groupId,
-    fromUserId,
-    toUserId,
-    fromUserName,
-    toUserName,
-    amount: roundedAmount,
-    currency: normCurrency,
-    status: 'completed',
-    note: note ?? null,
-    createdAt: now,
+      amount: roundedAmount,
+      currency: normCurrency,
+      status: 'completed',
+      note: note ?? null,
+      createdAt: now,
+    });
   });
+  syncQueue.kick();
 
   // Dispatch in-app notification to payee
   try {
