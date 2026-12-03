@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -13,8 +13,10 @@ import {
   View,
 } from 'react-native';
 import {
+  AlertCircle,
   ArrowLeft,
   Camera,
+  Clock,
   Gem,
   ImagePlus,
   Pencil,
@@ -26,24 +28,35 @@ import {
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme, ThemeColors } from '../../theme';
-import { Expense, Group } from '../../types';
+import { Expense, ExpenseComment, Group, SyncStatus } from '../../types';
 import { formatCurrency } from '../../utils/currency';
 import { parseExpensePayers } from '../../utils/balanceCalculator';
 import { shareService } from '../../services/shareService';
 import { deleteExpenseLocal } from '../../repositories/expenseRepository';
 import {
   addExpenseCommentLocal,
+  deleteExpenseCommentLocal,
   getExpenseCommentsLocal,
 } from '../../repositories/commentRepository';
+import { syncService } from '../../sync/syncService';
+import { syncQueue } from '../../sync/syncQueue';
+import {
+  canUserDeleteExpenseComment,
+  canUserPostExpenseComment,
+  MAX_COMMENT_LENGTH,
+  resolveCommentAuthorName,
+} from '../../utils/commentUtils';
 import { detectCategory, CategoryIcon } from '../common/CategoryIcon';
 import { MemberAvatar } from '../common/MemberAvatar';
 import { ConfirmationDialog } from '../common/ConfirmationDialog';
 
 interface CommentViewItem {
   id: string;
+  userId: string;
   author: string;
   text: string;
   time: string;
+  syncStatus?: SyncStatus;
 }
 
 interface ExpenseDetailModalProps {
@@ -60,6 +73,38 @@ interface ExpenseDetailModalProps {
   onEdit: (expense: Expense) => void;
   onDeleted: () => Promise<void> | void;
   onViewCharts: () => void;
+  onCommentChanged?: () => Promise<void> | void;
+}
+
+function mapCommentsToViewItems(
+  comments: ExpenseComment[],
+  currentUserId: string,
+  currentUserName: string,
+  getMemberName: (uid: string) => string
+): CommentViewItem[] {
+  return comments.map((c) => {
+    const isMine = Boolean(currentUserId && c.userId === currentUserId);
+    const resolvedFromGroup = c.userId ? getMemberName(c.userId) : '';
+    const author = isMine
+      ? currentUserName && currentUserName !== 'You'
+        ? currentUserName
+        : 'You'
+      : resolvedFromGroup && resolvedFromGroup !== 'Member'
+      ? resolvedFromGroup
+      : resolveCommentAuthorName(c.userName);
+
+    return {
+      id: c.id,
+      userId: c.userId,
+      author,
+      text: c.text,
+      time: c.createdAt.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      syncStatus: c.syncStatus,
+    };
+  });
 }
 
 export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = React.memo(
@@ -77,15 +122,20 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = React.memo(
     onEdit,
     onDeleted,
     onViewCharts,
+    onCommentChanged,
   }) => {
     const { colors, isDark } = useAppTheme();
     const insets = useSafeAreaInsets();
     const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+    const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
     const [commentText, setCommentText] = useState('');
     const [expenseComments, setExpenseComments] = useState<
       Record<string, CommentViewItem[]>
     >({});
+    const [isSubmittingComment, setIsSubmittingComment] = useState(false);
+    const [commentToDelete, setCommentToDelete] = useState<CommentViewItem | null>(null);
+    const [isDeletingComment, setIsDeletingComment] = useState(false);
     const [isDeletingExpense, setIsDeletingExpense] = useState(false);
     const [confirmDeleteVisible, setConfirmDeleteVisible] = useState(false);
     const [viewReceiptVisible, setViewReceiptVisible] = useState(false);
@@ -101,43 +151,80 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = React.memo(
       return tag ? tag.replace(/^receipt:/, '') : null;
     }, [expense]);
 
-    // Defer local SQLite comments read until modal slide transition starts
+    const resolvedGroupId = group?.id || expense?.groupId || groupId;
+    const isPersonalGroup = Boolean(group?.isPersonal || group?.type === 'personal');
+
+    const commentPostAccess = useMemo(
+      () =>
+        canUserPostExpenseComment({
+          actorUserId: currentUserId,
+          group,
+          expense,
+        }),
+      [currentUserId, group, expense]
+    );
+
+    const loadCommentsForTarget = useCallback(
+      async (targetId: string) => {
+        const comments = await getExpenseCommentsLocal(targetId, {
+          viewerUserId: currentUserId,
+        });
+        setExpenseComments((prev) => ({
+          ...prev,
+          [targetId]: mapCommentsToViewItems(
+            comments,
+            currentUserId,
+            currentUserName,
+            getMemberName
+          ),
+        }));
+      },
+      [currentUserId, currentUserName, getMemberName]
+    );
+
+    // Load local SQLite comments & subscribe to live Firestore + SyncQueue updates while modal is open
     useEffect(() => {
       if (!expense?.id) return;
       let cancelled = false;
       const targetId = expense.id;
+
       const rafId = requestAnimationFrame(() => {
         if (cancelled) return;
-        getExpenseCommentsLocal(targetId)
-          .then((comments) => {
-            if (cancelled) return;
-            setExpenseComments((prev) => ({
-              ...prev,
-              [targetId]: comments.map((c) => ({
-                id: c.id,
-                author: c.userName,
-                text: c.text,
-                time: c.createdAt.toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                }),
-              })),
-            }));
-          })
-          .catch((err) =>
-            console.warn('[ExpenseDetailModal] load comments failed:', err)
-          );
+        loadCommentsForTarget(targetId).catch((err) =>
+          console.warn('[ExpenseDetailModal] load comments failed:', err)
+        );
       });
+
+      const unsubRemoteComments = resolvedGroupId
+        ? syncService.subscribeToExpenseComments(resolvedGroupId, targetId, () => {
+            if (!cancelled) {
+              loadCommentsForTarget(targetId).catch(() => {});
+            }
+          })
+        : () => {};
+
+      const unsubQueue = syncQueue.subscribe(
+        () => {
+          if (!cancelled) {
+            loadCommentsForTarget(targetId).catch(() => {});
+          }
+        },
+        { emitInitial: false }
+      );
+
       return () => {
         cancelled = true;
         cancelAnimationFrame(rafId);
+        unsubRemoteComments();
+        unsubQueue();
       };
-    }, [expense?.id]);
+    }, [expense?.id, resolvedGroupId, loadCommentsForTarget]);
 
     // Reset sub-modals and draft comment when switching or closing expense
     useEffect(() => {
       setViewReceiptVisible(false);
       setConfirmDeleteVisible(false);
+      setCommentToDelete(null);
       setCommentText('');
     }, [expense?.id]);
 
@@ -209,37 +296,67 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = React.memo(
     }, [expense, expenses]);
 
     const handleAddComment = useCallback(async () => {
-      if (!commentText.trim() || !expense) return;
-      const author = currentUserName || 'You';
       const trimmed = commentText.trim();
+      if (!trimmed || !expense || isSubmittingComment) return;
+      if (!commentPostAccess.allowed) {
+        Alert.alert('Cannot Comment', commentPostAccess.reason || 'Permission denied.');
+        return;
+      }
+
+      setIsSubmittingComment(true);
       try {
-        const saved = await addExpenseCommentLocal(
+        await addExpenseCommentLocal(
           expense.id,
-          currentUserId || 'guest',
-          author,
-          trimmed
+          currentUserId,
+          currentUserName || 'You',
+          trimmed,
+          { groupId: resolvedGroupId }
         );
-        const newComment: CommentViewItem = {
-          id: saved.id,
-          author: saved.userName,
-          text: saved.text,
-          time: saved.createdAt.toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
-        };
-        setExpenseComments((prev) => ({
-          ...prev,
-          [expense.id]: [...(prev[expense.id] || []), newComment],
-        }));
+        await loadCommentsForTarget(expense.id);
         setCommentText('');
+        onCommentChanged?.();
+        requestAnimationFrame(() => {
+          scrollViewRef.current?.scrollToEnd({ animated: true });
+        });
         if (Platform.OS !== 'web') {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         }
-      } catch (err) {
+      } catch (err: any) {
         console.warn('[ExpenseDetailModal] save comment failed:', err);
+        Alert.alert('Comment Failed', err?.message || 'Unable to save comment.');
+      } finally {
+        setIsSubmittingComment(false);
       }
-    }, [commentText, expense, currentUserId, currentUserName]);
+    }, [
+      commentText,
+      expense,
+      isSubmittingComment,
+      commentPostAccess,
+      currentUserId,
+      currentUserName,
+      resolvedGroupId,
+      loadCommentsForTarget,
+      onCommentChanged,
+    ]);
+
+    const handleConfirmDeleteComment = useCallback(async () => {
+      if (!commentToDelete || !expense) return;
+      setIsDeletingComment(true);
+      try {
+        await deleteExpenseCommentLocal(commentToDelete.id, currentUserId);
+        await loadCommentsForTarget(expense.id);
+        onCommentChanged?.();
+        setCommentToDelete(null);
+        if (Platform.OS !== 'web') {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
+      } catch (err: any) {
+        console.warn('[ExpenseDetailModal] delete comment failed:', err);
+        Alert.alert('Unable to Delete', err?.message || 'Failed to delete comment.');
+      } finally {
+        setIsDeletingComment(false);
+      }
+    }, [commentToDelete, expense, currentUserId, loadCommentsForTarget, onCommentChanged]);
 
     const handleShareExpense = useCallback(async () => {
       if (!expense || !group) return;
@@ -425,6 +542,7 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = React.memo(
             </View>
 
             <ScrollView
+              ref={scrollViewRef}
               style={{ flex: 1 }}
               contentContainerStyle={[
                 styles.expDetailScrollContent,
@@ -656,59 +774,126 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = React.memo(
               </View>
 
               {/* Comments Display */}
-              {commentsForExpense && commentsForExpense.length > 0 && (
-                <View
+              <View
+                style={[
+                  styles.commentsListSection,
+                  { borderTopColor: colors.border },
+                ]}
+              >
+                <Text
                   style={[
-                    styles.commentsListSection,
-                    { borderTopColor: colors.border },
+                    styles.commentsSectionHeader,
+                    { color: colors.textPrimary },
                   ]}
                 >
+                  {isPersonalGroup ? 'Notes' : 'Comments'}
+                  {commentsForExpense && commentsForExpense.length > 0
+                    ? ` (${commentsForExpense.length})`
+                    : ''}
+                </Text>
+
+                {!commentsForExpense || commentsForExpense.length === 0 ? (
                   <Text
                     style={[
-                      styles.commentsSectionHeader,
-                      { color: colors.textPrimary },
+                      styles.commentsEmptyText,
+                      { color: colors.textMuted },
                     ]}
                   >
-                    Comments
+                    {isPersonalGroup
+                      ? 'No notes yet. Notes on personal expenses stay private to you.'
+                      : 'No comments yet. Start a conversation with group members.'}
                   </Text>
-                  {commentsForExpense.map((c) => (
-                    <View
-                      key={c.id}
-                      style={[
-                        styles.commentItem,
-                        {
-                          backgroundColor: colors.surfaceSecondary,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <View style={styles.commentHeaderRow}>
+                ) : (
+                  commentsForExpense.map((c) => {
+                    const canDelete = canUserDeleteExpenseComment(
+                      { userId: c.userId, isDeleted: false },
+                      currentUserId
+                    ).allowed;
+                    return (
+                      <View
+                        key={c.id}
+                        style={[
+                          styles.commentItem,
+                          {
+                            backgroundColor: colors.surfaceSecondary,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <View style={styles.commentHeaderRow}>
+                          <Text
+                            style={[
+                              styles.commentAuthor,
+                              { color: colors.textPrimary },
+                            ]}
+                          >
+                            {c.author}
+                          </Text>
+                          <View style={styles.commentMetaRight}>
+                            {c.syncStatus === 'pending' && (
+                              <View style={styles.commentSyncBadge}>
+                                <Clock size={11} color={colors.textMuted} />
+                                <Text
+                                  style={[
+                                    styles.commentSyncText,
+                                    { color: colors.textMuted },
+                                  ]}
+                                >
+                                  Pending
+                                </Text>
+                              </View>
+                            )}
+                            {c.syncStatus === 'failed' && (
+                              <View style={styles.commentSyncBadge}>
+                                <AlertCircle size={11} color={colors.expense} />
+                                <Text
+                                  style={[
+                                    styles.commentSyncText,
+                                    { color: colors.expense },
+                                  ]}
+                                >
+                                  Sync failed
+                                </Text>
+                              </View>
+                            )}
+                            <Text
+                              style={[
+                                styles.commentTime,
+                                { color: colors.textMuted },
+                              ]}
+                            >
+                              {c.time}
+                            </Text>
+                            {canDelete && (
+                              <TouchableOpacity
+                                onPress={() => setCommentToDelete(c)}
+                                style={styles.commentDeleteBtn}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Delete comment"
+                              >
+                                <Trash2
+                                  size={13}
+                                  color={colors.textMuted}
+                                  strokeWidth={2}
+                                />
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                        </View>
                         <Text
                           style={[
-                            styles.commentAuthor,
+                            styles.commentText,
                             { color: colors.textPrimary },
                           ]}
                         >
-                          {c.author}
-                        </Text>
-                        <Text
-                          style={[styles.commentTime, { color: colors.textMuted }]}
-                        >
-                          {c.time}
+                          {c.text}
                         </Text>
                       </View>
-                      <Text
-                        style={[
-                          styles.commentText,
-                          { color: colors.textPrimary },
-                        ]}
-                      >
-                        {c.text}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              )}
+                    );
+                  })
+                )}
+              </View>
             </ScrollView>
 
             {/* Bottom Add Comment Bar */}
@@ -732,27 +917,47 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = React.memo(
                   {
                     backgroundColor: colors.inputBackground,
                     borderColor: colors.border,
+                    opacity: commentPostAccess.allowed ? 1 : 0.65,
                   },
                 ]}
               >
                 <TextInput
                   style={[styles.commentInput, { color: colors.textPrimary }]}
-                  placeholder="Add a comment"
+                  placeholder={
+                    commentPostAccess.allowed
+                      ? isPersonalGroup
+                        ? 'Add a private note'
+                        : 'Add a comment'
+                      : commentPostAccess.reason || 'Comments disabled'
+                  }
                   placeholderTextColor={colors.textMuted}
                   value={commentText}
                   onChangeText={setCommentText}
                   onSubmitEditing={handleAddComment}
+                  editable={commentPostAccess.allowed && !isSubmittingComment}
+                  maxLength={MAX_COMMENT_LENGTH}
+                  returnKeyType="send"
                 />
                 <TouchableOpacity
                   onPress={handleAddComment}
                   style={styles.commentSendBtn}
                   activeOpacity={0.7}
-                  disabled={!commentText.trim()}
+                  disabled={
+                    !commentText.trim() ||
+                    isSubmittingComment ||
+                    !commentPostAccess.allowed
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Send comment"
                 >
                   <SendHorizontal
                     size={20}
                     color={
-                      commentText.trim() ? colors.primary : colors.textMuted
+                      commentText.trim() &&
+                      !isSubmittingComment &&
+                      commentPostAccess.allowed
+                        ? colors.primary
+                        : colors.textMuted
                     }
                     strokeWidth={2.2}
                   />
@@ -818,6 +1023,18 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = React.memo(
           confirmLabel="Delete"
           isDestructive
           isLoading={isDeletingExpense}
+          icon="trash"
+        />
+
+        <ConfirmationDialog
+          visible={!!commentToDelete}
+          onDismiss={() => setCommentToDelete(null)}
+          onConfirm={handleConfirmDeleteComment}
+          title="Delete Comment?"
+          message="This comment will be removed for everyone in the group."
+          confirmLabel="Delete"
+          isDestructive
+          isLoading={isDeletingComment}
           icon="trash"
         />
       </>
@@ -1061,6 +1278,11 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       color: colors.textPrimary,
       marginBottom: 10,
     },
+    commentsEmptyText: {
+      fontSize: 13,
+      color: colors.textMuted,
+      marginBottom: 8,
+    },
     commentItem: {
       backgroundColor: isDark ? colors.surfaceSecondary : '#F9FAFB',
       borderRadius: 12,
@@ -1072,7 +1294,25 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
     commentHeaderRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
+      alignItems: 'center',
       marginBottom: 3,
+    },
+    commentMetaRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    commentSyncBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+    },
+    commentSyncText: {
+      fontSize: 10,
+      fontWeight: '600',
+    },
+    commentDeleteBtn: {
+      padding: 2,
     },
     commentAuthor: {
       fontSize: 12,

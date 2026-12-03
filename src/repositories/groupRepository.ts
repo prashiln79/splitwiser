@@ -415,13 +415,19 @@ export async function deleteGroupLocal(groupId: string): Promise<void> {
     [now, groupId]
   );
 
-  // 5. Remove cached members
+  // 5. Clean up cached comments belonging to this group
+  await database.runAsync(
+    `UPDATE local_expense_comments SET is_deleted = 1, sync_status = 'synced', updated_at = ? WHERE group_id = ?`,
+    [now, groupId]
+  );
+
+  // 6. Remove cached members
   await database.runAsync(
     `DELETE FROM local_group_members WHERE group_id = ?`,
     [groupId]
   );
 
-  // 5. Enqueue remote deletion
+  // 7. Enqueue remote deletion
   await syncQueue.enqueue('group', groupId, 'DELETE_GROUP', {
     groupId,
   });

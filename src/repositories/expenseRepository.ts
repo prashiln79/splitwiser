@@ -390,6 +390,26 @@ export async function deleteExpenseLocal(groupId: string, expenseId: string): Pr
       [now, expenseId]
     );
 
+    // Cascade-hide local comments on this deleted expense and cancel unsent comment mutations
+    await txDb.runAsync(
+      `UPDATE local_expense_comments
+       SET is_deleted = 1, sync_status = 'synced', updated_at = ?
+       WHERE expense_id = ? AND is_deleted = 0`,
+      [now, expenseId]
+    );
+    const pendingCommentQueue = await txDb.getAllAsync<{ id: string; payload_json: string }>(
+      `SELECT id, payload_json FROM sync_queue
+       WHERE entity_type = 'comment' AND status = 'pending' AND attempts = 0`
+    );
+    for (const qRow of pendingCommentQueue) {
+      try {
+        const parsed = JSON.parse(qRow.payload_json);
+        if (parsed?.expenseId === expenseId) {
+          await txDb.runAsync(`DELETE FROM sync_queue WHERE id = ?`, [qRow.id]);
+        }
+      } catch {}
+    }
+
     await syncQueue.enqueueInTransaction(txDb, 'expense', expenseId, 'DELETE_EXPENSE', {
       id: expenseId,
       groupId,

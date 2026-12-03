@@ -17,6 +17,8 @@ export const APP_LIMITS = {
     MIN_DESCRIPTION_LENGTH: 1,
     /** Maximum length for optional expense notes */
     MAX_NOTES_LENGTH: 1000,
+    /** Maximum length for an expense comment */
+    MAX_COMMENT_LENGTH: 1000,
     /** Maximum number of tags allowed per expense */
     MAX_TAGS_COUNT: 20,
     /** Maximum length for an individual tag */

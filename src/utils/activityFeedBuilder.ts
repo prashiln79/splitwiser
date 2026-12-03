@@ -1,6 +1,7 @@
 import {
   CurrencyConversionRecord,
   Expense,
+  ExpenseComment,
   Group,
   GroupActivity,
   InAppNotification,
@@ -12,6 +13,7 @@ import {
   getUserNetImpactInExpense,
   parseExpensePayers,
 } from './balanceCalculator';
+import { buildCommentActivityPreview, resolveCommentAuthorName } from './commentUtils';
 
 export type ActivityFilterCategory = 'all' | 'expenses' | 'settlements' | 'events' | 'deleted';
 
@@ -19,6 +21,7 @@ export type ActivitySourceKind =
   | 'expense'
   | 'settlement'
   | 'conversion'
+  | 'comment'
   | 'group_activity'
   | 'notification';
 
@@ -26,6 +29,7 @@ export type ActivityEventKind =
   | 'expense_transaction'
   | 'expense_updated'
   | 'expense_deleted'
+  | 'expense_comment'
   | 'settlement_recorded'
   | 'conversion_recorded'
   | 'group_event'
@@ -72,6 +76,12 @@ export interface BuildActivityTimelineInput {
   expenses?: (Expense & { groupName?: string; isPersonal?: boolean })[];
   settlements?: (Settlement & { groupName?: string })[];
   conversions?: (CurrencyConversionRecord & { groupName?: string })[];
+  comments?: (ExpenseComment & {
+    groupId?: string;
+    groupName?: string;
+    expenseDescription?: string;
+    isPersonal?: boolean;
+  })[];
   groupActivities?: GroupActivity[];
   notifications?: InAppNotification[];
   groupsById?: Map<string, Pick<Group, 'id' | 'name' | 'type' | 'isPersonal'>>;
@@ -145,7 +155,7 @@ function buildNotificationSubtitle(
       };
     case 'expense_comment':
       return {
-        eventKind: 'group_event',
+        eventKind: 'expense_comment',
         title: desc ? `Comment on "${desc}"` : 'Expense comment',
         subtitle: `${grpPrefix}${actor}${notif.params?.note ? `: "${notif.params.note}"` : ' commented'}`,
         badgeLabel: 'Comment',
@@ -189,6 +199,7 @@ export function buildActivityTimeline(input: BuildActivityTimelineInput): Activi
     expenses = [],
     settlements = [],
     conversions = [],
+    comments = [],
     groupActivities = [],
     notifications = [],
     groupsById,
@@ -199,6 +210,12 @@ export function buildActivityTimeline(input: BuildActivityTimelineInput): Activi
   const activeExpenseIds = new Set<string>();
   const deletedExpenseIds = new Set<string>();
   const activeSettlementIds = new Set<string>();
+  const activeCommentIds = new Set<string>();
+  const activeCommentFingerprints = new Set<string>();
+  const expensesById = new Map<string, Expense & { groupName?: string; isPersonal?: boolean }>();
+  for (const exp of expenses) {
+    expensesById.set(exp.id, exp);
+  }
 
   // 1. Expenses (active transactions + locally persisted soft-deleted rows)
   for (const exp of expenses) {
@@ -391,6 +408,51 @@ export function buildActivityTimeline(input: BuildActivityTimelineInput): Activi
     });
   }
 
+  // 4b. Synced & Local Expense Comments
+  for (const c of comments) {
+    if (c.isDeleted) continue;
+    const linkedExp = expensesById.get(c.expenseId);
+    if (linkedExp?.isDeleted) continue;
+
+    const resolvedGroupId = c.groupId || linkedExp?.groupId;
+    const grp = resolvedGroupId ? groupsById?.get(resolvedGroupId) : undefined;
+    const groupName = c.groupName || grp?.name || 'Group';
+    const isPersonal = Boolean(
+      c.isPersonal || linkedExp?.isPersonal || grp?.isPersonal || grp?.type === 'personal'
+    );
+    const expDesc = c.expenseDescription || linkedExp?.description || '';
+    const actor = resolveActorName(
+      c.userId,
+      currentUserId,
+      memberNameMap,
+      resolveCommentAuthorName(c.userName)
+    );
+    const preview = buildCommentActivityPreview(c.text);
+    const ts = toTimestampMs(c.createdAt);
+
+    activeCommentIds.add(c.id);
+    activeCommentFingerprints.add(`${c.expenseId}:${c.userId}:${preview}`);
+
+    entries.push({
+      id: `cmt_${c.id}`,
+      eventKind: 'expense_comment',
+      sourceKind: 'comment',
+      isPersistedEvent: true,
+      title: expDesc ? `Comment on "${expDesc}"` : 'Expense comment',
+      subtitle: `${isPersonal ? 'Personal' : groupName} · ${actor}: "${preview}"`,
+      badgeLabel: isPersonal ? 'Note' : 'Comment',
+      groupId: resolvedGroupId,
+      groupName,
+      isPersonal,
+      timestampMs: ts,
+      actorName: actor,
+      syncStatus: c.syncStatus,
+      expenseId: c.expenseId,
+      expense: linkedExp && !linkedExp.isDeleted ? linkedExp : undefined,
+      searchableText: `${c.text} ${expDesc} ${groupName} ${actor} comment`.toLowerCase(),
+    });
+  }
+
   // 5. Persisted In-App Notifications (only events not duplicated by SQLite rows)
   for (const notif of notifications) {
     if (notif.type === 'expense_created' && notif.expenseId && activeExpenseIds.has(notif.expenseId)) {
@@ -402,6 +464,14 @@ export function buildActivityTimeline(input: BuildActivityTimelineInput): Activi
     if (notif.type === 'expense_deleted' && notif.expenseId && deletedExpenseIds.has(notif.expenseId)) {
       continue;
     }
+    if (notif.type === 'expense_comment') {
+      const commentId = notif.params?.commentId;
+      const preview = buildCommentActivityPreview(notif.params?.note || '');
+      const fp = `${notif.expenseId || ''}:${notif.actorId}:${preview}`;
+      if ((commentId && activeCommentIds.has(commentId)) || activeCommentFingerprints.has(fp)) {
+        continue;
+      }
+    }
 
     const grp = notif.groupId ? groupsById?.get(notif.groupId) : undefined;
     const groupName = notif.groupName || grp?.name;
@@ -409,6 +479,7 @@ export function buildActivityTimeline(input: BuildActivityTimelineInput): Activi
     const resolved = buildNotificationSubtitle(notif, actor, groupName);
     if (!resolved) continue;
 
+    const linkedExp = notif.expenseId ? expensesById.get(notif.expenseId) : undefined;
     const ts = toTimestampMs(notif.createdAt);
     entries.push({
       id: `notif_${notif.id}`,
@@ -424,6 +495,7 @@ export function buildActivityTimeline(input: BuildActivityTimelineInput): Activi
       currency: notif.params?.currency ? normalizeCurrencyCode(notif.params.currency) : undefined,
       actorName: actor,
       expenseId: notif.expenseId,
+      expense: linkedExp && !linkedExp.isDeleted ? linkedExp : undefined,
       searchableText: `${resolved.title} ${resolved.subtitle} ${groupName || ''} ${actor}`.toLowerCase(),
     });
   }
@@ -461,7 +533,8 @@ export function filterActivityTimeline(
         item.eventKind !== 'member_event' &&
         item.eventKind !== 'budget_event' &&
         item.eventKind !== 'reminder' &&
-        item.eventKind !== 'expense_updated'
+        item.eventKind !== 'expense_updated' &&
+        item.eventKind !== 'expense_comment'
       ) {
         return false;
       }

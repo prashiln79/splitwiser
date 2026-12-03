@@ -118,8 +118,9 @@ import { useIsFocused } from '@react-navigation/native';
 const EMPTY_EXPENSE_LIST: any[] = [];
 
 export const GroupDetailsScreen = ({ route, navigation }: any) => {
-  const { groupId, groupName: initialGroupName, initialExpenseId } = route?.params || {};
-  const consumedInitialExpenseRef = useRef(false);
+  const { groupId, groupName: initialGroupName, initialExpenseId, highlightExpenseId } = route?.params || {};
+  const targetInitialExpenseId = initialExpenseId || highlightExpenseId;
+  const consumedInitialExpenseRef = useRef<string | null>(null);
   const { user } = useAuth();
   const { colors, isDark } = useAppTheme();
   const insets = useSafeAreaInsets();
@@ -276,10 +277,15 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           dataSigRef.current.expenses = expSig;
           setExpenses(localExp);
         }
-        if (initialExpenseId && !consumedInitialExpenseRef.current) {
-          const targetExp = localExp.find((e) => e.id === initialExpenseId);
+        setSelectedExpense((prev) => {
+          if (!prev) return null;
+          const updated = localExp.find((e) => e.id === prev.id);
+          return updated || prev;
+        });
+        if (targetInitialExpenseId && consumedInitialExpenseRef.current !== targetInitialExpenseId) {
+          const targetExp = localExp.find((e) => e.id === targetInitialExpenseId);
           if (targetExp) {
-            consumedInitialExpenseRef.current = true;
+            consumedInitialExpenseRef.current = targetInitialExpenseId;
             setSelectedExpense(targetExp);
           }
         }
@@ -315,7 +321,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         loadLocalData();
       }
     }
-  }, [groupId, user, initialExpenseId]);
+  }, [groupId, user, targetInitialExpenseId]);
 
   // Load group details & members from remote in background
   const fetchGroupData = async () => {

@@ -180,6 +180,19 @@ export interface ExpenseCreateInput {
   createdAt?: Date | number;
 }
 
+export interface ExpenseComment {
+  id: string;
+  expenseId: string;
+  groupId?: string;
+  userId: string;
+  userName: string;
+  text: string;
+  createdAt: Date;
+  updatedAt?: Date;
+  syncStatus?: SyncStatus;
+  isDeleted?: boolean;
+}
+
 // ─── Settlement ───────────────────────────────────────────────────────────────
 export type SettlementStatus = 'pending' | 'completed';
 

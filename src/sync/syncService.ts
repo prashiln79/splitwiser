@@ -15,7 +15,8 @@ import { upsertRemoteExpenses } from '../repositories/expenseRepository';
 import { upsertRemoteSettlements } from '../repositories/settlementRepository';
 import { upsertRemoteGroups, upsertRemoteMembers } from '../repositories/groupRepository';
 import { upsertRemoteBudgets } from '../repositories/budgetRepository';
-import { Expense, Settlement, Group, GroupMember, GroupBudget } from '../types';
+import { upsertRemoteComments } from '../repositories/commentRepository';
+import { Expense, Settlement, Group, GroupMember, GroupBudget, ExpenseComment } from '../types';
 import { normalizeCurrencyCode } from '../utils/currency';
 import { parseFirestoreDate, parseOptionalFirestoreDate } from '../utils/firestoreDate';
 import { extractExpenseCategoryMeta } from '../services/categoryDetector/groupTemplates';
@@ -62,6 +63,26 @@ function mapFirestoreDocToBudget(id: string, groupId: string, data: Record<strin
       : [75, 90, 100],
     createdBy: data.createdBy ?? '',
     updatedBy: data.updatedBy ?? undefined,
+    createdAt: resolvedCreatedAt,
+    updatedAt: parseFirestoreDate(data.updatedAt, resolvedCreatedAt),
+    syncStatus: 'synced',
+    isDeleted: Boolean(data.isDeleted),
+  };
+}
+
+function mapFirestoreDocToComment(
+  id: string,
+  groupId: string,
+  data: Record<string, any>
+): ExpenseComment {
+  const resolvedCreatedAt = parseFirestoreDate(data.createdAt);
+  return {
+    id,
+    groupId,
+    expenseId: data.expenseId ?? '',
+    userId: data.userId ?? '',
+    userName: data.userName ?? 'Member',
+    text: data.text ?? '',
     createdAt: resolvedCreatedAt,
     updatedAt: parseFirestoreDate(data.updatedAt, resolvedCreatedAt),
     syncStatus: 'synced',
@@ -330,6 +351,28 @@ class SyncService {
     );
     unsubscribers.push(unsubBudgets);
 
+    // 5. Group expense comments listener
+    const commentsCol = collection(db, 'splitwiser', 'data', 'groups', groupId, 'comments');
+    const unsubComments = onSnapshot(
+      commentsCol,
+      async (snap) => {
+        try {
+          const remoteComments: ExpenseComment[] = snap.docs
+            .map((d) => mapFirestoreDocToComment(d.id, groupId, d.data()))
+            .filter((c) => Boolean(c.expenseId) && !c.isDeleted);
+
+          await upsertRemoteComments(groupId, remoteComments);
+          onDataUpdated();
+        } catch (err: any) {
+          console.warn(`[SyncService] failed to persist comments snapshot: ${err?.message || err}`);
+        }
+      },
+      (error) => {
+        console.warn(`[SyncService] comments snapshot error: ${error.message}`);
+      }
+    );
+    unsubscribers.push(unsubComments);
+
     this.activeGroupUnsubscribers.set(groupId, unsubscribers);
 
     return () => {
@@ -452,6 +495,66 @@ class SyncService {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * Subscribes in real time to comments for a single opened expense so comments stay
+   * live even when ExpenseDetailModal is launched from Home or Activity screens.
+   */
+  public subscribeToExpenseComments(
+    groupId: string,
+    expenseId: string,
+    onCommentsUpdated: () => void
+  ): Unsubscribe {
+    if (!groupId || !expenseId) {
+      return () => {};
+    }
+    const commentsCol = collection(db, 'splitwiser', 'data', 'groups', groupId, 'comments');
+    const q = query(commentsCol, where('expenseId', '==', expenseId));
+    return onSnapshot(
+      q,
+      async (snap) => {
+        try {
+          const remoteComments: ExpenseComment[] = snap.docs
+            .map((d) => mapFirestoreDocToComment(d.id, groupId, d.data()))
+            .filter((c) => Boolean(c.expenseId) && !c.isDeleted);
+
+          await upsertRemoteComments(groupId, remoteComments, { scopeExpenseId: expenseId });
+          onCommentsUpdated();
+        } catch (err: any) {
+          console.warn(`[SyncService] failed to persist expense comments snapshot: ${err?.message || err}`);
+        }
+      },
+      (error) => {
+        console.warn(`[SyncService] expense comments snapshot error: ${error.message}`);
+      }
+    );
+  }
+
+  /**
+   * Fetches and caches remote comments for a group on demand (e.g. Activity refresh).
+   */
+  public async syncGroupComments(groupId: string): Promise<ExpenseComment[]> {
+    if (!groupId || !networkMonitor.isCurrentlyOnline()) return [];
+    try {
+      const commentsCol = collection(db, 'splitwiser', 'data', 'groups', groupId, 'comments');
+      const snap = await getDocs(commentsCol);
+      const remoteComments = snap.docs
+        .map((d) => mapFirestoreDocToComment(d.id, groupId, d.data()))
+        .filter((c) => Boolean(c.expenseId) && !c.isDeleted);
+      await upsertRemoteComments(groupId, remoteComments);
+      return remoteComments;
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Refreshes comments across multiple groups concurrently.
+   */
+  public async syncCommentsForGroups(groupIds: string[]): Promise<void> {
+    if (!groupIds || groupIds.length === 0 || !networkMonitor.isCurrentlyOnline()) return;
+    await Promise.all(groupIds.map((gid) => this.syncGroupComments(gid).catch(() => [])));
   }
 }
 

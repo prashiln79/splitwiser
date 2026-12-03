@@ -137,10 +137,12 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         CREATE TABLE IF NOT EXISTS local_expense_comments (
           id TEXT PRIMARY KEY,
           expense_id TEXT NOT NULL,
+          group_id TEXT,
           user_id TEXT NOT NULL,
           user_name TEXT NOT NULL,
           text TEXT NOT NULL,
           created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL DEFAULT 0,
           sync_status TEXT NOT NULL DEFAULT 'synced',
           is_deleted INTEGER NOT NULL DEFAULT 0
         );
@@ -311,20 +313,45 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
         `);
       } catch (_) {}
 
-      // Expense comments table & index migration
+      // Expense comments table, column migrations & indexes
       try {
         await db.execAsync(`
           CREATE TABLE IF NOT EXISTS local_expense_comments (
             id TEXT PRIMARY KEY,
             expense_id TEXT NOT NULL,
+            group_id TEXT,
             user_id TEXT NOT NULL,
             user_name TEXT NOT NULL,
             text TEXT NOT NULL,
             created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL DEFAULT 0,
             sync_status TEXT NOT NULL DEFAULT 'synced',
             is_deleted INTEGER NOT NULL DEFAULT 0
           );
-          CREATE INDEX IF NOT EXISTS idx_comments_expense ON local_expense_comments (expense_id, created_at ASC);
+        `);
+      } catch (_) {}
+      try {
+        await db.execAsync(`ALTER TABLE local_expense_comments ADD COLUMN group_id TEXT;`);
+      } catch (_) {}
+      try {
+        await db.execAsync(`ALTER TABLE local_expense_comments ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;`);
+      } catch (_) {}
+      try {
+        await db.execAsync(`
+          UPDATE local_expense_comments
+          SET group_id = (
+            SELECT e.group_id FROM local_expenses e WHERE e.id = local_expense_comments.expense_id
+          )
+          WHERE group_id IS NULL;
+          UPDATE local_expense_comments
+          SET updated_at = created_at
+          WHERE updated_at = 0;
+        `);
+      } catch (_) {}
+      try {
+        await db.execAsync(`
+          CREATE INDEX IF NOT EXISTS idx_comments_expense ON local_expense_comments (expense_id, is_deleted, created_at ASC);
+          CREATE INDEX IF NOT EXISTS idx_comments_group ON local_expense_comments (group_id, is_deleted, created_at ASC);
         `);
       } catch (_) {}
 

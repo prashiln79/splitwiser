@@ -3,6 +3,7 @@ import {
   InAppNotification,
   NotificationPreferences,
 } from '../types/notifications';
+import type { GroupUserPreferences } from '../types';
 
 /**
  * Generates a deterministic 32-character hex notification ID based on:
@@ -123,6 +124,60 @@ export function isNotificationAllowed(
     default:
       return true;
   }
+}
+
+/**
+ * Checks whether a notification is allowed by group-level user preferences
+ * configured in GroupNotificationsModal.
+ */
+export function isGroupNotificationAllowed(
+  type: InAppNotificationType,
+  groupPrefs?: GroupUserPreferences | null
+): boolean {
+  if (!groupPrefs) return true;
+  if (groupPrefs.muted) return false;
+
+  const t = groupPrefs.notifications;
+  if (!t) return true;
+
+  switch (type) {
+    case 'expense_created':
+      return t.newExpenses !== false;
+    case 'expense_updated':
+    case 'expense_deleted':
+    case 'expense_restored':
+      return t.expenseUpdates !== false;
+    case 'settlement_created':
+    case 'settlement_updated':
+    case 'settlement_deleted':
+      return t.settlements !== false;
+    case 'expense_comment':
+    case 'member_mention':
+      return t.comments !== false;
+    case 'payment_reminder':
+    case 'scheduled_reminder':
+      return t.reminders !== false;
+    default:
+      return true;
+  }
+}
+
+/**
+ * Evaluates both global account notification settings and per-group notification settings.
+ */
+export function isRecipientNotificationAllowed(
+  type: InAppNotificationType,
+  groupId: string | undefined,
+  userPrefs: NotificationPreferences,
+  groupPrefs?: GroupUserPreferences | null
+): boolean {
+  if (!isNotificationAllowed(type, groupId, userPrefs)) {
+    return false;
+  }
+  if (groupId && !isGroupNotificationAllowed(type, groupPrefs)) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -317,6 +372,12 @@ export function resolveNotificationDisplay(
     } else if (notif.type === 'settlement_created') {
       title = 'Payment Recorded';
       body = `${resolvedActorName} paid {{amountFormatted}}`;
+    } else if (notif.type === 'expense_comment') {
+      title = 'New Comment';
+      body = `${resolvedActorName} commented on "${params.expenseDescription || 'Expense'}"`;
+    } else if (notif.type === 'member_mention') {
+      title = 'Mentioned in Note';
+      body = `${resolvedActorName} mentioned you in "${params.expenseDescription || 'Expense'}"`;
     }
   }
 

@@ -20,6 +20,7 @@ import {
   Clock,
   Edit3,
   History,
+  MessageSquare,
   RefreshCw,
   Search,
   Sparkles,
@@ -39,6 +40,7 @@ import { getAllLocalGroupMembersGrouped, getLocalGroups } from '../repositories/
 import { getAllUserExpenseHistoryLocal } from '../repositories/expenseRepository';
 import { getAllUserSettlementsLocal } from '../repositories/settlementRepository';
 import { getAllUserConversionsLocal } from '../repositories/conversionRepository';
+import { getAllUserCommentsLocal, ActivityCommentRecord } from '../repositories/commentRepository';
 import {
   getCachedActivitiesForGroups,
   refreshActivitiesForGroups,
@@ -204,6 +206,21 @@ const ActivityRow = React.memo<ActivityRowProps>(
             ]}
           >
             <BellRing size={18} color="#EA580C" strokeWidth={2.1} />
+          </View>
+        );
+      }
+
+      if (item.eventKind === 'expense_comment') {
+        return (
+          <View
+            style={[
+              styles.eventIconCircle,
+              {
+                backgroundColor: isDark ? 'rgba(2, 132, 199, 0.18)' : '#E0F2FE',
+              },
+            ]}
+          >
+            <MessageSquare size={18} color={isDark ? '#38BDF8' : '#0284C7'} strokeWidth={2.1} />
           </View>
         );
       }
@@ -394,6 +411,7 @@ export const ActivityScreen = ({ route, navigation }: any) => {
   const [rawConversions, setRawConversions] = useState<
     (CurrencyConversionRecord & { groupName?: string })[]
   >([]);
+  const [rawComments, setRawComments] = useState<ActivityCommentRecord[]>([]);
   const [groupActivities, setGroupActivities] = useState<GroupActivity[]>([]);
   const [membersByGroup, setMembersByGroup] = useState<Map<string, GroupMember[]>>(new Map());
 
@@ -419,6 +437,7 @@ export const ActivityScreen = ({ route, navigation }: any) => {
           expenseHistory,
           userSettlements,
           userConversions,
+          userComments,
           membersMap,
           cachedGroupActs,
         ] = await Promise.all([
@@ -428,6 +447,7 @@ export const ActivityScreen = ({ route, navigation }: any) => {
           }),
           getAllUserSettlementsLocal(userId, groupIds),
           getAllUserConversionsLocal(userId, groupIds),
+          getAllUserCommentsLocal(userId, { memberGroupIds: groupIds }),
           getAllLocalGroupMembersGrouped(groupIds),
           getCachedActivitiesForGroups(groupIds),
         ]);
@@ -436,6 +456,7 @@ export const ActivityScreen = ({ route, navigation }: any) => {
         setRawExpenses(expenseHistory);
         setRawSettlements(userSettlements);
         setRawConversions(userConversions);
+        setRawComments(userComments);
         setMembersByGroup(membersMap);
         setGroupActivities(cachedGroupActs);
       } catch (e) {
@@ -485,7 +506,10 @@ export const ActivityScreen = ({ route, navigation }: any) => {
       await syncService.syncUserGroups(userId);
       const groupIds = groups.map((g) => g.id);
       if (groupIds.length > 0) {
-        await refreshActivitiesForGroups(groupIds);
+        await Promise.all([
+          refreshActivitiesForGroups(groupIds),
+          syncService.syncCommentsForGroups(groupIds),
+        ]);
       }
       await loadActivity();
     } catch {
@@ -536,6 +560,7 @@ export const ActivityScreen = ({ route, navigation }: any) => {
         expenses: rawExpenses,
         settlements: rawSettlements,
         conversions: rawConversions,
+        comments: rawComments,
         groupActivities,
         notifications,
         groupsById,
@@ -546,6 +571,7 @@ export const ActivityScreen = ({ route, navigation }: any) => {
       rawExpenses,
       rawSettlements,
       rawConversions,
+      rawComments,
       groupActivities,
       notifications,
       groupsById,
@@ -574,7 +600,11 @@ export const ActivityScreen = ({ route, navigation }: any) => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       }
 
-      if (entry.eventKind === 'expense_transaction' && entry.expense) {
+      if (
+        (entry.eventKind === 'expense_transaction' || entry.eventKind === 'expense_comment') &&
+        entry.expense &&
+        !entry.expense.isDeleted
+      ) {
         setSelectedExpense(entry.expense);
         return;
       }
@@ -905,6 +935,7 @@ export const ActivityScreen = ({ route, navigation }: any) => {
             });
           }}
           onDeleted={loadActivity}
+          onCommentChanged={loadActivity}
           onViewCharts={() => {
             const targetGrpId = selectedExpense.groupId;
             const targetGrpName = selectedGroup?.name || 'Group';

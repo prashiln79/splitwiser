@@ -66,7 +66,10 @@ const AppNavigator = () => {
             screen: 'Groups',
             params: {
               screen: 'GroupDetails',
-              params: { groupId: data.groupId },
+              params: {
+                groupId: data.groupId,
+                ...(data.expenseId ? { initialExpenseId: data.expenseId } : {}),
+              },
             },
           });
         } else {

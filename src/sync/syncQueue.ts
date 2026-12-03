@@ -1,4 +1,4 @@
-import { doc, setDoc, deleteDoc, deleteField, updateDoc, arrayRemove, arrayUnion, collection, getDocs, getDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { doc, setDoc, deleteDoc, deleteField, updateDoc, arrayRemove, arrayUnion, collection, query, where, getDocs, getDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import * as Crypto from 'expo-crypto';
 import { db } from '../config/firebase';
 import { getDatabase } from '../db/sqlite';
@@ -7,6 +7,16 @@ import { dispatchNotificationEvent } from '../services/notificationService';
 import { formatCurrency } from '../utils/currency';
 import { parseOptionalFirestoreDate } from '../utils/firestoreDate';
 import { shouldExecuteQueueItem } from './queuePolicy';
+import {
+  buildCommentActivityPreview,
+  canUserPostExpenseComment,
+  resolveCommentAuthorName,
+  resolveCommentNotificationRecipients,
+} from '../utils/commentUtils';
+
+class PermanentSyncError extends Error {
+  public readonly permanentReject = true;
+}
 
 function toFirestoreTimestamp(value: unknown): Timestamp | null {
   if (value === null || value === undefined) return null;
@@ -35,7 +45,9 @@ export type QueueOperation =
   | 'CREATE_FRIENDSHIP'
   | 'DELETE_FRIENDSHIP'
   | 'UPDATE_USER_PROFILE'
-  | 'UPSERT_CATEGORY_LEARNING';
+  | 'UPSERT_CATEGORY_LEARNING'
+  | 'ADD_COMMENT'
+  | 'DELETE_COMMENT';
 
 export interface QueueItem {
   id: string;
@@ -103,7 +115,7 @@ class SyncQueue {
    */
   public async enqueueInTransaction(
     database: Awaited<ReturnType<typeof getDatabase>>,
-    entityType: 'expense' | 'settlement' | 'group' | 'friendship' | 'user' | 'conversion' | 'budget',
+    entityType: 'expense' | 'settlement' | 'group' | 'friendship' | 'user' | 'conversion' | 'budget' | 'comment',
     entityId: string,
     operation: QueueOperation,
     payload: Record<string, any>
@@ -168,6 +180,34 @@ class SyncQueue {
       }
     }
 
+    // Cancel unsent offline comment creation when deleted before upload
+    if (entityType === 'comment' && operation === 'DELETE_COMMENT') {
+      const unsentComment = await database.getFirstAsync<{ id: string }>(
+        `SELECT id FROM sync_queue
+         WHERE entity_type = 'comment'
+           AND entity_id = ?
+           AND operation = 'ADD_COMMENT'
+           AND status = 'pending'
+           AND attempts = 0`,
+        [entityId]
+      );
+      if (unsentComment) {
+        await database.runAsync(
+          `DELETE FROM sync_queue
+           WHERE entity_type = 'comment'
+             AND entity_id = ?
+             AND status = 'pending'
+             AND attempts = 0`,
+          [entityId]
+        );
+        await database.runAsync(
+          `UPDATE local_expense_comments SET sync_status = 'synced', updated_at = ? WHERE id = ?`,
+          [now, entityId]
+        );
+        return unsentComment.id;
+      }
+    }
+
     await database.runAsync(
       `INSERT INTO sync_queue (
         id, entity_type, entity_id, operation, payload_json, created_at, attempts, status
@@ -192,7 +232,7 @@ class SyncQueue {
    * Enqueues an operation into the durable SQLite queue.
    */
   public async enqueue(
-    entityType: 'expense' | 'settlement' | 'group' | 'friendship' | 'user' | 'conversion' | 'budget',
+    entityType: 'expense' | 'settlement' | 'group' | 'friendship' | 'user' | 'conversion' | 'budget' | 'comment',
     entityId: string,
     operation: QueueOperation,
     payload: Record<string, any>
@@ -265,9 +305,15 @@ class SyncQueue {
           // Mark local item as synced
           await this.markEntitySynced(item.entity_type, item.entity_id);
         } catch (err: any) {
-          blockedEntityKeys.add(decision.entityKey);
           console.warn(`[SyncQueue] Failed item ${item.id} (${item.operation}):`, err?.message || err);
 
+          if (err instanceof PermanentSyncError || err?.permanentReject) {
+            await database.runAsync(`DELETE FROM sync_queue WHERE id = ?`, [item.id]);
+            await this.markEntityFailed(item.entity_type, item.entity_id);
+            continue;
+          }
+
+          blockedEntityKeys.add(decision.entityKey);
           const newAttempts = item.attempts + 1;
           const newStatus = newAttempts >= 8 ? 'failed' : 'pending';
 
@@ -752,6 +798,209 @@ class SyncQueue {
         break;
       }
 
+      case 'ADD_COMMENT': {
+        const { id, groupId, expenseId, userId, userName, text, createdAt, updatedAt } = payload;
+        if (!id || !groupId || !expenseId || !userId || !text) {
+          throw new PermanentSyncError('Malformed comment sync payload.');
+        }
+
+        const database = await getDatabase();
+        const groupRef = doc(db, 'splitwiser', 'data', 'groups', groupId);
+        const expenseRef = doc(db, 'splitwiser', 'data', 'groups', groupId, 'expenses', expenseId);
+        const membersColRef = collection(db, 'splitwiser', 'data', 'groups', groupId, 'members');
+
+        const [groupSnap, expenseSnap, membersSnap] = await Promise.all([
+          getDoc(groupRef),
+          getDoc(expenseRef),
+          getDocs(membersColRef).catch(() => null),
+        ]);
+
+        if (!expenseSnap.exists()) {
+          const pendingExpenseCreate = await database.getFirstAsync<{ id: string }>(
+            `SELECT id FROM sync_queue
+             WHERE entity_type = 'expense'
+               AND entity_id = ?
+               AND operation = 'CREATE_EXPENSE'
+               AND status IN ('pending', 'processing', 'failed')`,
+            [expenseId]
+          );
+          if (pendingExpenseCreate) {
+            throw new Error('Waiting for parent expense to finish syncing before syncing comment.');
+          }
+          // Expense was deleted remotely; mark local comment deleted so it doesn't reappear
+          await database.runAsync(
+            `UPDATE local_expense_comments
+             SET is_deleted = 1, sync_status = 'synced', updated_at = ?
+             WHERE id = ?`,
+            [Date.now(), id]
+          );
+          break;
+        }
+
+        const groupData = groupSnap.exists() ? (groupSnap.data() as Record<string, any>) : null;
+        const expenseData = expenseSnap.data() as Record<string, any>;
+        const remoteMemberIds: string[] = [];
+        if (membersSnap && !membersSnap.empty) {
+          membersSnap.docs.forEach((d) => {
+            if (d.id) remoteMemberIds.push(d.id);
+          });
+        }
+        if (Array.isArray(groupData?.memberIds)) {
+          for (const mid of groupData.memberIds) {
+            if (mid && !remoteMemberIds.includes(mid)) {
+              remoteMemberIds.push(mid);
+            }
+          }
+        }
+
+        const isPersonalGroup = Boolean(
+          groupData?.isPersonal || groupData?.type === 'personal' || groupData?.icon === 'personal'
+        );
+
+        const access = canUserPostExpenseComment({
+          actorUserId: userId,
+          group: groupSnap.exists()
+            ? {
+                id: groupId,
+                createdBy: groupData?.createdBy || '',
+                memberIds: Array.isArray(groupData?.memberIds) ? groupData.memberIds : [],
+                isPersonal: isPersonalGroup,
+                type: groupData?.type || groupData?.icon,
+              }
+            : null,
+          memberIds: remoteMemberIds,
+          expense: {
+            id: expenseId,
+            groupId,
+            createdBy: expenseData.createdBy || '',
+            isDeleted: Boolean(expenseData.isDeleted),
+          },
+        });
+
+        if (!access.allowed) {
+          throw new PermanentSyncError(access.reason || 'Permission denied to sync comment.');
+        }
+
+        let actorName = resolveCommentAuthorName(userName);
+        let actorAvatarUrl: string | undefined;
+        try {
+          if (membersSnap) {
+            const memberDocMatch = membersSnap.docs.find((d) => d.id === userId);
+            if (memberDocMatch) {
+              const mData = memberDocMatch.data();
+              actorName = resolveCommentAuthorName(mData?.userName, actorName);
+              actorAvatarUrl = mData?.imageUrl || undefined;
+            }
+          }
+          if (actorName === 'Group member') {
+            const localMember = await database.getFirstAsync<{ user_name: string; image_url: string | null }>(
+              `SELECT user_name, image_url FROM local_group_members WHERE group_id = ? AND user_id = ?`,
+              [groupId, userId]
+            );
+            if (localMember?.user_name) {
+              actorName = resolveCommentAuthorName(localMember.user_name, actorName);
+              actorAvatarUrl = actorAvatarUrl || localMember.image_url || undefined;
+            }
+          }
+        } catch {}
+
+        const commentRef = doc(db, 'splitwiser', 'data', 'groups', groupId, 'comments', id);
+        await setDoc(commentRef, {
+          id,
+          groupId,
+          expenseId,
+          userId,
+          userName: actorName,
+          text,
+          createdAt: toFirestoreTimestamp(createdAt) ?? serverTimestamp(),
+          updatedAt: toFirestoreTimestamp(updatedAt) ?? serverTimestamp(),
+        });
+
+        // Dispatch `expense_comment` notification to involved participants & prior commenters
+        if (!isPersonalGroup) {
+          try {
+            const remoteCommentsSnap = await getDocs(
+              query(
+                collection(db, 'splitwiser', 'data', 'groups', groupId, 'comments'),
+                where('expenseId', '==', expenseId)
+              )
+            ).catch(() => null);
+
+            const localCommentUsers = await database
+              .getAllAsync<{ user_id: string }>(
+                `SELECT DISTINCT user_id FROM local_expense_comments
+                 WHERE expense_id = ? AND is_deleted = 0`,
+                [expenseId]
+              )
+              .catch(() => [] as { user_id: string }[]);
+
+            const priorCommenters: Array<{ userId: string; isDeleted?: boolean }> = [];
+            remoteCommentsSnap?.docs.forEach((d) => {
+              const dData = d.data();
+              if (d.id !== id && dData?.userId) {
+                priorCommenters.push({ userId: dData.userId, isDeleted: Boolean(dData.isDeleted) });
+              }
+            });
+            localCommentUsers.forEach((r) => {
+              if (r.user_id) priorCommenters.push({ userId: r.user_id, isDeleted: false });
+            });
+
+            const targetUserIds = resolveCommentNotificationRecipients({
+              expense: {
+                createdBy: expenseData.createdBy || '',
+                paidBy: expenseData.paidBy || '',
+                splits: Array.isArray(expenseData.splits) ? expenseData.splits : [],
+              },
+              existingComments: priorCommenters,
+              groupMemberIds: remoteMemberIds,
+              actorUserId: userId,
+              isPersonal: isPersonalGroup,
+            });
+
+            if (targetUserIds.length > 0) {
+              dispatchNotificationEvent({
+                type: 'expense_comment',
+                actor: {
+                  id: userId,
+                  name: actorName,
+                  avatarUrl: actorAvatarUrl || null,
+                },
+                groupId,
+                groupName: groupData?.name || undefined,
+                expenseId,
+                targetUserIds,
+                params: {
+                  actorName,
+                  expenseDescription: expenseData.description || 'Expense',
+                  groupName: groupData?.name || 'Group',
+                  note: buildCommentActivityPreview(text),
+                  commentId: id,
+                },
+                dedupeKey: `expense_comment_${id}`,
+              }).catch(() => {});
+            }
+          } catch {}
+        }
+        break;
+      }
+
+      case 'DELETE_COMMENT': {
+        const { id, groupId, userId } = payload;
+        if (!id || !groupId) {
+          throw new PermanentSyncError('Malformed comment deletion payload.');
+        }
+        const commentRef = doc(db, 'splitwiser', 'data', 'groups', groupId, 'comments', id);
+        const snap = await getDoc(commentRef).catch(() => null);
+        if (snap && snap.exists()) {
+          const data = snap.data();
+          if (data?.userId && userId && data.userId !== userId) {
+            throw new PermanentSyncError('Only the comment author can delete this comment.');
+          }
+        }
+        await deleteDoc(commentRef);
+        break;
+      }
+
       default:
         throw new Error(`Unknown queue operation: ${item.operation}`);
     }
@@ -796,6 +1045,11 @@ class SyncQueue {
         `UPDATE local_group_budgets SET sync_status = 'synced', updated_at = ? WHERE id = ?`,
         [now, entityId]
       );
+    } else if (entityType === 'comment') {
+      await database.runAsync(
+        `UPDATE local_expense_comments SET sync_status = 'synced', updated_at = ? WHERE id = ?`,
+        [now, entityId]
+      );
     }
   }
 
@@ -819,6 +1073,11 @@ class SyncQueue {
     } else if (entityType === 'budget') {
       await database.runAsync(
         `UPDATE local_group_budgets SET sync_status = 'failed' WHERE id = ?`,
+        [entityId]
+      );
+    } else if (entityType === 'comment') {
+      await database.runAsync(
+        `UPDATE local_expense_comments SET sync_status = 'failed' WHERE id = ?`,
         [entityId]
       );
     }

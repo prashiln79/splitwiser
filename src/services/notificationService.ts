@@ -30,6 +30,7 @@ import {
   NotificationEventInput,
   InAppNotificationType,
 } from '../types/notifications';
+import { DEFAULT_GROUP_PREFERENCES, GroupUserPreferences } from '../types';
 import { networkMonitor } from '../sync/networkMonitor';
 import {
   generateDeterministicNotificationId,
@@ -37,6 +38,7 @@ import {
   mapNotificationDoc,
   filterRecipients,
   isNotificationAllowed,
+  isRecipientNotificationAllowed,
   calculateUnreadChange,
   getNotificationDefaultRoute,
 } from '../utils/notificationUtils';
@@ -80,23 +82,31 @@ export async function dispatchNotificationEvent(event: NotificationEventInput): 
 
   for (const recipientId of recipients) {
     try {
-      // 1. Check user preferences and group mute status
+      // 1. Check user preferences and group-level mute/trigger settings
       const prefs = await getNotificationPreferences(recipientId);
-
-      // Group-level mute check
-      if (event.groupId && prefs.mutedGroupIds.includes(event.groupId)) {
-        continue;
+      let groupPrefs: GroupUserPreferences | null = null;
+      if (event.groupId && networkMonitor.isCurrentlyOnline()) {
+        try {
+          const gpSnap = await getDoc(
+            doc(db, 'splitwiser', 'data', 'groups', event.groupId, 'member_preferences', recipientId)
+          );
+          if (gpSnap.exists()) {
+            const gpData = gpSnap.data();
+            groupPrefs = {
+              ...DEFAULT_GROUP_PREFERENCES,
+              ...gpData,
+              notifications: {
+                ...DEFAULT_GROUP_PREFERENCES.notifications,
+                ...(gpData.notifications || {}),
+              },
+            };
+          }
+        } catch {}
       }
 
-      // Event-type preference checks
-      if (event.type === 'expense_created' && !prefs.expenseAdded) continue;
-      if (event.type === 'expense_updated' && !prefs.expenseUpdated) continue;
-      if (event.type === 'expense_deleted' && !prefs.expenseDeleted) continue;
-      if ((event.type === 'settlement_created' || event.type === 'settlement_updated') && !prefs.settlements) continue;
-      if (event.type === 'group_invitation' && !prefs.groupInvites) continue;
-      if (event.type === 'payment_reminder' && !prefs.paymentReminders) continue;
-      if (event.type === 'expense_comment' && !prefs.comments) continue;
-      if (event.type === 'member_joined' && !prefs.memberActivity) continue;
+      if (!isRecipientNotificationAllowed(event.type, event.groupId, prefs, groupPrefs)) {
+        continue;
+      }
 
       // 2. Deterministic notification ID for idempotency
       const notifId = generateDeterministicNotificationId(event.type, event.dedupeKey, recipientId);
