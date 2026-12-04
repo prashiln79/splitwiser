@@ -68,7 +68,7 @@ import { GroupCard, GroupSubBalance } from '../components/common/GroupCard';
 import { HomeScreenSkeleton } from '../components/common/Skeleton';
 import { QuickActions } from '../components/home/QuickActions';
 import { ActivityFeed, FeedExpense } from '../components/home/ActivityFeed';
-import { partitionHomeGroups } from '../utils/homeGroupVisibility';
+import { computeLastGroupActivityMs, partitionHomeGroups } from '../utils/homeGroupVisibility';
 import { Group, GroupBudget, GroupBudgetStatusSummary } from '../types';
 
 interface GroupSettlementData {
@@ -76,6 +76,7 @@ interface GroupSettlementData {
   balanceCurrency: string;
   isSettled: boolean;
   hasActivity: boolean;
+  lastActivityAt: number | null;
   isLoaded: boolean;
   subBalances: GroupSubBalance[];
   currencyTotals: Record<string, { owed: number; owes: number }>;
@@ -125,6 +126,7 @@ const HomeScreen = ({ navigation }: any) => {
           balanceCurrency: group.currency || 'INR',
           isSettled: true,
           hasActivity: false,
+          lastActivityAt: null,
           isLoaded: true,
           subBalances: [],
           currencyTotals: {},
@@ -138,7 +140,10 @@ const HomeScreen = ({ navigation }: any) => {
           : rawMembers;
 
       const hasActivity =
-        expenses.some((e) => !e.isDeleted) || recordedSets.some((s) => !s.isDeleted);
+        expenses.some((e) => !e.isDeleted) ||
+        recordedSets.some((s) => !s.isDeleted) ||
+        conversions.some((c) => !c.isDeleted);
+      const lastActivityAt = computeLastGroupActivityMs(expenses, recordedSets, conversions);
 
       const settlementsByCurr = calculateGroupSettlementsByCurrency(
         expenses,
@@ -209,6 +214,7 @@ const HomeScreen = ({ navigation }: any) => {
         balanceCurrency,
         isSettled: !hasAnyOpenBalance,
         hasActivity,
+        lastActivityAt,
         isLoaded: true,
         subBalances,
         currencyTotals,
@@ -265,6 +271,7 @@ const HomeScreen = ({ navigation }: any) => {
             balanceCurrency: group.currency || userCurrency,
             isSettled: true,
             hasActivity: false,
+            lastActivityAt: null,
             isLoaded: true,
             subBalances: [],
             currencyTotals: {},

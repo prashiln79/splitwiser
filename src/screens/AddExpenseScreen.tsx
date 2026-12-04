@@ -34,11 +34,12 @@ import {
   Search,
   ArrowLeftRight,
   Wallet,
+  Plus,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import { getGroupMembers, getGroupById } from '../services/groups';
+import { getGroupMembers, getGroupById, updateGroup } from '../services/groups';
 import { getLocalGroupById, getLocalGroupMembers } from '../repositories/groupRepository';
 import {
   createExpenseLocal,
@@ -63,6 +64,7 @@ import {
   ExpenseCategory,
 } from '../components/common/CategoryIcon';
 import {
+  addCustomCategoryToProfile,
   predictGroupExpenseCategory,
   encodeExpenseCategoryTags,
   extractExpenseCategoryMeta,
@@ -70,7 +72,7 @@ import {
   resolveEffectiveGroupCategoryProfile,
 } from '../services/categoryDetector';
 import { expenseCategoryService } from '../services/expenseCategory';
-import { GroupMember, ExpenseSplit, SplitType, Group, Expense } from '../types';
+import { GroupMember, ExpenseSplit, SplitType, Group, Expense, GroupSettings } from '../types';
 import {
   formatCurrency,
   isValidFinancialAmount,
@@ -88,6 +90,10 @@ import {
   validateMemberAmountMap,
 } from '../utils/expenseFormValidation';
 import { PayerSelectionModal } from '../components/expense/PayerSelectionModal';
+import {
+  CustomCategoryForm,
+  CustomCategoryFormSubmitValues,
+} from '../components/expense/CustomCategoryForm';
 import {
   SplitConfigurationModal,
   SplitConfigurationData,
@@ -242,6 +248,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
 
   // Contextual modal states
   const [categoryModalVisible, setCategoryModalVisible] = useState(false);
+  const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
   const [tempCategory, setTempCategory] = useState<string | null>(null);
   const [tempSubcategory, setTempSubcategory] = useState<string | null>(null);
   const [showAllOtherCategories, setShowAllOtherCategories] = useState(false);
@@ -265,6 +272,65 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
     () => resolveEffectiveGroupCategoryProfile(group),
     [group]
   );
+
+  const canCreateCategory = useMemo(() => {
+    if (isPersonal || !group) return true;
+    const myMember = members.find((m) => m.userId === user?.uid);
+    const isAdmin = myMember?.role === 'admin' || group.createdBy === user?.uid;
+    return isAdmin || (group.settings?.memberPermissions ?? 'anyone') !== 'admin_only';
+  }, [isPersonal, group, members, user?.uid]);
+
+  const handleCreateCustomCategory = async (values: CustomCategoryFormSubmitValues) => {
+    const groupTypeForProfile = group?.type || (isPersonal ? 'personal' : 'other');
+    const { profile: nextProfile, customCategory } = addCustomCategoryToProfile(
+      group?.settings?.categoryProfile,
+      groupId || 'draft',
+      groupTypeForProfile,
+      {
+        ...values,
+        createdBy: user?.uid,
+      }
+    );
+
+    const newSettings: GroupSettings = {
+      ...(group?.settings || {}),
+      categoryProfile: nextProfile,
+    };
+
+    const previousGroup = group;
+    const optimisticGroup: Group = group
+      ? { ...group, settings: newSettings }
+      : {
+          id: groupId || 'draft',
+          name: isPersonal ? 'Personal Expenses' : friendName || 'Expense',
+          type: groupTypeForProfile,
+          isPersonal,
+          currency: currencyCode,
+          joinCode: '',
+          createdBy: user?.uid || '',
+          createdAt: new Date(),
+          memberIds: members.map((m) => m.userId).filter(Boolean),
+          settings: newSettings,
+        };
+
+    setGroup(optimisticGroup);
+
+    if (!isDirectFriendExpense && groupId) {
+      try {
+        await updateGroup(groupId, { settings: newSettings });
+      } catch (err) {
+        setGroup(previousGroup);
+        throw err;
+      }
+    }
+
+    setTempCategory(customCategory.id);
+    setTempSubcategory(null);
+    setManualCategory(customCategory.id);
+    setManualSubcategory(null);
+    setCreateCategoryOpen(false);
+    setCategoryModalVisible(false);
+  };
 
   // Preload offline user category learning cache after initial paint
   useEffect(() => {
@@ -567,7 +633,20 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
       }
 
       const applyGroupCurrencyFallback = (g: Group) => {
-        setGroup(g);
+        setGroup((prev) => {
+          const prevUpdated = prev?.settings?.categoryProfile?.updatedAt || 0;
+          const nextUpdated = g?.settings?.categoryProfile?.updatedAt || 0;
+          if (prev?.id === g.id && prevUpdated > nextUpdated && prev.settings?.categoryProfile) {
+            return {
+              ...g,
+              settings: {
+                ...(g.settings || {}),
+                categoryProfile: prev.settings.categoryProfile,
+              },
+            };
+          }
+          return g;
+        });
         if (!expenseToEdit && g.currency && !hasSavedCurrency) {
           if (user?.uid) {
             getLastUsedCurrency(groupId, user.uid)
@@ -1300,6 +1379,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                 setTempCategory(activeCategory);
                 setTempSubcategory(activeSubcategory);
                 setShowAllOtherCategories(false);
+                setCreateCategoryOpen(false);
                 setCategoryModalVisible(true);
               }}
               activeOpacity={0.7}
@@ -1346,6 +1426,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
                 setTempCategory(activeCategory);
                 setTempSubcategory(activeSubcategory);
                 setShowAllOtherCategories(false);
+                setCreateCategoryOpen(false);
                 setCategoryModalVisible(true);
               }}
               activeOpacity={0.75}
@@ -2072,13 +2153,25 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
         visible={categoryModalVisible}
         transparent
         animationType="slide"
-        onRequestClose={() => setCategoryModalVisible(false)}
+        onRequestClose={() => {
+          if (createCategoryOpen) {
+            setCreateCategoryOpen(false);
+          } else {
+            setCategoryModalVisible(false);
+          }
+        }}
       >
-        <View style={styles.categoryModalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.categoryModalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <TouchableOpacity
             style={styles.categoryModalBackdrop}
             activeOpacity={1}
-            onPress={() => setCategoryModalVisible(false)}
+            onPress={() => {
+              setCreateCategoryOpen(false);
+              setCategoryModalVisible(false);
+            }}
           />
           <View
             style={[
@@ -2087,206 +2180,288 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
             ]}
           >
             <View style={styles.categoryDragHandle} />
-            <Text style={styles.categorySheetTitle}>Choose a category</Text>
-            <Text style={styles.categorySheetSubtitle}>
-              {effectiveProfile.template.title} categories
-              {groupPickerData.recentCategoryIds.length > 0 ? ' · Recent & frequent first' : ''}
-            </Text>
 
-            <ScrollView
-              style={styles.categorySheetScroll}
-              contentContainerStyle={styles.categoryGridContent}
-              showsVerticalScrollIndicator={false}
-            >
-              <View style={styles.categoryGrid4Col}>
-                {groupPickerData.primaryCategories.map((item) => {
-                  const isSelected = (tempCategory || activeCategory) === item.id;
-                  return (
-                    <TouchableOpacity
-                      key={item.id}
-                      style={styles.categoryGridCell}
-                      activeOpacity={0.7}
-                      onPress={() => {
-                        if (Platform.OS !== 'web') {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                        }
-                        setTempCategory(item.id);
-                        if (tempCategory !== item.id) {
-                          setTempSubcategory(null);
-                        }
-                      }}
-                    >
-                      <View style={styles.categoryCircleWrap}>
-                        <CategoryIcon
-                          category={item.id}
-                          iconKey={item.iconKey}
-                          color={item.color}
-                          bgColor={item.bgColor}
-                          size={54}
-                        />
-                        {isSelected && (
-                          <View style={styles.categoryCheckBadge}>
-                            <Check size={11} color="#FFFFFF" strokeWidth={3.5} />
-                          </View>
-                        )}
-                      </View>
-                      <Text
-                        style={[
-                          styles.categoryCellLabel,
-                          isSelected && styles.categoryCellLabelSelected,
-                        ]}
-                        numberOfLines={2}
-                        ellipsizeMode="tail"
-                      >
-                        {item.label}
-                      </Text>
-                      {item.isCustom ? (
-                        <Text style={styles.categoryMetaMiniBadge}>Custom</Text>
-                      ) : item.isRecent ? (
-                        <Text style={styles.categoryMetaMiniBadge}>Recent</Text>
-                      ) : null}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* Subcategories for selected category */}
-              {tempCategoryItem && tempCategoryItem.subcategories.length > 0 && (
-                <View style={styles.subcategorySection}>
-                  <Text style={styles.subcategorySectionTitle}>
-                    Subcategory in {tempCategoryItem.label} (optional)
+            {createCategoryOpen ? (
+              <>
+                <View style={styles.createCatHeaderRow}>
+                  <TouchableOpacity
+                    style={styles.createCatBackBtn}
+                    onPress={() => setCreateCategoryOpen(false)}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to categories"
+                  >
+                    <ArrowLeft size={20} color={colors.textPrimary} />
+                  </TouchableOpacity>
+                  <Text style={[styles.categorySheetTitle, { marginBottom: 0, flex: 1 }]}>
+                    Create category
                   </Text>
-                  <View style={styles.subcategoryPillsWrap}>
-                    <TouchableOpacity
-                      style={[
-                        styles.quickSubChip,
-                        !tempSubcategory && styles.quickSubChipSelected,
-                      ]}
-                      onPress={() => setTempSubcategory(null)}
-                    >
-                      <Text
-                        style={[
-                          styles.quickSubChipText,
-                          !tempSubcategory && styles.quickSubChipTextSelected,
-                        ]}
-                      >
-                        All {tempCategoryItem.label}
-                      </Text>
-                    </TouchableOpacity>
-                    {tempCategoryItem.subcategories.map((sub) => {
-                      const subSelected = tempSubcategory === sub.id;
+                  <TouchableOpacity
+                    style={styles.createCatBackBtn}
+                    onPress={() => {
+                      setCreateCategoryOpen(false);
+                      setCategoryModalVisible(false);
+                    }}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close category modal"
+                  >
+                    <X size={20} color={colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView
+                  style={styles.categorySheetScroll}
+                  contentContainerStyle={styles.categoryGridContent}
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  <CustomCategoryForm
+                    title={
+                      isPersonal
+                        ? 'New Personal Category'
+                        : group?.name
+                        ? `New ${group.name} Category`
+                        : 'New Custom Category'
+                    }
+                    submitLabel="Create & Select"
+                    autoFocus
+                    onCancel={() => setCreateCategoryOpen(false)}
+                    onSubmit={handleCreateCustomCategory}
+                  />
+                </ScrollView>
+              </>
+            ) : (
+              <>
+                <Text style={styles.categorySheetTitle}>Choose a category</Text>
+                <Text style={styles.categorySheetSubtitle}>
+                  {effectiveProfile.template.title} categories
+                  {groupPickerData.recentCategoryIds.length > 0 ? ' · Recent & frequent first' : ''}
+                </Text>
+
+                <ScrollView
+                  style={styles.categorySheetScroll}
+                  contentContainerStyle={styles.categoryGridContent}
+                  showsVerticalScrollIndicator={false}
+                >
+                  <View style={styles.categoryGrid4Col}>
+                    {groupPickerData.primaryCategories.map((item) => {
+                      const isSelected = (tempCategory || activeCategory) === item.id;
                       return (
                         <TouchableOpacity
-                          key={sub.id}
-                          style={[
-                            styles.quickSubChip,
-                            subSelected && styles.quickSubChipSelected,
-                          ]}
+                          key={item.id}
+                          style={styles.categoryGridCell}
+                          activeOpacity={0.7}
                           onPress={() => {
                             if (Platform.OS !== 'web') {
                               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                             }
-                            setTempSubcategory(subSelected ? null : sub.id);
+                            setTempCategory(item.id);
+                            if (tempCategory !== item.id) {
+                              setTempSubcategory(null);
+                            }
                           }}
+                        >
+                          <View style={styles.categoryCircleWrap}>
+                            <CategoryIcon
+                              category={item.id}
+                              iconKey={item.iconKey}
+                              color={item.color}
+                              bgColor={item.bgColor}
+                              size={54}
+                            />
+                            {isSelected && (
+                              <View style={styles.categoryCheckBadge}>
+                                <Check size={11} color="#FFFFFF" strokeWidth={3.5} />
+                              </View>
+                            )}
+                          </View>
+                          <Text
+                            style={[
+                              styles.categoryCellLabel,
+                              isSelected && styles.categoryCellLabelSelected,
+                            ]}
+                            numberOfLines={2}
+                            ellipsizeMode="tail"
+                          >
+                            {item.label}
+                          </Text>
+                          {item.isCustom ? (
+                            <Text style={styles.categoryMetaMiniBadge}>Custom</Text>
+                          ) : item.isRecent ? (
+                            <Text style={styles.categoryMetaMiniBadge}>Recent</Text>
+                          ) : null}
+                        </TouchableOpacity>
+                      );
+                    })}
+
+                    {canCreateCategory && (
+                      <TouchableOpacity
+                        key="__create_custom_category__"
+                        style={styles.categoryGridCell}
+                        activeOpacity={0.7}
+                        onPress={() => {
+                          if (Platform.OS !== 'web') {
+                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                          }
+                          setCreateCategoryOpen(true);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Create category"
+                      >
+                        <View style={styles.createCategoryCircle}>
+                          <Plus size={22} color={colors.primary} strokeWidth={2.4} />
+                        </View>
+                        <Text
+                          style={[styles.categoryCellLabel, styles.createCategoryCellLabel]}
+                          numberOfLines={2}
+                          ellipsizeMode="tail"
+                        >
+                          Create
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+
+                  {/* Subcategories for selected category */}
+                  {tempCategoryItem && tempCategoryItem.subcategories.length > 0 && (
+                    <View style={styles.subcategorySection}>
+                      <Text style={styles.subcategorySectionTitle}>
+                        Subcategory in {tempCategoryItem.label} (optional)
+                      </Text>
+                      <View style={styles.subcategoryPillsWrap}>
+                        <TouchableOpacity
+                          style={[
+                            styles.quickSubChip,
+                            !tempSubcategory && styles.quickSubChipSelected,
+                          ]}
+                          onPress={() => setTempSubcategory(null)}
                         >
                           <Text
                             style={[
                               styles.quickSubChipText,
-                              subSelected && styles.quickSubChipTextSelected,
+                              !tempSubcategory && styles.quickSubChipTextSelected,
                             ]}
                           >
-                            {sub.label}
+                            All {tempCategoryItem.label}
                           </Text>
                         </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-
-              {/* Other available global categories */}
-              {groupPickerData.otherCategories.length > 0 && (
-                <View style={styles.otherCategoriesSection}>
-                  <TouchableOpacity
-                    style={styles.otherCatToggleBtn}
-                    onPress={() => setShowAllOtherCategories((prev) => !prev)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.otherCatToggleText}>
-                      {showAllOtherCategories
-                        ? 'Hide other categories'
-                        : `Other categories (${groupPickerData.otherCategories.length})`}
-                    </Text>
-                    {showAllOtherCategories ? (
-                      <ChevronUp size={15} color={colors.textSecondary} />
-                    ) : (
-                      <ChevronDown size={15} color={colors.textSecondary} />
-                    )}
-                  </TouchableOpacity>
-
-                  {showAllOtherCategories && (
-                    <View style={[styles.categoryGrid4Col, { marginTop: 12 }]}>
-                      {groupPickerData.otherCategories.map((item) => {
-                        const isSelected = (tempCategory || activeCategory) === item.id;
-                        return (
-                          <TouchableOpacity
-                            key={item.id}
-                            style={styles.categoryGridCell}
-                            activeOpacity={0.7}
-                            onPress={() => {
-                              setTempCategory(item.id);
-                              setTempSubcategory(null);
-                            }}
-                          >
-                            <View style={styles.categoryCircleWrap}>
-                              <CategoryIcon
-                                category={item.id}
-                                iconKey={item.iconKey}
-                                color={item.color}
-                                bgColor={item.bgColor}
-                                size={48}
-                              />
-                              {isSelected && (
-                                <View style={styles.categoryCheckBadge}>
-                                  <Check size={11} color="#FFFFFF" strokeWidth={3.5} />
-                                </View>
-                              )}
-                            </View>
-                            <Text
+                        {tempCategoryItem.subcategories.map((sub) => {
+                          const subSelected = tempSubcategory === sub.id;
+                          return (
+                            <TouchableOpacity
+                              key={sub.id}
                               style={[
-                                styles.categoryCellLabel,
-                                isSelected && styles.categoryCellLabelSelected,
+                                styles.quickSubChip,
+                                subSelected && styles.quickSubChipSelected,
                               ]}
-                              numberOfLines={2}
+                              onPress={() => {
+                                if (Platform.OS !== 'web') {
+                                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                                }
+                                setTempSubcategory(subSelected ? null : sub.id);
+                              }}
                             >
-                              {item.label}
-                              {item.isArchived ? ' (Archived)' : ''}
-                            </Text>
-                          </TouchableOpacity>
-                        );
-                      })}
+                              <Text
+                                style={[
+                                  styles.quickSubChipText,
+                                  subSelected && styles.quickSubChipTextSelected,
+                                ]}
+                              >
+                                {sub.label}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
                     </View>
                   )}
-                </View>
-              )}
-            </ScrollView>
 
-            <TouchableOpacity
-              style={styles.categoryDoneBtn}
-              onPress={() => {
-                const chosenCat = tempCategory || activeCategory;
-                setManualCategory(chosenCat);
-                setManualSubcategory(tempSubcategory);
-                setCategoryModalVisible(false);
-              }}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel="Done choosing category"
-            >
-              <Text style={styles.categoryDoneBtnText}>Done</Text>
-            </TouchableOpacity>
+                  {/* Other available global categories */}
+                  {groupPickerData.otherCategories.length > 0 && (
+                    <View style={styles.otherCategoriesSection}>
+                      <TouchableOpacity
+                        style={styles.otherCatToggleBtn}
+                        onPress={() => setShowAllOtherCategories((prev) => !prev)}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={styles.otherCatToggleText}>
+                          {showAllOtherCategories
+                            ? 'Hide other categories'
+                            : `Other categories (${groupPickerData.otherCategories.length})`}
+                        </Text>
+                        {showAllOtherCategories ? (
+                          <ChevronUp size={15} color={colors.textSecondary} />
+                        ) : (
+                          <ChevronDown size={15} color={colors.textSecondary} />
+                        )}
+                      </TouchableOpacity>
+
+                      {showAllOtherCategories && (
+                        <View style={[styles.categoryGrid4Col, { marginTop: 12 }]}>
+                          {groupPickerData.otherCategories.map((item) => {
+                            const isSelected = (tempCategory || activeCategory) === item.id;
+                            return (
+                              <TouchableOpacity
+                                key={item.id}
+                                style={styles.categoryGridCell}
+                                activeOpacity={0.7}
+                                onPress={() => {
+                                  setTempCategory(item.id);
+                                  setTempSubcategory(null);
+                                }}
+                              >
+                                <View style={styles.categoryCircleWrap}>
+                                  <CategoryIcon
+                                    category={item.id}
+                                    iconKey={item.iconKey}
+                                    color={item.color}
+                                    bgColor={item.bgColor}
+                                    size={48}
+                                  />
+                                  {isSelected && (
+                                    <View style={styles.categoryCheckBadge}>
+                                      <Check size={11} color="#FFFFFF" strokeWidth={3.5} />
+                                    </View>
+                                  )}
+                                </View>
+                                <Text
+                                  style={[
+                                    styles.categoryCellLabel,
+                                    isSelected && styles.categoryCellLabelSelected,
+                                  ]}
+                                  numberOfLines={2}
+                                >
+                                  {item.label}
+                                  {item.isArchived ? ' (Archived)' : ''}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      )}
+                    </View>
+                  )}
+                </ScrollView>
+
+                <TouchableOpacity
+                  style={styles.categoryDoneBtn}
+                  onPress={() => {
+                    const chosenCat = tempCategory || activeCategory;
+                    setManualCategory(chosenCat);
+                    setManualSubcategory(tempSubcategory);
+                    setCategoryModalVisible(false);
+                  }}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Done choosing category"
+                >
+                  <Text style={styles.categoryDoneBtnText}>Done</Text>
+                </TouchableOpacity>
+              </>
+            )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ── Contextual Modal 2: Payer Selector (Single & Multiple) ────────── */}
@@ -3444,6 +3619,34 @@ const createStyles = (colors: ThemeColors, isDark: boolean) => StyleSheet.create
   categoryCellLabelSelected: {
     fontWeight: '700',
     color: colors.textPrimary,
+  },
+  createCategoryCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.primary,
+    backgroundColor: isDark ? 'rgba(5, 150, 105, 0.14)' : '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  createCategoryCellLabel: {
+    color: colors.primary,
+    fontWeight: '600',
+  },
+  createCatHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    marginBottom: 12,
+  },
+  createCatBackBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   categoryDoneBtn: {
     backgroundColor: colors.primary,

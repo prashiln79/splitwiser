@@ -7,21 +7,18 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import {
   Archive,
   ArchiveRestore,
-  Check,
   ChevronDown,
   ChevronUp,
   Edit3,
   Plus,
   RotateCcw,
   Shield,
-  Tag,
   Trash2,
   X,
 } from 'lucide-react-native';
@@ -30,11 +27,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Expense,
   GroupCategoryProfile,
+  GroupCustomCategory,
   GroupType,
 } from '../../types';
 import {
-  CUSTOM_CATEGORY_COLOR_OPTIONS,
-  CUSTOM_CATEGORY_ICON_OPTIONS,
   MainCategoryId,
   addCustomCategoryToProfile,
   archiveCategoryInProfile,
@@ -46,7 +42,11 @@ import {
   toggleCategoryInProfile,
   updateCustomCategoryInProfile,
 } from '../../services/categoryDetector';
-import { CategoryIcon, ICON_KEY_MAP } from '../common/CategoryIcon';
+import { CategoryIcon } from '../common/CategoryIcon';
+import {
+  CustomCategoryForm,
+  CustomCategoryFormSubmitValues,
+} from '../expense/CustomCategoryForm';
 import { useAppTheme, ThemeColors } from '../../theme';
 
 interface GroupCategoriesModalProps {
@@ -61,17 +61,6 @@ interface GroupCategoriesModalProps {
   onClose: () => void;
   onSaveProfile: (nextProfile: GroupCategoryProfile) => Promise<void>;
 }
-
-const REPORTING_GROUP_OPTIONS: { id: MainCategoryId; label: string }[] = [
-  { id: 'General', label: 'Other' },
-  { id: 'Food', label: 'Food' },
-  { id: 'Travel', label: 'Travel' },
-  { id: 'Transport', label: 'Transport' },
-  { id: 'Entertainment', label: 'Activities' },
-  { id: 'Shopping', label: 'Shopping' },
-  { id: 'Services', label: 'Services' },
-  { id: 'Utilities', label: 'Bills' },
-];
 
 export const GroupCategoriesModal: React.FC<GroupCategoriesModalProps> = ({
   visible,
@@ -101,12 +90,7 @@ export const GroupCategoriesModal: React.FC<GroupCategoriesModalProps> = ({
 
   // Add / Edit Custom Category form state
   const [customFormOpen, setCustomFormOpen] = useState(false);
-  const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
-  const [customLabel, setCustomLabel] = useState('');
-  const [customIconKey, setCustomIconKey] = useState('Tag');
-  const [customColorIdx, setCustomColorIdx] = useState(0);
-  const [customReportingGroup, setCustomReportingGroup] = useState<MainCategoryId>('General');
-  const [formError, setFormError] = useState('');
+  const [editingCustomCategory, setEditingCustomCategory] = useState<GroupCustomCategory | null>(null);
   const [showOtherAvailable, setShowOtherAvailable] = useState(false);
 
   useEffect(() => {
@@ -120,9 +104,7 @@ export const GroupCategoriesModal: React.FC<GroupCategoriesModalProps> = ({
           : buildDefaultCategoryProfileForGroupType(groupType)
       );
       setCustomFormOpen(false);
-      setEditingCustomId(null);
-      setCustomLabel('');
-      setFormError('');
+      setEditingCustomCategory(null);
     }
   }, [visible, profile, groupType]);
 
@@ -160,12 +142,7 @@ export const GroupCategoriesModal: React.FC<GroupCategoriesModalProps> = ({
   const handleOpenAddCustom = () => {
     if (!canEdit) return;
     triggerHaptic();
-    setEditingCustomId(null);
-    setCustomLabel('');
-    setCustomIconKey('Tag');
-    setCustomColorIdx(0);
-    setCustomReportingGroup('General');
-    setFormError('');
+    setEditingCustomCategory(null);
     setCustomFormOpen(true);
   };
 
@@ -174,47 +151,34 @@ export const GroupCategoriesModal: React.FC<GroupCategoriesModalProps> = ({
     const found = effective.customCategories.find((c) => c.id === catId);
     if (!found) return;
     triggerHaptic();
-    setEditingCustomId(found.id);
-    setCustomLabel(found.label);
-    setCustomIconKey(found.iconKey || 'Tag');
-    const cIdx = CUSTOM_CATEGORY_COLOR_OPTIONS.findIndex((o) => o.color === found.color);
-    setCustomColorIdx(cIdx >= 0 ? cIdx : 0);
-    setCustomReportingGroup((found.canonicalReportingGroup as MainCategoryId) || 'General');
-    setFormError('');
+    setEditingCustomCategory(found);
     setCustomFormOpen(true);
   };
 
-  const handleSaveCustomCategory = () => {
-    const colorOpt = CUSTOM_CATEGORY_COLOR_OPTIONS[customColorIdx] || CUSTOM_CATEGORY_COLOR_OPTIONS[0];
-    try {
-      if (editingCustomId) {
-        const next = updateCustomCategoryInProfile(draftProfile, groupType, editingCustomId, {
-          label: customLabel,
-          iconKey: customIconKey,
-          color: colorOpt.color,
-          bgColor: colorOpt.bgColor,
-          canonicalReportingGroup: customReportingGroup,
-        });
-        setDraftProfile(next);
-      } else {
-        const { profile: next } = addCustomCategoryToProfile(draftProfile, groupId || 'draft', groupType, {
-          label: customLabel,
-          iconKey: customIconKey,
-          color: colorOpt.color,
-          bgColor: colorOpt.bgColor,
-          canonicalReportingGroup: customReportingGroup,
+  const handleSaveCustomCategory = (values: CustomCategoryFormSubmitValues) => {
+    if (editingCustomCategory) {
+      const next = updateCustomCategoryInProfile(
+        draftProfile,
+        groupType,
+        editingCustomCategory.id,
+        values
+      );
+      setDraftProfile(next);
+    } else {
+      const { profile: next } = addCustomCategoryToProfile(
+        draftProfile,
+        groupId || 'draft',
+        groupType,
+        {
+          ...values,
           createdBy: currentUserId,
-        });
-        setDraftProfile(next);
-      }
-      triggerHaptic();
-      setCustomFormOpen(false);
-      setEditingCustomId(null);
-      setCustomLabel('');
-      setFormError('');
-    } catch (e: any) {
-      setFormError(e?.message || 'Could not save custom category.');
+        }
+      );
+      setDraftProfile(next);
     }
+    triggerHaptic();
+    setCustomFormOpen(false);
+    setEditingCustomCategory(null);
   };
 
   const handleMove = (categoryId: string, direction: 'up' | 'down') => {
@@ -369,122 +333,29 @@ export const GroupCategoriesModal: React.FC<GroupCategoriesModalProps> = ({
             )}
 
             {canEdit && customFormOpen && (
-              <View style={styles.customFormCard}>
-                <View style={styles.customFormHeader}>
-                  <Text style={styles.customFormTitle}>
-                    {editingCustomId ? 'Edit Custom Category' : `New ${groupName} Category`}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => {
-                      setCustomFormOpen(false);
-                      setEditingCustomId(null);
-                    }}
-                  >
-                    <X size={16} color={colors.textMuted} />
-                  </TouchableOpacity>
-                </View>
-
-                <TextInput
-                  style={styles.customInput}
-                  placeholder="e.g. Water Sports, Plumbing Repairs, Client Lunch"
-                  placeholderTextColor={colors.textMuted}
-                  value={customLabel}
-                  onChangeText={(txt) => {
-                    setCustomLabel(txt);
-                    setFormError('');
-                  }}
-                  maxLength={40}
-                />
-
-                {formError ? <Text style={styles.errorText}>{formError}</Text> : null}
-
-                <Text style={styles.miniLabel}>Icon</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={{ marginBottom: 10 }}
-                >
-                  {CUSTOM_CATEGORY_ICON_OPTIONS.map((opt) => {
-                    const IconComp = ICON_KEY_MAP[opt.key] || Tag;
-                    const active = customIconKey === opt.key;
-                    const cOpt =
-                      CUSTOM_CATEGORY_COLOR_OPTIONS[customColorIdx] ||
-                      CUSTOM_CATEGORY_COLOR_OPTIONS[0];
-                    return (
-                      <TouchableOpacity
-                        key={opt.key}
-                        style={[
-                          styles.iconPickBtn,
-                          active && { borderColor: cOpt.color, backgroundColor: cOpt.bgColor },
-                        ]}
-                        onPress={() => setCustomIconKey(opt.key)}
-                      >
-                        <IconComp
-                          size={18}
-                          color={active ? cOpt.color : colors.textSecondary}
-                          strokeWidth={2}
-                        />
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-
-                <Text style={styles.miniLabel}>Color</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={{ marginBottom: 10 }}
-                >
-                  {CUSTOM_CATEGORY_COLOR_OPTIONS.map((opt, idx) => {
-                    const active = idx === customColorIdx;
-                    return (
-                      <TouchableOpacity
-                        key={opt.color}
-                        style={[
-                          styles.colorSwatch,
-                          { backgroundColor: opt.color },
-                          active && styles.colorSwatchActive,
-                        ]}
-                        onPress={() => setCustomColorIdx(idx)}
-                      >
-                        {active && <Check size={14} color="#FFFFFF" strokeWidth={3} />}
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-
-                <Text style={styles.miniLabel}>Reports under in Cross-Group Stats</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={{ marginBottom: 12 }}
-                >
-                  {REPORTING_GROUP_OPTIONS.map((rg) => {
-                    const selected = customReportingGroup === rg.id;
-                    return (
-                      <TouchableOpacity
-                        key={rg.id}
-                        style={[styles.repPill, selected && styles.repPillSelected]}
-                        onPress={() => setCustomReportingGroup(rg.id)}
-                      >
-                        <Text style={[styles.repPillText, selected && styles.repPillTextSelected]}>
-                          {rg.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-
-                <TouchableOpacity
-                  style={styles.saveCustomBtn}
-                  onPress={handleSaveCustomCategory}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.saveCustomBtnText}>
-                    {editingCustomId ? 'Update Category' : 'Add to Group'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
+              <CustomCategoryForm
+                title={
+                  editingCustomCategory ? 'Edit Custom Category' : `New ${groupName} Category`
+                }
+                submitLabel={editingCustomCategory ? 'Update Category' : 'Add to Group'}
+                initialValues={
+                  editingCustomCategory
+                    ? {
+                        label: editingCustomCategory.label,
+                        iconKey: editingCustomCategory.iconKey,
+                        color: editingCustomCategory.color,
+                        canonicalReportingGroup:
+                          (editingCustomCategory.canonicalReportingGroup as MainCategoryId) ||
+                          'General',
+                      }
+                    : undefined
+                }
+                onCancel={() => {
+                  setCustomFormOpen(false);
+                  setEditingCustomCategory(null);
+                }}
+                onSubmit={handleSaveCustomCategory}
+              />
             )}
 
             {/* Enabled Categories */}
@@ -788,103 +659,6 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       fontSize: 13,
       fontWeight: '700',
       color: colors.primary,
-    },
-    customFormCard: {
-      backgroundColor: colors.surface,
-      borderRadius: 14,
-      padding: 14,
-      marginBottom: 14,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    customFormHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 10,
-    },
-    customFormTitle: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: colors.textPrimary,
-    },
-    customInput: {
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 10,
-      paddingHorizontal: 12,
-      paddingVertical: 9,
-      fontSize: 14,
-      color: colors.textPrimary,
-      marginBottom: 10,
-    },
-    errorText: {
-      fontSize: 12,
-      color: '#EF4444',
-      marginBottom: 8,
-      fontWeight: '600',
-    },
-    miniLabel: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: colors.textMuted,
-      marginBottom: 6,
-    },
-    iconPickBtn: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: 8,
-      borderWidth: 1.5,
-      borderColor: colors.border,
-      backgroundColor: colors.card,
-    },
-    colorSwatch: {
-      width: 28,
-      height: 28,
-      borderRadius: 14,
-      marginRight: 10,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    colorSwatchActive: {
-      borderWidth: 2,
-      borderColor: '#FFFFFF',
-    },
-    repPill: {
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: colors.border,
-      marginRight: 8,
-      backgroundColor: colors.card,
-    },
-    repPillSelected: {
-      borderColor: colors.primary,
-      backgroundColor: isDark ? 'rgba(5, 150, 105, 0.18)' : '#ECFDF5',
-    },
-    repPillText: {
-      fontSize: 12,
-      fontWeight: '600',
-      color: colors.textSecondary,
-    },
-    repPillTextSelected: {
-      color: colors.primary,
-    },
-    saveCustomBtn: {
-      backgroundColor: colors.primary,
-      borderRadius: 10,
-      paddingVertical: 10,
-      alignItems: 'center',
-    },
-    saveCustomBtnText: {
-      color: '#FFFFFF',
-      fontSize: 13,
-      fontWeight: '700',
     },
     sectionLabel: {
       fontSize: 11,

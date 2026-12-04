@@ -749,6 +749,70 @@ test('20. Global Statistics merges canonical categories across groups but isolat
   assert.ok(baliWaterBucket!.label.includes('Bali Trip'));
 });
 
+test('20. AddExpenseScreen category picker exposes Create Category icon tile at end & shares CustomCategoryForm', () => {
+  const root = path.resolve(__dirname, '..');
+  const addExpSrc = fs.readFileSync(path.join(root, 'src/screens/AddExpenseScreen.tsx'), 'utf8');
+  const grpCatModalSrc = fs.readFileSync(
+    path.join(root, 'src/components/groupSettings/GroupCategoriesModal.tsx'),
+    'utf8'
+  );
+  const formSrc = fs.readFileSync(
+    path.join(root, 'src/components/expense/CustomCategoryForm.tsx'),
+    'utf8'
+  );
+
+  // Verify circular Create tile appears after primaryCategories inside categoryGrid4Col
+  const primaryIdx = addExpSrc.indexOf('groupPickerData.primaryCategories.map');
+  const createTileIdx = addExpSrc.indexOf('__create_custom_category__');
+  assert.ok(primaryIdx > 0 && createTileIdx > primaryIdx, 'Create icon tile sits at the end of primaryCategories grid');
+
+  assert.ok(addExpSrc.includes('canCreateCategory'), 'Respects group admin_only vs anyone permissions');
+  assert.ok(addExpSrc.includes('handleCreateCustomCategory'), 'Persists new custom category & auto-selects it');
+  assert.ok(addExpSrc.includes('setManualCategory(customCategory.id)'), 'Auto-selects newly created custom category');
+  assert.ok(addExpSrc.includes('updateGroup(groupId, { settings: newSettings })'), 'Persists custom category to group SQLite + sync');
+
+  // Verify shared form reuse without duplicated form code
+  assert.ok(addExpSrc.includes('<CustomCategoryForm'), 'AddExpenseScreen renders shared CustomCategoryForm');
+  assert.ok(grpCatModalSrc.includes('<CustomCategoryForm'), 'GroupCategoriesModal reuses shared CustomCategoryForm');
+  assert.ok(formSrc.includes('CUSTOM_CATEGORY_ICON_OPTIONS') && formSrc.includes('CUSTOM_CATEGORY_COLOR_OPTIONS'));
+
+  // Simulate creating from AddExpenseScreen on a group & immediately resolving picker + expense encoding
+  let simGroup = makeGroup('g_add_inline', 'Weekend Cabin', 'trip');
+  const { profile, customCategory } = addCustomCategoryToProfile(
+    simGroup.settings?.categoryProfile,
+    simGroup.id,
+    simGroup.type,
+    {
+      label: 'Firewood & BBQ',
+      iconKey: 'Sparkles',
+      color: '#EA580C',
+      bgColor: '#FFEDD5',
+      canonicalReportingGroup: 'General',
+      createdBy: 'u1',
+    }
+  );
+  simGroup = { ...simGroup, settings: { ...(simGroup.settings || {}), categoryProfile: profile } };
+
+  const picker = getGroupPickerCategories(simGroup, []);
+  const createdOpt = picker.primaryCategories.find((c) => c.id === customCategory.id);
+  assert.ok(createdOpt && createdOpt.isCustom && createdOpt.label === 'Firewood & BBQ');
+  assert.strictEqual(createdOpt!.iconKey, 'Sparkles');
+
+  const resolved = resolveGroupExpenseCategory(
+    makeExpense('exp_inline_1', simGroup.id, 'Wood bundles', 650, {
+      categoryId: customCategory.id,
+      tags: encodeExpenseCategoryTags([], {
+        categoryId: customCategory.id,
+        customCategory,
+      }),
+    }),
+    simGroup
+  );
+  assert.strictEqual(resolved.categoryId, customCategory.id);
+  assert.strictEqual(resolved.label, 'Firewood & BBQ');
+  assert.strictEqual(resolved.iconKey, 'Sparkles');
+});
+
 console.log(`\n═══════════════════════════════════════════════════════════`);
 console.log(`  GROUP CATEGORY TEMPLATE TESTS: ${passed}/${passed + failed} PASSED (${failed} FAILED)`);
 console.log(`═══════════════════════════════════════════════════════════\n`);
