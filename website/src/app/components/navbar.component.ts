@@ -1,84 +1,61 @@
-import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { DOCUMENT, isPlatformBrowser } from '@angular/common';
+import { ChangeDetectionStrategy, Component, PLATFORM_ID, inject, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive } from '@angular/router';
 import { SITE_CONFIG } from '../data/site.config';
+import { ThemeService } from '../services/theme.service';
 
 @Component({
   selector: 'app-navbar',
   imports: [RouterLink, RouterLinkActive],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <header class="sticky top-0 z-50 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-      <div class="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        <a
-          routerLink="/"
-          (click)="closeMenu()"
-          class="inline-flex items-center gap-2.5 rounded-lg py-1 pr-2 transition-opacity hover:opacity-90"
-        >
-          <img
-            src="images/tapit-icon.png"
-            alt="Tapit – Split Expenses logo"
-            width="36"
-            height="36"
-            class="h-9 w-9 rounded-xl border border-slate-200 object-cover shadow-xs"
-          />
-          <div class="flex flex-col leading-none">
-            <span class="text-lg font-extrabold tracking-tight text-slate-900">Tapit</span>
-            <span class="text-[11px] font-medium text-slate-500">Split Expenses</span>
-          </div>
+    <a class="skip-link" routerLink="." fragment="main-content" (click)="skipToContent($event)">
+      Skip to content
+    </a>
+
+    <header class="site-header" id="top">
+      <div class="nav-inner">
+        <a routerLink="/" (click)="closeMenu()" class="brand" aria-label="Tapit Home">
+          <img src="images/tapit-icon.png" alt="Tapit icon" width="42" height="42" />
+          <span class="wordmark">Tapit</span>
         </a>
 
-        <nav aria-label="Main navigation" class="hidden items-center gap-1 md:flex">
-          <a
-            routerLink="/"
-            routerLinkActive="bg-blue-50 text-blue-700 font-bold"
-            [routerLinkActiveOptions]="{ exact: true }"
-            class="rounded-lg px-3.5 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
-          >
-            Home
-          </a>
-          <a
-            routerLink="/features"
-            routerLinkActive="bg-blue-50 text-blue-700 font-bold"
-            class="rounded-lg px-3.5 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
-          >
-            Features
-          </a>
-          <a
-            routerLink="/blog"
-            routerLinkActive="bg-blue-50 text-blue-700 font-bold"
-            class="rounded-lg px-3.5 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
-          >
-            Blog
-          </a>
-          <a
-            routerLink="/about"
-            routerLinkActive="bg-blue-50 text-blue-700 font-bold"
-            class="rounded-lg px-3.5 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
-          >
-            About
-          </a>
-          <a
-            routerLink="/contact"
-            routerLinkActive="bg-blue-50 text-blue-700 font-bold"
-            class="rounded-lg px-3.5 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
-          >
-            Contact
-          </a>
-        </nav>
+        <div class="nav-actions">
+          <nav aria-label="Main navigation" class="nav-desktop-links hidden items-center gap-4 sm:flex">
+            <a routerLink="/features" routerLinkActive="is-active" class="nav-text-link">Features</a>
+            <a routerLink="/blog" routerLinkActive="is-active" class="nav-text-link">Blog</a>
+            <a routerLink="/about" routerLinkActive="is-active" class="nav-text-link">About</a>
+            <a routerLink="/contact" routerLinkActive="is-active" class="nav-text-link">Contact</a>
+            <a routerLink="/privacy-policy" routerLinkActive="is-active" class="nav-text-link">Privacy</a>
+          </nav>
 
-        <div class="flex items-center gap-2.5">
+          <button
+            id="theme-toggle"
+            type="button"
+            class="icon-btn"
+            (click)="themeService.toggle()"
+            aria-label="Toggle light or dark theme"
+            title="Toggle theme"
+          >
+            @if (themeService.theme() === 'dark') {
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+            } @else {
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+              </svg>
+            }
+          </button>
+
           <a
+            class="btn-tactile"
             [href]="playStoreUrl"
             target="_blank"
             rel="noopener noreferrer"
-            class="hidden items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-xs transition-colors hover:bg-blue-700 sm:inline-flex"
           >
-            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path
-                d="M3.609 1.814L13.792 12 3.61 22.186a1.57 1.57 0 0 1-.61-1.242V3.056c0-.49.224-.953.609-1.242zm11.243 11.245l2.585 2.585-10.97 6.329 8.385-8.914zm3.516-2.03l2.97 1.714c.882.509.882 1.784 0 2.293l-2.97 1.714-2.852-2.853 2.852-2.868zM6.467 2.027l10.97 6.329-2.585 2.585-8.385-8.914z"
-              />
-            </svg>
-            <span>Get Android App</span>
+            Get Tapit
           </a>
 
           <button
@@ -87,14 +64,14 @@ import { SITE_CONFIG } from '../data/site.config';
             [attr.aria-expanded]="mobileOpen()"
             aria-controls="mobile-nav-drawer"
             aria-label="Toggle navigation menu"
-            class="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 md:hidden"
+            class="icon-btn sm:hidden"
           >
             @if (mobileOpen()) {
-              <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
               </svg>
             } @else {
-              <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             }
@@ -103,64 +80,27 @@ import { SITE_CONFIG } from '../data/site.config';
       </div>
 
       @if (mobileOpen()) {
-        <div id="mobile-nav-drawer" class="border-t border-slate-200 bg-white px-4 pb-5 pt-3 md:hidden">
-          <nav aria-label="Mobile navigation" class="flex flex-col gap-1">
-            <a
-              routerLink="/"
-              (click)="closeMenu()"
-              routerLinkActive="bg-blue-50 text-blue-700 font-bold"
-              [routerLinkActiveOptions]="{ exact: true }"
-              class="rounded-xl px-3.5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Home
-            </a>
-            <a
-              routerLink="/features"
-              (click)="closeMenu()"
-              routerLinkActive="bg-blue-50 text-blue-700 font-bold"
-              class="rounded-xl px-3.5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Features
-            </a>
-            <a
-              routerLink="/blog"
-              (click)="closeMenu()"
-              routerLinkActive="bg-blue-50 text-blue-700 font-bold"
-              class="rounded-xl px-3.5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Blog &amp; Guides
-            </a>
-            <a
-              routerLink="/about"
-              (click)="closeMenu()"
-              routerLinkActive="bg-blue-50 text-blue-700 font-bold"
-              class="rounded-xl px-3.5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-50"
-            >
-              About Tapit
-            </a>
-            <a
-              routerLink="/contact"
-              (click)="closeMenu()"
-              routerLinkActive="bg-blue-50 text-blue-700 font-bold"
-              class="rounded-xl px-3.5 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Contact
-            </a>
-            <a
-              [href]="playStoreUrl"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white hover:bg-blue-700"
-            >
-              Download Tapit on Google Play (Free)
-            </a>
-          </nav>
-        </div>
+        <nav
+          id="mobile-nav-drawer"
+          aria-label="Mobile navigation"
+          class="mx-4 mb-3 flex flex-col gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-md sm:hidden"
+        >
+          <a routerLink="/" (click)="closeMenu()" class="rounded-lg px-3 py-2 text-sm font-semibold text-[var(--text-strong)] hover:bg-[var(--surface-subtle)]">Home</a>
+          <a routerLink="/features" (click)="closeMenu()" class="rounded-lg px-3 py-2 text-sm font-semibold text-[var(--text-strong)] hover:bg-[var(--surface-subtle)]">Features</a>
+          <a routerLink="/blog" (click)="closeMenu()" class="rounded-lg px-3 py-2 text-sm font-semibold text-[var(--text-strong)] hover:bg-[var(--surface-subtle)]">Blog &amp; Guides</a>
+          <a routerLink="/about" (click)="closeMenu()" class="rounded-lg px-3 py-2 text-sm font-semibold text-[var(--text-strong)] hover:bg-[var(--surface-subtle)]">About</a>
+          <a routerLink="/contact" (click)="closeMenu()" class="rounded-lg px-3 py-2 text-sm font-semibold text-[var(--text-strong)] hover:bg-[var(--surface-subtle)]">Contact</a>
+          <a routerLink="/privacy-policy" (click)="closeMenu()" class="rounded-lg px-3 py-2 text-sm font-semibold text-[var(--text-strong)] hover:bg-[var(--surface-subtle)]">Privacy Policy</a>
+        </nav>
       }
     </header>
   `,
 })
 export class NavbarComponent {
+  readonly themeService = inject(ThemeService);
+  private readonly document = inject(DOCUMENT);
+  private readonly platformId = inject(PLATFORM_ID);
+
   readonly playStoreUrl = SITE_CONFIG.playStoreUrl;
   readonly mobileOpen = signal(false);
 
@@ -170,5 +110,12 @@ export class NavbarComponent {
 
   closeMenu(): void {
     this.mobileOpen.set(false);
+  }
+
+  skipToContent(event: Event): void {
+    event.preventDefault();
+    if (!isPlatformBrowser(this.platformId)) return;
+    const target = this.document.getElementById('main-content');
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 }

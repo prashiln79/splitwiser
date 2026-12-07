@@ -9,21 +9,22 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
   imports: [RouterLink, BreadcrumbsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="border-b border-slate-100 bg-slate-50/70 py-12 sm:py-16">
-      <div class="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
+    <section class="relative overflow-hidden border-b border-[var(--border)] py-12 sm:py-16">
+      <div class="hero-facets-pattern" aria-hidden="true"></div>
+      <div class="relative z-10 mx-auto max-w-4xl px-4 sm:px-8">
         <app-breadcrumbs [items]="breadcrumbs" />
-        <span class="text-xs font-bold tracking-wider text-blue-600 uppercase">Legal &amp; Data Safety</span>
-        <h1 class="mt-2 text-3xl font-black tracking-tight text-slate-900 sm:text-5xl">
+        <span class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">Legal &amp; Data Safety</span>
+        <h1 class="mt-2 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-5xl">
           Privacy Policy
         </h1>
-        <p class="mt-3 text-sm font-medium text-slate-600 sm:text-base">
-          Applies to <strong>Tapit – Split Expenses</strong> (package <code class="rounded bg-slate-200/70 px-1.5 py-0.5 text-xs">{{ packageId }}</code>) · Effective Date: February 20, 2026
+        <p class="mt-3 text-sm font-medium text-[var(--text-muted)] sm:text-base">
+          Applies to <strong>Tapit – Split Expenses</strong> (package <code class="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-xs">{{ packageId }}</code>) · Effective Date: February 20, 2026
         </p>
       </div>
     </section>
 
     <section class="py-12 sm:py-16">
-      <div class="article-prose mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
+      <div class="article-prose mx-auto max-w-4xl px-4 sm:px-8">
         <p>
           <strong>Prashil Wadkar</strong> built <strong>Tapit – Split Expenses</strong> ({{ packageId }}) as a free Android application with no third-party advertising networks. This Privacy Policy describes how information is collected, stored, protected, and deleted when you use the Tapit app and companion website.
         </p>

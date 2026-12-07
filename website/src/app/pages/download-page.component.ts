@@ -16,19 +16,19 @@ import { SeoService } from '../services/seo.service';
         alt="Tapit – Split Expenses icon"
         width="72"
         height="72"
-        class="mx-auto h-18 w-18 rounded-2xl border border-slate-200 shadow-sm"
+        class="mx-auto h-18 w-18 rounded-2xl border border-[var(--border)] shadow-sm"
       />
-      <h1 class="mt-6 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl">
+      <h1 class="mt-6 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-4xl">
         Download Tapit – Split Expenses
       </h1>
-      <p class="mt-3 text-base text-slate-600">
+      <p class="mt-3 text-base text-[var(--text-muted)]">
         Redirecting you to the official Google Play Store listing for Android...
       </p>
       <div class="mt-8 flex justify-center">
-        <app-play-cta variant="primary" />
+        <app-play-cta variant="gradient" />
       </div>
-      <p class="mt-6 text-sm text-slate-500">
-        Or explore <a routerLink="/features" class="font-bold text-blue-600 hover:underline">Tapit features</a> &amp; <a routerLink="/blog" class="font-bold text-blue-600 hover:underline">expense guides</a>.
+      <p class="mt-6 text-sm text-[var(--text-muted)]">
+        Or explore <a routerLink="/features" class="font-bold text-[var(--accent)] hover:underline">Tapit features</a> &amp; <a routerLink="/blog" class="font-bold text-[var(--accent)] hover:underline">expense guides</a>.
       </p>
     </section>
   `,

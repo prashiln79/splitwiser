@@ -12,16 +12,17 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
   imports: [FormsModule, BreadcrumbsComponent, BlogCardComponent, PlayCtaComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="border-b border-slate-100 bg-gradient-to-b from-blue-50/60 to-white py-12 sm:py-16">
-      <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+    <section class="relative overflow-hidden border-b border-[var(--border)] py-12 sm:py-16">
+      <div class="hero-facets-pattern" aria-hidden="true"></div>
+      <div class="relative z-10 mx-auto max-w-[1120px] px-4 sm:px-8">
         <app-breadcrumbs [items]="breadcrumbs" />
         <div class="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <div class="max-w-2xl">
-            <span class="text-xs font-bold tracking-wider text-blue-600 uppercase">Tapit Blog</span>
-            <h1 class="mt-2 text-3xl font-black tracking-tight text-slate-900 sm:text-5xl">
+            <span class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">Tapit Blog</span>
+            <h1 class="mt-2 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-5xl">
               Smart guides for shared expenses &amp; household money
             </h1>
-            <p class="mt-4 text-lg leading-relaxed text-slate-600">
+            <p class="mt-4 text-lg leading-relaxed text-[var(--text)]">
               Practical Indian playbooks on splitting bills with friends, flatmates, trips, families, and managing personal budgets without Excel or paywalls.
             </p>
           </div>
@@ -31,16 +32,14 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
         </div>
 
         <!-- Filter Bar -->
-        <div class="mt-8 flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div class="mt-8 flex flex-col gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex flex-wrap gap-2" role="group" aria-label="Filter articles by category">
             <button
               type="button"
               (click)="selectedCategory.set('All')"
               class="rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors sm:text-sm"
-              [class.bg-blue-600]="selectedCategory() === 'All'"
-              [class.text-white]="selectedCategory() === 'All'"
-              [class.bg-slate-100]="selectedCategory() !== 'All'"
-              [class.text-slate-700]="selectedCategory() !== 'All'"
+              [style.background-color]="selectedCategory() === 'All' ? 'var(--accent)' : 'var(--surface-subtle)'"
+              [style.color]="selectedCategory() === 'All' ? 'var(--accent-contrast)' : 'var(--text-strong)'"
             >
               All ({{ allPosts.length }})
             </button>
@@ -49,10 +48,8 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
                 type="button"
                 (click)="selectedCategory.set(category)"
                 class="rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors sm:text-sm"
-                [class.bg-blue-600]="selectedCategory() === category"
-                [class.text-white]="selectedCategory() === category"
-                [class.bg-slate-100]="selectedCategory() !== category"
-                [class.text-slate-700]="selectedCategory() !== category"
+                [style.background-color]="selectedCategory() === category ? 'var(--accent)' : 'var(--surface-subtle)'"
+                [style.color]="selectedCategory() === category ? 'var(--accent-contrast)' : 'var(--text-strong)'"
               >
                 {{ category }}
               </button>
@@ -67,10 +64,10 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
               [ngModel]="searchQuery()"
               (ngModelChange)="searchQuery.set($event)"
               placeholder="Search guides (e.g. trip, rent, UPI)..."
-              class="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
+              class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] py-2 pl-9 pr-3 text-sm text-[var(--text-strong)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:bg-[var(--surface)] focus:outline-none"
             />
             <svg
-              class="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400"
+              class="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--text-muted)]"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -85,7 +82,7 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
     </section>
 
     <section class="py-12 sm:py-16">
-      <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+      <div class="mx-auto max-w-[1120px] px-4 sm:px-8">
         @if (filteredPosts().length > 0) {
           <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             @for (post of filteredPosts(); track post.slug) {
@@ -93,14 +90,10 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
             }
           </div>
         } @else {
-          <div class="rounded-2xl border border-slate-200 bg-slate-50 p-10 text-center">
-            <p class="text-base font-bold text-slate-900">No articles match "{{ searchQuery() }}"</p>
-            <p class="mt-2 text-sm text-slate-600">Try clearing the search query or switching back to All categories.</p>
-            <button
-              type="button"
-              (click)="resetFilters()"
-              class="mt-4 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700"
-            >
+          <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-10 text-center">
+            <p class="text-base font-bold text-[var(--text-strong)]">No articles match "{{ searchQuery() }}"</p>
+            <p class="mt-2 text-sm text-[var(--text-muted)]">Try clearing the search query or switching back to All categories.</p>
+            <button type="button" (click)="resetFilters()" class="btn-tactile mt-4">
               Show all articles
             </button>
           </div>

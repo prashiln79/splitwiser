@@ -115,16 +115,17 @@ const FEATURE_GROUPS: readonly FeatureGroup[] = [
   imports: [RouterLink, BreadcrumbsComponent, PlayCtaComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="border-b border-slate-100 bg-gradient-to-b from-blue-50/60 to-white py-12 sm:py-16">
-      <div class="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
+    <section class="relative overflow-hidden border-b border-[var(--border)] py-12 sm:py-16">
+      <div class="hero-facets-pattern" aria-hidden="true"></div>
+      <div class="relative z-10 mx-auto max-w-5xl px-4 sm:px-8">
         <app-breadcrumbs [items]="breadcrumbs" />
         <div class="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
           <div class="max-w-2xl">
-            <span class="text-xs font-bold tracking-wider text-blue-600 uppercase">Features</span>
-            <h1 class="mt-2 text-3xl font-black tracking-tight text-slate-900 sm:text-5xl">
+            <span class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">Features</span>
+            <h1 class="mt-2 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-5xl">
               Every capability inside Tapit, free with zero ads
             </h1>
-            <p class="mt-4 text-lg leading-relaxed text-slate-600">
+            <p class="mt-4 text-lg leading-relaxed text-[var(--text)]">
               Built for roommates, friends, couples, families, and travelers on Android who value exact math, offline speed, and privacy.
             </p>
           </div>
@@ -136,43 +137,42 @@ const FEATURE_GROUPS: readonly FeatureGroup[] = [
     </section>
 
     <section class="py-12 sm:py-16">
-      <div class="mx-auto max-w-5xl space-y-14 px-4 sm:px-6 lg:px-8">
+      <div class="mx-auto max-w-5xl space-y-10 px-4 sm:px-8">
         @for (group of featureGroups; track group.badge) {
-          <div class="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8">
+          <div class="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-8">
             <div class="max-w-2xl">
-              <span class="inline-block rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">
+              <span class="inline-block rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-bold text-[var(--accent)]">
                 {{ group.badge }}
               </span>
-              <h2 class="mt-3 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+              <h2 class="mt-3 text-2xl font-extrabold tracking-tight text-[var(--text-strong)] sm:text-3xl">
                 {{ group.title }}
               </h2>
-              <p class="mt-2.5 text-sm leading-relaxed text-slate-600 sm:text-base">
+              <p class="mt-2.5 text-sm leading-relaxed text-[var(--text-muted)] sm:text-base">
                 {{ group.summary }}
               </p>
             </div>
 
             <div class="mt-7 grid gap-5 sm:grid-cols-2">
               @for (item of group.items; track item.name) {
-                <div class="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-5">
-                  <h3 class="text-base font-bold text-slate-900">{{ item.name }}</h3>
-                  <p class="mt-1.5 text-sm leading-relaxed text-slate-600">{{ item.detail }}</p>
+                <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
+                  <h3 class="text-base font-bold text-[var(--text-strong)]">{{ item.name }}</h3>
+                  <p class="mt-1.5 text-sm leading-relaxed text-[var(--text-muted)]">{{ item.detail }}</p>
                 </div>
               }
             </div>
           </div>
         }
 
-        <!-- Honest Scope Transparency Note -->
-        <div class="rounded-3xl border border-blue-200 bg-blue-50/60 p-6 sm:p-8">
-          <h2 class="text-xl font-extrabold text-slate-900">What Tapit intentionally does not do</h2>
-          <p class="mt-2 text-sm leading-relaxed text-slate-700 sm:text-base">
+        <div class="rounded-3xl border border-[var(--border-card)] bg-[var(--surface-pastel)] p-6 sm:p-8">
+          <h2 class="text-xl font-extrabold text-[var(--text-strong)]">What Tapit intentionally does not do</h2>
+          <p class="mt-2 text-sm leading-relaxed text-[var(--text)] sm:text-base">
             We believe clarity builds trust. Tapit does <strong>not</strong> scrape your bank SMS inbox, does <strong>not</strong> collect ad identifiers or show promotional popups, and does <strong>not</strong> execute money transfers directly inside the app (you settle cleanly via your preferred UPI/cash method and tap Settle Up to record it). Currently Tapit is Android-only on Google Play.
           </p>
           <div class="mt-5 flex flex-wrap items-center gap-4">
-            <a routerLink="/blog/best-free-splitwise-alternatives-india" class="text-sm font-bold text-blue-700 hover:underline">
+            <a routerLink="/blog/best-free-splitwise-alternatives-india" class="text-sm font-bold text-[var(--accent)] hover:underline">
               Read Splitwise Alternatives Comparison →
             </a>
-            <a routerLink="/privacy-policy" class="text-sm font-bold text-slate-700 hover:text-blue-700 hover:underline">
+            <a routerLink="/privacy-policy" class="text-sm font-bold text-[var(--text-strong)] hover:text-[var(--accent)] hover:underline">
               Review Data Safety &amp; Privacy →
             </a>
           </div>

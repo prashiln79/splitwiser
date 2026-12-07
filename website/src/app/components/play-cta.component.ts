@@ -12,18 +12,14 @@ import { SITE_CONFIG } from '../data/site.config';
       [attr.aria-label]="ariaLabel()"
       [class]="buttonClasses()"
     >
-      <svg
-        class="h-5 w-5 shrink-0"
-        viewBox="0 0 24 24"
-        fill="currentColor"
-        aria-hidden="true"
-      >
-        <path
-          d="M3.609 1.814L13.792 12 3.61 22.186a1.57 1.57 0 0 1-.61-1.242V3.056c0-.49.224-.953.609-1.242zm11.243 11.245l2.585 2.585-10.97 6.329 8.385-8.914zm3.516-2.03l2.97 1.714c.882.509.882 1.784 0 2.293l-2.97 1.714-2.852-2.853 2.852-2.868zM6.467 2.027l10.97 6.329-2.585 2.585-8.385-8.914z"
-        />
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" class="shrink-0">
+        <path d="M3.6 2.3a1.4 1.4 0 0 0-.6 1.16v17.08c0 .5.23.93.6 1.16l.1.06 9.57-9.57v-.22L3.7 2.24l-.1.06z" fill="#32BBFF" />
+        <path d="M16.37 15.07l-3.19-3.19v-.22l3.19-3.19.07.04 3.78 2.15c1.08.61 1.08 1.61 0 2.22l-3.78 2.15-.07.04z" fill="#FFCE00" />
+        <path d="M13.1 11.99L4.16 20.93c.33.19.77.17 1.25-.1l8.78-4.99-1.09-3.85z" fill="#F04A49" />
+        <path d="M13.1 11.56l1.09-3.85L5.41 2.72c-.48-.27-.92-.29-1.25-.1l8.94 8.94z" fill="#32DE84" />
       </svg>
       <span class="flex flex-col text-left leading-tight">
-        <span class="text-[10px] font-medium tracking-wide uppercase opacity-85">
+        <span class="text-[10px] font-semibold tracking-wider uppercase opacity-85">
           {{ sublabel() }}
         </span>
         <span class="text-sm font-bold tracking-tight">
@@ -36,23 +32,20 @@ import { SITE_CONFIG } from '../data/site.config';
 export class PlayCtaComponent {
   readonly playStoreUrl = SITE_CONFIG.playStoreUrl;
   readonly label = input('Google Play');
-  readonly sublabel = input('Download on');
+  readonly sublabel = input('Get it on');
   readonly ariaLabel = input('Download Tapit – Split Expenses free on Google Play');
-  readonly variant = input<'primary' | 'dark' | 'white'>('primary');
+  readonly variant = input<'primary' | 'dark' | 'gradient'>('primary');
   readonly fullWidth = input(false);
 
   buttonClasses(): string {
-    const base =
-      'inline-flex items-center justify-center gap-3 rounded-xl px-5 py-3 transition-all duration-150 active:scale-[0.99]';
-    const width = this.fullWidth() ? 'w-full' : '';
-
+    const width = this.fullWidth() ? 'w-full justify-center' : '';
     switch (this.variant()) {
       case 'dark':
-        return `${base} ${width} bg-slate-900 text-white shadow-sm hover:bg-slate-800`;
-      case 'white':
-        return `${base} ${width} bg-white text-slate-900 shadow-sm ring-1 ring-white/25 hover:bg-blue-50`;
+        return `google-play-badge ${width}`;
+      case 'gradient':
+        return `btn-tactile btn-hero-cta ${width}`;
       default:
-        return `${base} ${width} bg-blue-600 text-white shadow-sm shadow-blue-600/20 hover:bg-blue-700`;
+        return `btn-tactile ${width}`;
     }
   }
 }

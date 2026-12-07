@@ -18,14 +18,15 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (post(); as article) {
-      <article class="bg-white">
+      <article>
         <!-- Header -->
-        <header class="border-b border-slate-100 bg-gradient-to-b from-blue-50/50 to-white pb-10 pt-10 sm:pb-12 sm:pt-14">
-          <div class="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
+        <header class="relative overflow-hidden border-b border-[var(--border)] pb-10 pt-10 sm:pb-12 sm:pt-14">
+          <div class="hero-facets-pattern" aria-hidden="true"></div>
+          <div class="relative z-10 mx-auto max-w-4xl px-4 sm:px-8">
             <app-breadcrumbs [items]="breadcrumbs()" />
 
-            <div class="flex flex-wrap items-center gap-2.5 text-xs font-medium text-slate-500 sm:text-sm">
-              <span class="rounded-full bg-blue-50 px-3 py-1 font-bold text-blue-700">
+            <div class="flex flex-wrap items-center gap-2.5 text-xs font-medium text-[var(--text-muted)] sm:text-sm">
+              <span class="rounded-full bg-[var(--accent-soft)] px-3 py-1 font-bold text-[var(--accent)]">
                 {{ article.category }}
               </span>
               <span aria-hidden="true">·</span>
@@ -38,11 +39,11 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
               <span>{{ article.readingMinutes }} min read</span>
             </div>
 
-            <h1 class="mt-4 text-3xl font-black tracking-tight text-slate-900 sm:text-4xl lg:text-5xl">
+            <h1 class="mt-4 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-4xl lg:text-5xl">
               {{ article.title }}
             </h1>
 
-            <p class="mt-4 text-lg leading-relaxed text-slate-600">
+            <p class="mt-4 text-lg leading-relaxed text-[var(--text)]">
               {{ article.description }}
             </p>
 
@@ -52,15 +53,15 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
                 alt="Tapit logo"
                 width="36"
                 height="36"
-                class="h-9 w-9 rounded-full border border-slate-200 object-cover"
+                class="h-9 w-9 rounded-full border border-[var(--border)] object-cover"
               />
               <div class="text-sm">
-                <p class="font-bold text-slate-900">{{ article.author }}</p>
-                <p class="text-xs text-slate-500">Creator of Tapit – Split Expenses</p>
+                <p class="font-bold text-[var(--text-strong)]">{{ article.author }}</p>
+                <p class="text-xs text-[var(--text-muted)]">Creator of Tapit – Split Expenses</p>
               </div>
             </div>
 
-            <div class="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+            <div class="mt-8 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)]">
               <img
                 [src]="article.coverImage"
                 [alt]="article.coverAlt"
@@ -75,17 +76,17 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
         </header>
 
         <!-- Body & Table of Contents -->
-        <div class="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
+        <div class="mx-auto max-w-[1120px] px-4 py-10 sm:px-8 sm:py-14">
           <div class="grid gap-10 lg:grid-cols-12">
             <!-- Sticky Sidebar TOC on Desktop -->
             @if (article.toc.length > 0) {
               <aside class="lg:col-span-4 lg:order-2">
-                <div class="space-y-6 lg:sticky lg:top-24">
+                <div class="space-y-6 lg:sticky lg:top-8">
                   <nav
                     aria-label="Table of contents"
-                    class="rounded-2xl border border-slate-200 bg-slate-50/70 p-5"
+                    class="rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5"
                   >
-                    <p class="text-xs font-bold tracking-wider text-slate-900 uppercase">In this guide</p>
+                    <p class="text-xs font-bold tracking-wider text-[var(--text-strong)] uppercase">In this guide</p>
                     <ul class="mt-3 space-y-2 text-sm">
                       @for (item of article.toc; track item.id) {
                         <li [class.pl-3]="item.level === 3">
@@ -93,7 +94,7 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
                             [routerLink]="[]"
                             [fragment]="item.id"
                             (click)="scrollToHeading($event, item.id)"
-                            class="block leading-snug text-slate-600 hover:text-blue-600"
+                            class="block leading-snug text-[var(--text-muted)] hover:text-[var(--accent)]"
                             [class.font-semibold]="item.level === 2"
                           >
                             {{ item.text }}
@@ -103,17 +104,16 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
                     </ul>
                   </nav>
 
-                  <!-- Compact Sidebar App Promo -->
-                  <div class="hidden rounded-2xl border border-blue-200 bg-blue-50/60 p-6 lg:block">
-                    <p class="text-xs font-bold tracking-wider text-blue-700 uppercase">Free Android App</p>
-                    <h2 class="mt-1.5 text-lg font-extrabold text-slate-900">
+                  <div class="hidden rounded-2xl border border-[var(--border-card)] bg-[var(--surface)] p-6 shadow-sm lg:block">
+                    <p class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">Free Android App</p>
+                    <h2 class="mt-1.5 text-lg font-extrabold text-[var(--text-strong)]">
                       {{ article.ctaHeading }}
                     </h2>
-                    <p class="mt-2 text-sm leading-relaxed text-slate-600">
+                    <p class="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
                       {{ article.ctaDescription }}
                     </p>
                     <div class="mt-4">
-                      <app-play-cta variant="primary" [fullWidth]="true" />
+                      <app-play-cta variant="gradient" [fullWidth]="true" />
                     </div>
                   </div>
                 </div>
@@ -129,22 +129,19 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
               ></div>
 
               <!-- End of Article CTA Card -->
-              <div class="mt-12 rounded-3xl border border-blue-200 bg-gradient-to-br from-blue-50 via-white to-blue-50/60 p-6 sm:p-8">
-                <span class="inline-block rounded-full bg-blue-600 px-3 py-1 text-xs font-bold text-white">
+              <div class="mt-12 rounded-2xl border border-[var(--border-card)] bg-[var(--surface-pastel)] p-6 sm:p-8">
+                <span class="inline-block rounded-full bg-[var(--accent)] px-3 py-1 text-xs font-bold text-[var(--accent-contrast)]">
                   Try Tapit Free on Android
                 </span>
-                <h2 class="mt-3 text-2xl font-extrabold tracking-tight text-slate-900">
+                <h2 class="mt-3 text-2xl font-extrabold tracking-tight text-[var(--text-strong)]">
                   {{ article.ctaHeading }}
                 </h2>
-                <p class="mt-2.5 max-w-xl text-sm leading-relaxed text-slate-600 sm:text-base">
+                <p class="mt-2.5 max-w-xl text-sm leading-relaxed text-[var(--text)] sm:text-base">
                   {{ article.ctaDescription }}
                 </p>
                 <div class="mt-6 flex flex-wrap items-center gap-4">
                   <app-play-cta variant="primary" />
-                  <a
-                    routerLink="/features"
-                    class="text-sm font-bold text-blue-700 hover:underline"
-                  >
+                  <a routerLink="/features" class="text-sm font-bold text-[var(--accent)] hover:underline">
                     See all features →
                   </a>
                 </div>
@@ -153,7 +150,7 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
               <!-- Article FAQs -->
               @if (article.faqs.length > 0) {
                 <section class="mt-12">
-                  <h2 class="mb-5 text-2xl font-extrabold tracking-tight text-slate-900">
+                  <h2 class="mb-5 text-2xl font-extrabold tracking-tight text-[var(--text-strong)]">
                     Common questions
                   </h2>
                   <app-faq-accordion [faqs]="article.faqs" />
@@ -161,9 +158,9 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
               }
 
               <!-- Tags -->
-              <div class="mt-10 flex flex-wrap gap-2 border-t border-slate-200 pt-6">
+              <div class="mt-10 flex flex-wrap gap-2 border-t border-[var(--border)] pt-6">
                 @for (tag of article.tags; track tag) {
-                  <span class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600">
+                  <span class="rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1 text-xs font-medium text-[var(--text-muted)]">
                     #{{ tag }}
                   </span>
                 }
@@ -175,16 +172,16 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
 
       <!-- Related Guides -->
       @if (relatedPosts().length > 0) {
-        <section class="border-t border-slate-200 bg-slate-50/70 py-14 sm:py-16">
-          <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <section class="border-t border-[var(--border)] bg-[var(--surface-subtle)] py-14 sm:py-16">
+          <div class="mx-auto max-w-[1120px] px-4 sm:px-8">
             <div class="flex items-end justify-between gap-4">
               <div>
-                <h2 class="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+                <h2 class="text-2xl font-extrabold tracking-tight text-[var(--text-strong)] sm:text-3xl">
                   Related guides
                 </h2>
-                <p class="mt-1 text-sm text-slate-600">Continue exploring practical expense sharing strategies.</p>
+                <p class="mt-1 text-sm text-[var(--text-muted)]">Continue exploring practical expense sharing strategies.</p>
               </div>
-              <a routerLink="/blog" class="text-sm font-bold text-blue-600 hover:text-blue-700">
+              <a routerLink="/blog" class="text-sm font-bold text-[var(--accent)] hover:underline">
                 All articles →
               </a>
             </div>
@@ -198,16 +195,16 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
       }
     } @else {
       <section class="mx-auto max-w-2xl px-4 py-20 text-center sm:px-6">
-        <span class="text-xs font-bold tracking-wider text-blue-600 uppercase">Article Not Found</span>
-        <h1 class="mt-2 text-3xl font-black text-slate-900">We couldn't find that article</h1>
-        <p class="mt-3 text-base text-slate-600">
+        <span class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">Article Not Found</span>
+        <h1 class="mt-2 text-3xl font-black text-[var(--text-strong)]">We couldn't find that article</h1>
+        <p class="mt-3 text-base text-[var(--text-muted)]">
           The guide URL may have moved or is not published yet. Browse all Tapit blog articles below.
         </p>
         <div class="mt-6 flex justify-center gap-3">
-          <a routerLink="/blog" class="rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white hover:bg-blue-700">
+          <a routerLink="/blog" class="btn-tactile">
             Browse Blog
           </a>
-          <a routerLink="/" class="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50">
+          <a routerLink="/" class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-5 py-2.5 text-sm font-bold text-[var(--text-strong)]">
             Go Home
           </a>
         </div>
