@@ -254,22 +254,39 @@ function run() {
 
     const seoTitle = typeof data.seoTitle === 'string' && data.seoTitle.trim() ? data.seoTitle.trim() : title;
     const description = ensureString(data.description, 'description', filename);
+    const socialDescription =
+      typeof data.socialDescription === 'string' && data.socialDescription.trim()
+        ? data.socialDescription.trim()
+        : description;
     const date = ensureString(data.date, 'date', filename);
     const updatedAt = typeof data.updatedAt === 'string' && data.updatedAt.trim() ? data.updatedAt.trim() : date;
-    const author = typeof data.author === 'string' && data.author.trim() ? data.author.trim() : 'Tapit Editorial Team';
+    const author = typeof data.author === 'string' && data.author.trim() ? data.author.trim() : 'Prashil Wadkar';
     const category = ensureString(data.category, 'category', filename);
+    const primaryKeyword =
+      typeof data.primaryKeyword === 'string' && data.primaryKeyword.trim()
+        ? data.primaryKeyword.trim()
+        : title.toLowerCase();
+    const secondaryKeywords = ensureStringArray(data.secondaryKeywords, []);
     const tags = ensureStringArray(data.tags, [category]);
-    const keywords = ensureStringArray(data.keywords, tags);
+    const keywords = ensureStringArray(
+      data.keywords,
+      [primaryKeyword, ...secondaryKeywords, ...tags].filter(Boolean)
+    );
     const coverImage = typeof data.coverImage === 'string' && data.coverImage.trim()
       ? data.coverImage.trim().replace(/^\/+/, '')
       : 'images/tapit-feature-banner.jpg';
     const coverAlt = ensureString(data.coverAlt || title, 'coverAlt', filename);
+    const suggestedImageConcept =
+      typeof data.suggestedImageConcept === 'string' && data.suggestedImageConcept.trim()
+        ? data.suggestedImageConcept.trim()
+        : `Clean editorial illustration representing ${title}`;
+    const internalLinks = ensureStringArray(data.internalLinks, []);
     const ctaHeading = typeof data.ctaHeading === 'string' && data.ctaHeading.trim()
       ? data.ctaHeading.trim()
       : 'Split every shared rupee clearly with Tapit';
     const ctaDescription = typeof data.ctaDescription === 'string' && data.ctaDescription.trim()
       ? data.ctaDescription.trim()
-      : 'Track trips, flatmate bills, and personal expenses offline on Android with zero ads or paywalls.';
+      : 'Try Tapit – Split Expenses, a free Android app for shared groups, trips, and personal spending.';
     const faqs = ensureFaqs(data.faqs);
     const featured = Boolean(data.featured);
 
@@ -280,14 +297,19 @@ function run() {
       title,
       seoTitle,
       description,
+      socialDescription,
       date,
       updatedAt,
       author,
       category,
+      primaryKeyword,
+      secondaryKeywords,
       tags,
       keywords,
       coverImage,
       coverAlt,
+      suggestedImageConcept,
+      internalLinks,
       readingMinutes: rendered.readingMinutes,
       wordCount: rendered.wordCount,
       featured,

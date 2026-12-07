@@ -394,7 +394,7 @@ const HOME_FAQS: readonly BlogFaq[] = [
             </p>
           </div>
           <a routerLink="/blog" class="btn-tactile shrink-0">
-            Browse all 10 guides →
+            Browse all guides →
           </a>
         </div>
 

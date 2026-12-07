@@ -137,8 +137,7 @@ export class BlogListPageComponent {
   constructor() {
     this.seo.update({
       title: 'Blog | Expense Splitting Guides, App Comparisons & Budgeting Tips – Tapit',
-      description:
-        'Explore 10 detailed guides on free Splitwise alternatives in India, roommate expense systems, trip bill settlement, household budgeting, and splitting formulas.',
+      description: `Explore ${this.allPosts.length} detailed guides on free Splitwise alternatives in India, roommate expense systems, trip settlement, couples, PG life, and household budgets.`,
       path: '/blog',
       ogType: 'website',
       schemas: [

@@ -9,6 +9,8 @@ export const GENERATED_SITE_ENV = {
 } as const;
 
 export const BLOG_CATEGORIES: readonly string[] = [
+  "Couples Finance",
+  "Students & PG",
   "App Comparisons",
   "Guides",
   "Travel & Trips",
@@ -18,14 +20,124 @@ export const BLOG_CATEGORIES: readonly string[] = [
 
 export const BLOG_SUMMARIES: readonly BlogSummary[] = [
   {
+    "slug": "how-to-share-expenses-as-a-couple-in-india",
+    "title": "How to Share Expenses as a Couple in India",
+    "seoTitle": "How Couples Share Expenses Fairly in India (3 Methods)",
+    "description": "Compare 50/50, proportional income splits, and rotating tabs for Indian couples sharing dates, rent, groceries, and travel without money stress.",
+    "socialDescription": "Equal 50/50, proportional income percentages, or bill swapping—see which shared expense system fits dating, live-in, and married couples best.",
+    "date": "2026-04-06",
+    "updatedAt": "2026-04-08",
+    "author": "Prashil Wadkar",
+    "category": "Couples Finance",
+    "primaryKeyword": "how to share expenses as a couple in india",
+    "secondaryKeywords": [
+      "how couples split rent and bills 50 50 or proportional",
+      "expense tracker app for couples india free",
+      "live in partner expense sharing rules",
+      "keep personal spending private shared home app"
+    ],
+    "tags": [
+      "Couples",
+      "Relationships",
+      "Fairness",
+      "Personal Finance"
+    ],
+    "keywords": [
+      "how to share expenses as a couple in india",
+      "how couples split rent and bills 50 50 or proportional",
+      "expense tracker app for couples india free",
+      "live in partner expense sharing rules",
+      "keep personal spending private shared home app",
+      "Couples",
+      "Relationships",
+      "Fairness",
+      "Personal Finance"
+    ],
+    "coverImage": "images/tapit-settled-balances.png",
+    "coverAlt": "Couple managing joint household costs and dates while preserving individual balance privacy",
+    "suggestedImageConcept": "Relaxed Indian Sunday breakfast for two—filter coffee and dosa alongside a calm Android screen showing a clean Couple group and private Personal ledger side by side.",
+    "internalLinks": [
+      "/features",
+      "/blog/how-to-manage-monthly-household-expenses",
+      "/blog/best-free-expense-tracker-apps-for-families-in-india"
+    ],
+    "readingMinutes": 4,
+    "wordCount": 765,
+    "featured": false,
+    "relatedSlugs": [
+      "how-to-manage-monthly-household-expenses",
+      "how-to-calculate-shared-expenses-between-friends",
+      "best-free-expense-tracker-apps-for-families-in-india"
+    ]
+  },
+  {
+    "slug": "how-to-manage-expenses-in-college-hostel-or-pg",
+    "title": "How to Manage Expenses in a College Hostel or PG",
+    "seoTitle": "Manage College Hostel & PG Expenses Simply (India Guide)",
+    "description": "A practical hostel and PG money guide for Indian students: handle late-night food splits, room supplies, printing costs, and tight monthly budgets.",
+    "socialDescription": "Stretch a student allowance across mess bills, midnight food splits, exam prints, and PG shared tabs without awkward IOUs or hitting the 18th broke.",
+    "date": "2026-04-04",
+    "updatedAt": "2026-04-08",
+    "author": "Prashil Wadkar",
+    "category": "Students & PG",
+    "primaryKeyword": "manage college hostel and pg expenses",
+    "secondaryKeywords": [
+      "student expense tracker india free",
+      "split pg roommate bills canteen zomato",
+      "college monthly budget india rupees",
+      "how hostel roommates split expenses"
+    ],
+    "tags": [
+      "Students",
+      "Hostel & PG",
+      "Budgeting",
+      "India"
+    ],
+    "keywords": [
+      "manage college hostel and pg expenses",
+      "student expense tracker india free",
+      "split pg roommate bills canteen zomato",
+      "college monthly budget india rupees",
+      "how hostel roommates split expenses",
+      "Students",
+      "Hostel & PG",
+      "Budgeting",
+      "India"
+    ],
+    "coverImage": "images/tapit-friends-sharing.png",
+    "coverAlt": "Indian college hostel friends splitting evening canteen tea, takeout, and shared study supplies",
+    "suggestedImageConcept": "Cozy Indian hostel desk late evening—two laptops, notebooks, a chai glass, and an Android phone displaying a small monthly student budget safely below ₹10,000.",
+    "internalLinks": [
+      "/features",
+      "/blog/how-to-split-expenses-with-friends-easily",
+      "/blog/how-to-manage-shared-expenses-between-roommates"
+    ],
+    "readingMinutes": 4,
+    "wordCount": 739,
+    "featured": false,
+    "relatedSlugs": [
+      "best-free-splitwise-alternatives-india",
+      "best-free-expense-tracker-apps-for-families-in-india",
+      "how-to-split-expenses-with-friends-easily"
+    ]
+  },
+  {
     "slug": "best-free-splitwise-alternatives-india",
     "title": "Best Free Splitwise Alternatives in India (2026)",
-    "seoTitle": "Best Free Splitwise Alternatives in India (2026) | No Daily Limits",
-    "description": "Looking for free Splitwise alternatives in India without daily expense caps or ads? Compare Tapit, Tricount, Splittr, Settle Up, and spreadsheets.",
+    "seoTitle": "Best Free Splitwise Alternatives in India (2026) | Tapit",
+    "description": "Compare free Splitwise alternatives in India for 2026 without daily expense caps: honest breakdown of Tapit, Tricount, Settle Up, and Google Sheets.",
+    "socialDescription": "Tired of hitting the 4-expense daily cap? Compare the best free, ad-free Splitwise alternatives for roommates, trips, and friend groups in India.",
     "date": "2026-04-02",
     "updatedAt": "2026-04-08",
     "author": "Prashil Wadkar",
     "category": "App Comparisons",
+    "primaryKeyword": "best free splitwise alternatives india",
+    "secondaryKeywords": [
+      "splitwise free alternative android",
+      "apps like splitwise without daily limit",
+      "free bill splitting app india",
+      "tapit vs splitwise vs tricount"
+    ],
     "tags": [
       "Splitwise Alternatives",
       "India",
@@ -35,29 +147,49 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
     "keywords": [
       "best free splitwise alternatives india",
       "splitwise free alternative android",
-      "apps like splitwise without limit",
-      "free bill splitting app india"
+      "apps like splitwise without daily limit",
+      "free bill splitting app india",
+      "tapit vs splitwise vs tricount",
+      "Splitwise Alternatives",
+      "India",
+      "Free Apps",
+      "Bill Splitting"
     ],
     "coverImage": "images/tapit-feature-banner.jpg",
-    "coverAlt": "Tapit – Split Expenses overview banner showing group expense sharing without ads",
-    "readingMinutes": 7,
-    "wordCount": 1285,
+    "coverAlt": "Tapit – Split Expenses overview banner showing ad-free group and personal expense tracking",
+    "suggestedImageConcept": "Editorial split-screen graphic comparing a blocked daily-limit timer prompt on the left with a calm emerald bill-splitting card showing zero limits and ₹0 pricing on the right.",
+    "internalLinks": [
+      "/features",
+      "/blog/splitwise-vs-free-expense-sharing-apps",
+      "/blog/how-to-manage-shared-expenses-between-roommates",
+      "/blog/how-to-track-group-expenses-without-excel"
+    ],
+    "readingMinutes": 6,
+    "wordCount": 1180,
     "featured": true,
     "relatedSlugs": [
       "splitwise-vs-free-expense-sharing-apps",
       "how-to-split-expenses-with-friends-easily",
-      "best-free-expense-tracker-apps-for-families-in-india"
+      "how-to-manage-expenses-in-college-hostel-or-pg"
     ]
   },
   {
     "slug": "how-to-split-expenses-with-friends-easily",
     "title": "How to Split Expenses with Friends Easily",
-    "seoTitle": "How to Split Expenses with Friends Easily (Without Awkwardness)",
-    "description": "Practical rules and methods to split dinners, cab rides, concerts, and weekend outings with friends without awkward money conversations.",
+    "seoTitle": "How to Split Expenses with Friends Without Awkwardness",
+    "description": "Practical rules for splitting restaurant dinners, shared cabs, mixed veg/non-veg bills, and UPI tabs with friends in India without awkward reminders.",
+    "socialDescription": "Stop sending uncomfortable WhatsApp reminders over ₹150 cab rides. Learn simple, fair ways to split group bills with friends in India.",
     "date": "2026-04-01",
-    "updatedAt": "2026-04-07",
+    "updatedAt": "2026-04-08",
     "author": "Prashil Wadkar",
     "category": "Guides",
+    "primaryKeyword": "how to split expenses with friends",
+    "secondaryKeywords": [
+      "split bills with friends fairly india",
+      "veg vs non veg bill split restaurant",
+      "how to ask friends to pay back upi",
+      "friend group expense tracker"
+    ],
     "tags": [
       "Friends",
       "Bill Splitting",
@@ -66,14 +198,25 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
     ],
     "keywords": [
       "how to split expenses with friends",
-      "split bills with friends easily",
+      "split bills with friends fairly india",
+      "veg vs non veg bill split restaurant",
+      "how to ask friends to pay back upi",
       "friend group expense tracker",
-      "stop awkward money talks friends"
+      "Friends",
+      "Bill Splitting",
+      "Social Etiquette",
+      "UPI"
     ],
     "coverImage": "images/tapit-friends-sharing.png",
-    "coverAlt": "Friends easily sharing cafe and outing expenses without stress",
+    "coverAlt": "Friends sharing cafe coffees, restaurant bills, and outing costs clearly without tension",
+    "suggestedImageConcept": "Warm daylight cafe table scene in India with four friends, two iced coffees, a shared platter, and a calm minimalist phone screen showing clean equal and itemized net balances.",
+    "internalLinks": [
+      "/features",
+      "/blog/how-to-calculate-shared-expenses-between-friends",
+      "/blog/best-free-splitwise-alternatives-india"
+    ],
     "readingMinutes": 4,
-    "wordCount": 745,
+    "wordCount": 736,
     "featured": true,
     "relatedSlugs": [
       "how-to-calculate-shared-expenses-between-friends",
@@ -84,12 +227,20 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
   {
     "slug": "best-apps-to-split-bills-during-group-trips",
     "title": "Best Apps to Split Bills During Group Trips",
-    "seoTitle": "Best Apps to Split Bills During Group Trips (Offline & Multi-Currency)",
-    "description": "Comparing the best apps to split bills during group trips in India and abroad—offline mode, simplify debts, multi-currency, and group budgets.",
+    "seoTitle": "Best Apps to Split Bills During Group Trips (2026)",
+    "description": "Tested group trip bill splitting apps for India and abroad—comparing offline SQLite sync, debt simplification, currency handling, and group budgets.",
+    "socialDescription": "Heading on a Goa, Manali, or Thailand group trip? Compare the best bill-splitting apps that handle offline entry, multiple payers, and simplified UPI payouts.",
     "date": "2026-03-30",
-    "updatedAt": "2026-04-07",
+    "updatedAt": "2026-04-08",
     "author": "Prashil Wadkar",
     "category": "Travel & Trips",
+    "primaryKeyword": "best apps to split bills during group trips",
+    "secondaryKeywords": [
+      "group trip expense tracker app india",
+      "offline travel bill splitter android",
+      "goa trip expense splitting app",
+      "multi currency group travel app"
+    ],
     "tags": [
       "Group Trips",
       "Travel",
@@ -98,14 +249,25 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
     ],
     "keywords": [
       "best apps to split bills during group trips",
-      "group trip expense tracker app",
-      "offline travel expense splitter",
-      "goa trip bill split app"
+      "group trip expense tracker app india",
+      "offline travel bill splitter android",
+      "goa trip expense splitting app",
+      "multi currency group travel app",
+      "Group Trips",
+      "Travel",
+      "Offline",
+      "Multi-Currency"
     ],
     "coverImage": "images/screens/tapit-trip-balances.svg",
-    "coverAlt": "Tapit trip balance screen showing simplified settlement transfers for a Goa group trip",
+    "coverAlt": "Tapit trip group balance view displaying simplified settlement transfers and offline sync",
+    "suggestedImageConcept": "Sunlit Indian coastal road trip mood—rental scooters, coffee stop, and an Android screen displaying simplified Goa Trip net settlements ready for one-tap payout.",
+    "internalLinks": [
+      "/features",
+      "/blog/how-to-settle-shared-expenses-during-a-trip",
+      "/blog/best-free-splitwise-alternatives-india"
+    ],
     "readingMinutes": 5,
-    "wordCount": 901,
+    "wordCount": 1016,
     "featured": true,
     "relatedSlugs": [
       "how-to-settle-shared-expenses-during-a-trip",
@@ -116,12 +278,20 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
   {
     "slug": "how-to-manage-shared-expenses-between-roommates",
     "title": "How to Manage Shared Expenses Between Roommates",
-    "seoTitle": "How to Manage Shared Expenses Between Roommates Without Conflict",
-    "description": "A practical roommate expense system for Indian flats and PGs: rent, maid, Wi-Fi, electricity, groceries, move-outs, and monthly settlement dates.",
+    "seoTitle": "How to Manage Shared Expenses Between Roommates",
+    "description": "A calm monthly system for splitting flatmate rent, maid, Wi-Fi, electricity, and groceries in India without WhatsApp chases or spreadsheet fights.",
+    "socialDescription": "Rent, maid, electricity, gas cylinders, and Blinkit runs—build a stress-free monthly expense system for shared Indian apartments and PGs.",
     "date": "2026-03-28",
-    "updatedAt": "2026-04-07",
+    "updatedAt": "2026-04-08",
     "author": "Prashil Wadkar",
     "category": "Roommates & Home",
+    "primaryKeyword": "how to manage shared expenses between roommates",
+    "secondaryKeywords": [
+      "roommate expense tracker india",
+      "how to split flat rent unequal rooms",
+      "split flatmate bills maid wifi groceries",
+      "monthly flatmate settlement routine"
+    ],
     "tags": [
       "Roommates",
       "Flatmates",
@@ -129,15 +299,27 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
       "Monthly Routine"
     ],
     "keywords": [
-      "manage shared expenses between roommates",
+      "how to manage shared expenses between roommates",
       "roommate expense tracker india",
-      "split flatmate bills rent wifi maid",
-      "shared apartment expense rules"
+      "how to split flat rent unequal rooms",
+      "split flatmate bills maid wifi groceries",
+      "monthly flatmate settlement routine",
+      "Roommates",
+      "Flatmates",
+      "Rent & Bills",
+      "Monthly Routine"
     ],
     "coverImage": "images/screens/tapit-home-overview.svg",
-    "coverAlt": "Tapit Home overview displaying flatmate group balance, rent ledger, and budget tracking",
+    "coverAlt": "Tapit Home group overview displaying flatmate net balance, shared rent bills, and monthly budget",
+    "suggestedImageConcept": "Warm morning kitchen scene in an Indian shared flat—three flatmates sharing tea beside milk packets and a notebook/Android screen showing settled monthly apartment utilities.",
+    "internalLinks": [
+      "/features",
+      "/blog/how-to-manage-monthly-household-expenses",
+      "/blog/best-free-splitwise-alternatives-india",
+      "/blog/how-to-manage-expenses-in-college-hostel-or-pg"
+    ],
     "readingMinutes": 4,
-    "wordCount": 722,
+    "wordCount": 820,
     "featured": true,
     "relatedSlugs": [
       "best-free-splitwise-alternatives-india",
@@ -148,12 +330,20 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
   {
     "slug": "how-to-track-group-expenses-without-excel",
     "title": "How to Track Group Expenses Without Excel",
-    "seoTitle": "How to Track Group Expenses Without Excel or Broken Formulas",
-    "description": "Tired of fixing broken Excel and Google Sheets formulas for group expenses? Discover a faster, mobile-first way to split and simplify bills.",
+    "seoTitle": "Track Group Expenses Without Excel or Broken Formulas",
+    "description": "Stop fixing broken Google Sheets formulas for shared trips and flat expenses. Switch to faster mobile bill splitting with one-tap CSV export anytime.",
+    "socialDescription": "Still maintaining a shared Google Sheet full of fragile SUMIF columns for your flat or group trip? Here is a faster, formula-free way that still exports to CSV.",
     "date": "2026-03-26",
-    "updatedAt": "2026-04-06",
+    "updatedAt": "2026-04-08",
     "author": "Prashil Wadkar",
     "category": "Guides",
+    "primaryKeyword": "how to track group expenses without excel",
+    "secondaryKeywords": [
+      "replace excel for shared group expenses",
+      "google sheets alternative bill splitting india",
+      "why spreadsheets fail for roommate bills",
+      "export group expenses csv android"
+    ],
     "tags": [
       "Excel Alternative",
       "Automation",
@@ -161,15 +351,26 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
       "Mobile Productivity"
     ],
     "keywords": [
-      "track group expenses without excel",
-      "replace excel for shared expenses",
-      "google sheets alternative bill splitting",
-      "why spreadsheets fail group expenses"
+      "how to track group expenses without excel",
+      "replace excel for shared group expenses",
+      "google sheets alternative bill splitting india",
+      "why spreadsheets fail for roommate bills",
+      "export group expenses csv android",
+      "Excel Alternative",
+      "Automation",
+      "Group Finance",
+      "Mobile Productivity"
     ],
     "coverImage": "images/screens/tapit-split-modes.svg",
-    "coverAlt": "Tapit expense splitting interface showing 6 clean split modes replacing messy Excel columns",
+    "coverAlt": "Tapit expense splitting screen displaying clean split modes replacing multi-column Excel spreadsheets",
+    "suggestedImageConcept": "Overwhelmed laptop screen showing tangled Excel grid lines and #REF! formula errors contrasted with a clean green Android ledger automatically showing net balances and one-tap CSV export.",
+    "internalLinks": [
+      "/features",
+      "/blog/how-to-calculate-shared-expenses-between-friends",
+      "/blog/best-free-splitwise-alternatives-india"
+    ],
     "readingMinutes": 4,
-    "wordCount": 726,
+    "wordCount": 734,
     "featured": false,
     "relatedSlugs": [
       "how-to-split-expenses-with-friends-easily",
@@ -180,12 +381,20 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
   {
     "slug": "splitwise-vs-free-expense-sharing-apps",
     "title": "Splitwise vs Free Expense Sharing Apps: Which Is Better?",
-    "seoTitle": "Splitwise vs Free Expense Sharing Apps (2026 Honest Comparison)",
-    "description": "Splitwise free limits vs free expense sharing apps like Tapit—compare features, limits, offline reliability, privacy, and total annual cost.",
+    "seoTitle": "Splitwise vs Free Expense Sharing Apps (2026 Guide)",
+    "description": "Compare Splitwise Free & Pro against zero-cap free expense sharing apps in India. Review daily entry limits, ads, offline speed, and privacy.",
+    "socialDescription": "Should your flat or travel group stay on Splitwise Pro or move to a free Android expense-sharing app like Tapit? Read an honest side-by-side comparison.",
     "date": "2026-03-24",
-    "updatedAt": "2026-04-06",
+    "updatedAt": "2026-04-08",
     "author": "Prashil Wadkar",
     "category": "App Comparisons",
+    "primaryKeyword": "splitwise vs free expense sharing apps",
+    "secondaryKeywords": [
+      "is splitwise pro worth it in india",
+      "splitwise 4 expense daily limit alternative",
+      "tapit vs splitwise comparison",
+      "free bill splitting apps no ads"
+    ],
     "tags": [
       "Splitwise",
       "Comparison",
@@ -194,14 +403,25 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
     ],
     "keywords": [
       "splitwise vs free expense sharing apps",
-      "is splitwise pro worth it india",
-      "splitwise daily limit alternative",
-      "tapit vs splitwise"
+      "is splitwise pro worth it in india",
+      "splitwise 4 expense daily limit alternative",
+      "tapit vs splitwise comparison",
+      "free bill splitting apps no ads",
+      "Splitwise",
+      "Comparison",
+      "Free Apps",
+      "Privacy"
     ],
     "coverImage": "images/tapit-settled-balances.png",
-    "coverAlt": "Settled group expenses and clear balance dashboard in a free expense sharing app",
+    "coverAlt": "Settled balances overview in a free expense sharing app showing zero debt",
+    "suggestedImageConcept": "Clean editorial graphic showing a calendar timer icon and ₹2,499 subscription card on one side opposite an unlocked zero-fee ledger on Android showing ₹0 Forever.",
+    "internalLinks": [
+      "/features",
+      "/blog/best-free-splitwise-alternatives-india",
+      "/blog/how-to-calculate-shared-expenses-between-friends"
+    ],
     "readingMinutes": 4,
-    "wordCount": 734,
+    "wordCount": 813,
     "featured": false,
     "relatedSlugs": [
       "best-free-splitwise-alternatives-india",
@@ -212,12 +432,20 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
   {
     "slug": "how-to-manage-monthly-household-expenses",
     "title": "How to Manage Monthly Household Expenses",
-    "seoTitle": "How to Manage Monthly Household Expenses (Step-by-Step Guide)",
-    "description": "Learn a practical system to budget, track, and review monthly household expenses across rent, groceries, utilities, and personal spending.",
+    "seoTitle": "How to Manage Monthly Household Expenses (India Guide)",
+    "description": "Build a realistic monthly household budget in India across fixed home bills, groceries, personal spending, and calm weekly reviews without burnout.",
+    "socialDescription": "Learn a realistic 3-tier system to track rent, groceries, utilities, domestic help, and personal spending for Indian households without spreadsheet fatigue.",
     "date": "2026-03-22",
-    "updatedAt": "2026-04-06",
+    "updatedAt": "2026-04-08",
     "author": "Prashil Wadkar",
     "category": "Household & Budgeting",
+    "primaryKeyword": "how to manage monthly household expenses",
+    "secondaryKeywords": [
+      "monthly household budget india guide",
+      "track home expenses groceries utilities",
+      "how couples split household bills india",
+      "home expense categories checklist"
+    ],
     "tags": [
       "Household Budget",
       "Personal Finance",
@@ -226,30 +454,50 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
     ],
     "keywords": [
       "how to manage monthly household expenses",
-      "monthly household expense tracker india",
-      "home budget categories india",
-      "control monthly family spending"
+      "monthly household budget india guide",
+      "track home expenses groceries utilities",
+      "how couples split household bills india",
+      "home expense categories checklist",
+      "Household Budget",
+      "Personal Finance",
+      "Families",
+      "Monthly Planning"
     ],
     "coverImage": "images/screens/tapit-monthly-statistics.svg",
-    "coverAlt": "Tapit monthly statistics screen with 6-month trend bars and category donut breakdown",
-    "readingMinutes": 3,
-    "wordCount": 575,
+    "coverAlt": "Tapit monthly statistics screen showing 6-month trend bars and category breakdown donut",
+    "suggestedImageConcept": "Kitchen counter calendar beside a cup of filter coffee and an Android dashboard illustrating green category bars for Groceries, Utilities, Housing, and Transport.",
+    "internalLinks": [
+      "/features",
+      "/blog/how-to-manage-shared-expenses-between-roommates",
+      "/blog/best-free-expense-tracker-apps-for-families-in-india",
+      "/blog/how-to-share-expenses-as-a-couple-in-india"
+    ],
+    "readingMinutes": 4,
+    "wordCount": 747,
     "featured": false,
     "relatedSlugs": [
       "best-free-expense-tracker-apps-for-families-in-india",
-      "best-free-splitwise-alternatives-india",
-      "how-to-split-expenses-with-friends-easily"
+      "how-to-share-expenses-as-a-couple-in-india",
+      "best-free-splitwise-alternatives-india"
     ]
   },
   {
     "slug": "how-to-calculate-shared-expenses-between-friends",
     "title": "How to Calculate Shared Expenses Between Friends",
-    "seoTitle": "How to Calculate Shared Expenses Between Friends (All 6 Methods + Formulas)",
-    "description": "Learn the exact formulas to calculate shared expenses fairly—equal splits, exact amounts, percentages, shares, adjustments, itemized tax/tip, and multi-payer netting.",
+    "seoTitle": "How to Calculate Shared Expenses Between Friends",
+    "description": "Understand the 6 practical bill-splitting formulas with ₹ examples: equal splits, exact amounts, percentages, shares, adjustments, and itemized GST.",
+    "socialDescription": "Learn the exact arithmetic behind equal, unequal, percentage, shares, adjustment, itemized tax/tip, and multi-payer bill splits using real rupee examples.",
     "date": "2026-03-20",
-    "updatedAt": "2026-04-06",
+    "updatedAt": "2026-04-08",
     "author": "Prashil Wadkar",
     "category": "Guides",
+    "primaryKeyword": "how to calculate shared expenses between friends",
+    "secondaryKeywords": [
+      "formula for splitting bills with friends",
+      "how itemized restaurant gst split works",
+      "multi payer bill calculation example",
+      "simplify debts rounding paise accuracy"
+    ],
     "tags": [
       "Math & Formulas",
       "Split Modes",
@@ -257,31 +505,51 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
       "Fairness"
     ],
     "keywords": [
-      "how to calculate shared expenses",
+      "how to calculate shared expenses between friends",
       "formula for splitting bills with friends",
-      "how itemized tax tip split works",
-      "simplify debts algorithm explained"
+      "how itemized restaurant gst split works",
+      "multi payer bill calculation example",
+      "simplify debts rounding paise accuracy",
+      "Math & Formulas",
+      "Split Modes",
+      "Friends",
+      "Fairness"
     ],
     "coverImage": "images/screens/tapit-split-modes.svg",
-    "coverAlt": "Breakdown of equal, unequal, percentage, shares, adjustments, and itemized expense splitting",
-    "readingMinutes": 4,
-    "wordCount": 749,
+    "coverAlt": "Visual comparison of six shared bill calculation methods including itemized tax and multi-payer",
+    "suggestedImageConcept": "Crisp notebook sketch of a ₹2,700 restaurant receipt showing pre-tax subtotals, proportional 12.5% GST slices, and exact net payer reconciliation adding cleanly to zero.",
+    "internalLinks": [
+      "/features",
+      "/blog/how-to-split-expenses-with-friends-easily",
+      "/blog/how-to-settle-shared-expenses-during-a-trip",
+      "/blog/how-to-track-group-expenses-without-excel"
+    ],
+    "readingMinutes": 5,
+    "wordCount": 859,
     "featured": false,
     "relatedSlugs": [
       "how-to-split-expenses-with-friends-easily",
       "how-to-track-group-expenses-without-excel",
-      "best-free-splitwise-alternatives-india"
+      "how-to-share-expenses-as-a-couple-in-india"
     ]
   },
   {
     "slug": "how-to-settle-shared-expenses-during-a-trip",
     "title": "How to Settle Shared Expenses During a Trip",
-    "seoTitle": "How to Settle Shared Expenses During a Trip (Without 20 UPI Transfers)",
-    "description": "Step-by-step playbook to settle group trip expenses cleanly—handling advance bookings, shared cash pools, partial repayments, and simplified transfers.",
+    "seoTitle": "How to Settle Shared Expenses During a Trip Cleanly",
+    "description": "A clear pre-trip to return playbook for settling shared travel expenses—advance tickets, cash vs UPI, debt simplification, and foreign currency.",
+    "socialDescription": "Avoid 20 messy UPI screenshots at the airport. Follow this calm 4-stage trip settlement routine to close shared holiday balances down to exact ₹0.",
     "date": "2026-03-18",
-    "updatedAt": "2026-04-06",
+    "updatedAt": "2026-04-08",
     "author": "Prashil Wadkar",
     "category": "Travel & Trips",
+    "primaryKeyword": "how to settle shared expenses during a trip",
+    "secondaryKeywords": [
+      "settle group trip expenses simplified transfers",
+      "shared cash pool vs split tracker app",
+      "goa trip settlement checklist",
+      "foreign currency trip expenses settlement"
+    ],
     "tags": [
       "Trip Settlement",
       "Simplify Debts",
@@ -290,14 +558,25 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
     ],
     "keywords": [
       "how to settle shared expenses during a trip",
-      "settle group trip bills simplified",
-      "shared trip kitty vs expense tracker",
-      "goa trip settlement guide"
+      "settle group trip expenses simplified transfers",
+      "shared cash pool vs split tracker app",
+      "goa trip settlement checklist",
+      "foreign currency trip expenses settlement",
+      "Trip Settlement",
+      "Simplify Debts",
+      "Travel",
+      "UPI"
     ],
     "coverImage": "images/screens/tapit-trip-balances.svg",
-    "coverAlt": "Tapit settlement workflow showing minimum simplified transfers to settle a group trip to zero",
+    "coverAlt": "Tapit trip settlement list consolidating friend tabs into direct payouts",
+    "suggestedImageConcept": "Boarding passes and car keys beside a clean green summary showing 4 simplified settlement transfers collapsing a 28-expense road trip down to zero.",
+    "internalLinks": [
+      "/features",
+      "/blog/best-apps-to-split-bills-during-group-trips",
+      "/blog/how-to-calculate-shared-expenses-between-friends"
+    ],
     "readingMinutes": 4,
-    "wordCount": 651,
+    "wordCount": 814,
     "featured": false,
     "relatedSlugs": [
       "best-apps-to-split-bills-during-group-trips",
@@ -308,12 +587,20 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
   {
     "slug": "best-free-expense-tracker-apps-for-families-in-india",
     "title": "Best Free Expense Tracker Apps for Families in India",
-    "seoTitle": "Best Free Expense Tracker Apps for Families in India (2026)",
-    "description": "Compare top free expense tracker apps for Indian families—shared household visibility, privacy without SMS scraping, budgets, and offline support.",
+    "seoTitle": "Best Free Family Expense Tracker Apps in India (2026)",
+    "description": "Compare free family expense trackers in India across shared budgets, personal privacy, zero ads, no SMS permissions, and offline reliability.",
+    "socialDescription": "Looking for a clean family budget app in India without loan spam ads or SMS inbox access? Compare Tapit, Spendee, Money Manager, and Google Sheets.",
     "date": "2026-03-15",
-    "updatedAt": "2026-04-05",
+    "updatedAt": "2026-04-08",
     "author": "Prashil Wadkar",
     "category": "Household & Budgeting",
+    "primaryKeyword": "best free expense tracker apps for families in india",
+    "secondaryKeywords": [
+      "family expense tracker app android no ads",
+      "shared family budget app india free",
+      "expense tracker without sms permission india",
+      "private family household money tracker"
+    ],
     "tags": [
       "Families",
       "India",
@@ -321,20 +608,32 @@ export const BLOG_SUMMARIES: readonly BlogSummary[] = [
       "Personal Finance"
     ],
     "keywords": [
-      "best free expense tracker app for family india",
-      "family expense tracker android no ads",
-      "shared family budget app india",
-      "private expense tracker no sms permission"
+      "best free expense tracker apps for families in india",
+      "family expense tracker app android no ads",
+      "shared family budget app india free",
+      "expense tracker without sms permission india",
+      "private family household money tracker",
+      "Families",
+      "India",
+      "Privacy",
+      "Personal Finance"
     ],
     "coverImage": "images/screens/tapit-monthly-statistics.svg",
-    "coverAlt": "Tapit monthly category and budget analytics tailored for Indian families",
-    "readingMinutes": 4,
-    "wordCount": 784,
+    "coverAlt": "Tapit family analytics screen displaying monthly budgets and category donuts",
+    "suggestedImageConcept": "Warm Indian living-room evening scene with multi-generational family planning monthly festival and home costs on an uncluttered dark/light accessible Android interface.",
+    "internalLinks": [
+      "/features",
+      "/privacy-policy",
+      "/blog/how-to-manage-monthly-household-expenses",
+      "/blog/how-to-share-expenses-as-a-couple-in-india"
+    ],
+    "readingMinutes": 5,
+    "wordCount": 958,
     "featured": false,
     "relatedSlugs": [
       "how-to-manage-monthly-household-expenses",
       "best-free-splitwise-alternatives-india",
-      "splitwise-vs-free-expense-sharing-apps"
+      "how-to-share-expenses-as-a-couple-in-india"
     ]
   }
 ];

@@ -283,8 +283,9 @@ export class BlogDetailPageComponent {
     }
 
     this.seo.update({
-      title: `${found.seoTitle} | Tapit Blog`,
+      title: found.seoTitle,
       description: found.description,
+      socialDescription: found.socialDescription,
       path: `/blog/${found.slug}`,
       ogType: 'article',
       image: found.coverImage,

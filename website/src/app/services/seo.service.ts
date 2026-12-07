@@ -12,6 +12,7 @@ export interface BreadcrumbItem {
 export interface SeoOptions {
   title: string;
   description: string;
+  socialDescription?: string;
   path: string;
   ogType?: 'website' | 'article';
   image?: string;
@@ -34,6 +35,7 @@ export class SeoService {
     const ogImageUrl = buildAssetUrl(options.image || SITE_CONFIG.defaultOgImage);
     const ogType = options.ogType ?? 'website';
     const robots = options.robots ?? 'index, follow';
+    const socialDesc = options.socialDescription?.trim() || options.description;
 
     this.titleService.setTitle(options.title);
 
@@ -50,13 +52,13 @@ export class SeoService {
     this.metaService.updateTag({ property: 'og:locale', content: 'en_IN' });
     this.metaService.updateTag({ property: 'og:type', content: ogType });
     this.metaService.updateTag({ property: 'og:title', content: options.title });
-    this.metaService.updateTag({ property: 'og:description', content: options.description });
+    this.metaService.updateTag({ property: 'og:description', content: socialDesc });
     this.metaService.updateTag({ property: 'og:url', content: canonicalUrl });
     this.metaService.updateTag({ property: 'og:image', content: ogImageUrl });
 
     this.metaService.updateTag({ name: 'twitter:card', content: SITE_CONFIG.twitterCard });
     this.metaService.updateTag({ name: 'twitter:title', content: options.title });
-    this.metaService.updateTag({ name: 'twitter:description', content: options.description });
+    this.metaService.updateTag({ name: 'twitter:description', content: socialDesc });
     this.metaService.updateTag({ name: 'twitter:image', content: ogImageUrl });
 
     if (ogType === 'article' && options.publishedTime) {

@@ -10,6 +10,7 @@
     "build": "ng build",
     "build:gh-pages": "SITE_ORIGIN=https://prashiln79.github.io SITE_BASE_HREF=/splitwiser/ npm run build -- --base-href /splitwiser/ && SITE_ORIGIN=https://prashiln79.github.io SITE_BASE_HREF=/splitwiser/ node scripts/postbuild-gh-pages.mjs",
     "build:root": "SITE_ORIGIN=https://prashiln79.github.io SITE_BASE_HREF=/ npm run build -- --base-href / && SITE_ORIGIN=https://prashiln79.github.io SITE_BASE_HREF=/ node scripts/postbuild-gh-pages.mjs",
+    "lint:blogs": "node scripts/lint-blogs.mjs",
     "verify:ssg": "node scripts/verify-ssg.mjs",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
