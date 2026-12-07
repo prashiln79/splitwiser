@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 680" width="360" height="680" role="img" aria-labelledby="t3">
+  <title id="t3">Tapit Group Balances, Simplify Debts, Budget and Settle Up</title>
+  <rect width="360" height="680" rx="34" fill="#0F172A"/>
+  <rect x="10" y="10" width="340" height="660" rx="26" fill="#F8FAFC"/>
+  <rect x="128" y="18" width="104" height="6" rx="3" fill="#CBD5E1"/>
+
+  <!-- Group Header -->
+  <rect x="10" y="34" width="340" height="92" fill="#1D4ED8"/>
+  <text x="28" y="68" font-family="Satoshi, -apple-system, sans-serif" font-size="20" font-weight="900" fill="#FFFFFF">Goa Beach Trip 2026</text>
+  <text x="28" y="88" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#DBEAFE">5 Members • Simplify Debts ON • INR</text>
+
+  <!-- Tabs -->
+  <rect x="24" y="138" width="96" height="32" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="72" y="158" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#475569">Expenses</text>
+  <rect x="128" y="138" width="96" height="32" rx="16" fill="#2563EB"/>
+  <text x="176" y="158" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#FFFFFF">Balances</text>
+  <rect x="232" y="138" width="104" height="32" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="284" y="158" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#475569">Settle Up</text>
+
+  <!-- Budget Strip -->
+  <rect x="24" y="184" width="312" height="72" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="40" y="208" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#0F172A">Trip Budget: ₹31,200 / ₹40,000</text>
+  <text x="320" y="208" text-anchor="end" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#2563EB">78%</text>
+  <rect x="40" y="220" width="280" height="10" rx="5" fill="#E2E8F0"/>
+  <rect x="40" y="220" width="218" height="10" rx="5" fill="#2563EB"/>
+  <text x="40" y="245" font-family="Satoshi, -apple-system, sans-serif" font-size="11" font-weight="600" fill="#64748B">₹8,800 remaining • 75% threshold reached</text>
+
+  <!-- Simplified Transfers Card -->
+  <text x="24" y="284" font-family="Satoshi, -apple-system, sans-serif" font-size="13" font-weight="800" fill="#0F172A">Simplified Repayments (2 transfers instead of 6)</text>
+
+  <rect x="24" y="298" width="312" height="78" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="40" y="326" font-family="Satoshi, -apple-system, sans-serif" font-size="14" font-weight="700" fill="#0F172A">Rohan → Prashil (You)</text>
+  <text x="40" y="345" font-family="Satoshi, -apple-system, sans-serif" font-size="16" font-weight="900" fill="#16A34A">₹2,850.00</text>
+  <rect x="234" y="318" width="88" height="32" rx="16" fill="#EFF6FF"/>
+  <text x="278" y="338" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#2563EB">Record Paid</text>
+
+  <rect x="24" y="388" width="312" height="78" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="40" y="416" font-family="Satoshi, -apple-system, sans-serif" font-size="14" font-weight="700" fill="#0F172A">Dev → Neha</text>
+  <text x="40" y="435" font-family="Satoshi, -apple-system, sans-serif" font-size="16" font-weight="900" fill="#0F172A">₹1,400.00</text>
+  <rect x="234" y="408" width="88" height="32" rx="16" fill="#F1F5F9"/>
+  <text x="278" y="428" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#475569">Record Paid</text>
+
+  <!-- Multi-currency badge -->
+  <rect x="24" y="482" width="312" height="74" rx="16" fill="#EFF6FF" stroke="#BFDBFE"/>
+  <text x="40" y="508" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#1E40AF">MULTI-CURRENCY BALANCE ISOLATION</text>
+  <text x="40" y="530" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#1E3A8A">Duty-free USD $48.00 tracked separately or converted explicitly.</text>
+
+  <!-- Share / Export Actions -->
+  <rect x="24" y="576" width="150" height="44" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="99" y="603" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#0F172A">Send Reminder</text>
+  <rect x="186" y="576" width="150" height="44" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="261" y="603" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#2563EB">Export CSV</text>
+</svg>

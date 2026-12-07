@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 680" width="360" height="680" role="img" aria-labelledby="t2">
+  <title id="t2">Tapit Add Expense Screen with 6 Split Modes and Custom Categories</title>
+  <rect width="360" height="680" rx="34" fill="#0F172A"/>
+  <rect x="10" y="10" width="340" height="660" rx="26" fill="#F8FAFC"/>
+  <rect x="128" y="18" width="104" height="6" rx="3" fill="#CBD5E1"/>
+
+  <rect x="10" y="34" width="340" height="50" fill="#FFFFFF"/>
+  <text x="28" y="65" font-family="Satoshi, -apple-system, sans-serif" font-size="17" font-weight="800" fill="#0F172A">Add Expense</text>
+  <rect x="252" y="45" width="82" height="28" rx="14" fill="#EFF6FF"/>
+  <text x="293" y="63" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="11" font-weight="700" fill="#2563EB">Goa Trip</text>
+
+  <!-- Expense Input Card -->
+  <rect x="24" y="96" width="312" height="122" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <rect x="40" y="112" width="44" height="44" rx="12" fill="#EFF6FF" stroke="#BFDBFE"/>
+  <text x="62" y="139" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#2563EB">Food</text>
+  <text x="96" y="130" font-family="Satoshi, -apple-system, sans-serif" font-size="15" font-weight="700" fill="#0F172A">Beach Shack Dinner</text>
+  <text x="96" y="149" font-family="Satoshi, -apple-system, sans-serif" font-size="11" font-weight="600" fill="#2563EB">Auto-categorized: Food &amp; Dining</text>
+  <line x1="40" y1="168" x2="320" y2="168" stroke="#E2E8F0"/>
+  <text x="40" y="198" font-family="Satoshi, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#475569">INR ₹</text>
+  <text x="96" y="201" font-family="Satoshi, -apple-system, sans-serif" font-size="24" font-weight="900" fill="#0F172A">3,600.00</text>
+
+  <!-- Multi Payer & Split Bar -->
+  <rect x="24" y="232" width="312" height="46" rx="14" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="40" y="260" font-family="Satoshi, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#475569">Paid by</text>
+  <rect x="92" y="242" width="108" height="26" rx="13" fill="#EFF6FF"/>
+  <text x="146" y="259" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="11" font-weight="700" fill="#2563EB">2 Payers (You + R)</text>
+  <text x="210" y="260" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#475569">Split:</text>
+  <rect x="248" y="242" width="76" height="26" rx="13" fill="#2563EB"/>
+  <text x="286" y="259" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">Itemized</text>
+
+  <!-- 6 Split Modes Section -->
+  <text x="24" y="306" font-family="Satoshi, -apple-system, sans-serif" font-size="13" font-weight="800" fill="#0F172A">Choose Split Method (6 Modes)</text>
+  <rect x="24" y="318" width="98" height="36" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="73" y="340" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#334155">Equal</text>
+  <rect x="131" y="318" width="98" height="36" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="180" y="340" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#334155">Exact (₹)</text>
+  <rect x="238" y="318" width="98" height="36" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="287" y="340" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#334155">Percent (%)</text>
+
+  <rect x="24" y="362" width="98" height="36" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="73" y="384" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#334155">Shares</text>
+  <rect x="131" y="362" width="98" height="36" rx="10" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="180" y="384" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#334155">Adjust (+/-)</text>
+  <rect x="238" y="362" width="98" height="36" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+  <text x="287" y="384" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#2563EB">Itemized</text>
+
+  <!-- Itemized Bill Card -->
+  <rect x="24" y="412" width="312" height="176" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="40" y="438" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="800" fill="#0F172A">ITEMIZED SHARES + TAX &amp; TIP</text>
+  <text x="40" y="465" font-family="Satoshi, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#334155">Seafood Platter (All 4)</text>
+  <text x="318" y="465" text-anchor="end" font-family="Satoshi, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#0F172A">₹2,000</text>
+  <text x="40" y="493" font-family="Satoshi, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#334155">Cold Drinks (Rohan + Dev)</text>
+  <text x="318" y="493" text-anchor="end" font-family="Satoshi, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#0F172A">₹1,200</text>
+  <text x="40" y="521" font-family="Satoshi, -apple-system, sans-serif" font-size="13" font-weight="600" fill="#64748B">GST 5% + Service Tip</text>
+  <text x="318" y="521" text-anchor="end" font-family="Satoshi, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#2563EB">+₹400 split pro-rata</text>
+  <line x1="40" y1="538" x2="320" y2="538" stroke="#E2E8F0"/>
+  <text x="40" y="566" font-family="Satoshi, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#16A34A">Exact paise balanced: ₹3,600.00 = ₹3,600.00</text>
+
+  <!-- CTA Save -->
+  <rect x="24" y="604" width="312" height="46" rx="23" fill="#2563EB"/>
+  <text x="180" y="632" text-anchor="middle" font-family="Satoshi, -apple-system, sans-serif" font-size="14" font-weight="800" fill="#FFFFFF">Save Expense • ₹3,600</text>
+</svg>

@@ -11,7 +11,7 @@
       "android",
       "web"
     ],
-    "version": "4.0.42",
+    "version": "4.0.43",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
