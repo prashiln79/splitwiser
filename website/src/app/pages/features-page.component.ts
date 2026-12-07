@@ -117,10 +117,10 @@ const FEATURE_GROUPS: readonly FeatureGroup[] = [
   template: `
     <section class="relative overflow-hidden border-b border-[var(--border)] py-12 sm:py-16">
       <div class="hero-facets-pattern" aria-hidden="true"></div>
-      <div class="relative z-10 mx-auto max-w-5xl px-4 sm:px-8">
+      <div class="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <app-breadcrumbs [items]="breadcrumbs" />
         <div class="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-          <div class="max-w-2xl">
+          <div class="max-w-3xl">
             <span class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">Features</span>
             <h1 class="mt-2 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-5xl">
               Every capability inside Tapit, free with zero ads
@@ -137,10 +137,10 @@ const FEATURE_GROUPS: readonly FeatureGroup[] = [
     </section>
 
     <section class="py-12 sm:py-16">
-      <div class="mx-auto max-w-5xl space-y-10 px-4 sm:px-8">
+      <div class="mx-auto max-w-7xl space-y-10 px-4 sm:px-6 lg:px-8">
         @for (group of featureGroups; track group.badge) {
           <div class="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-8">
-            <div class="max-w-2xl">
+            <div class="max-w-3xl">
               <span class="inline-block rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-bold text-[var(--accent)]">
                 {{ group.badge }}
               </span>

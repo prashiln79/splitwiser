@@ -17,6 +17,7 @@
   --text-muted: #58665f;
   --border: #dfe6e2;
   --border-card: #c5ded4;
+  --site-max-w: 1280px;
   --accent: #078b61;
   --accent-hover: #05704e;
   --accent-contrast: #ffffff;
@@ -131,7 +132,7 @@
 }
 
 .nav-inner {
-  max-width: 1280px;
+  max-width: var(--site-max-w);
   margin: 0 auto;
   padding: 20px 32px;
   min-height: 88px;
@@ -272,23 +273,23 @@
 .hero-inner {
   position: relative;
   z-index: 2;
-  max-width: 1120px;
+  max-width: var(--site-max-w);
   margin: 0 auto;
-  padding: 20px 32px 32px;
+  padding: 28px 32px 36px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 368px;
-  gap: 56px;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 64px;
   align-items: center;
 }
 
 .hero-copy {
-  max-width: 520px;
+  max-width: 620px;
 }
 
 .hero-copy h1 {
-  font-size: clamp(2rem, 3.8vw, 2.75rem);
+  font-size: clamp(2.15rem, 4vw, 3.1rem);
   font-weight: 800;
-  line-height: 1.2;
+  line-height: 1.18;
   letter-spacing: -0.025em;
   margin-bottom: 16px;
   color: var(--text-strong);
@@ -308,7 +309,7 @@
 /* Signature Elevated Hero Widget Card */
 .hero-widget {
   width: 100%;
-  max-width: 368px;
+  max-width: 400px;
   background: var(--surface);
   border-radius: 16px;
   box-shadow: var(--shadow-card);
@@ -574,7 +575,7 @@
 
 /* Alternating Open-Canvas Zigzag Showcase */
 .zigzag-section {
-  max-width: 1120px;
+  max-width: var(--site-max-w);
   margin: 0 auto;
   padding: 8px 32px 48px;
 }
@@ -583,7 +584,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 72px;
+  gap: 88px;
   margin: 56px 0;
 }
 
@@ -592,8 +593,8 @@
 }
 
 .zigzag-art {
-  width: 280px;
-  height: 220px;
+  width: 300px;
+  height: 228px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -601,10 +602,10 @@
 }
 
 .zigzag-art svg {
-  width: 280px;
+  width: 290px;
   max-width: 100%;
   height: auto;
-  max-height: 220px;
+  max-height: 224px;
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -613,7 +614,7 @@
 }
 
 .zigzag-copy {
-  width: 340px;
+  width: 440px;
   max-width: 100%;
   text-align: left;
 }
@@ -651,12 +652,12 @@
 }
 
 .perks-two-col {
-  max-width: 1040px;
+  max-width: var(--site-max-w);
   margin: 0 auto;
   padding: 8px 32px 24px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 56px;
+  gap: 64px;
 }
 
 .perk-item {
@@ -691,7 +692,7 @@
 .perk-item p {
   font-size: 1.125rem;
   line-height: 1.5;
-  max-width: 380px;
+  max-width: 440px;
   color: var(--text);
 }
 
@@ -702,18 +703,18 @@
 }
 
 .footer-inner {
-  max-width: 1120px;
+  max-width: var(--site-max-w);
   margin: 0 auto;
   padding: 24px 32px 44px;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 40px;
+  gap: 48px;
 }
 
 .footer-columns {
   display: grid;
-  grid-template-columns: repeat(3, minmax(140px, 185px));
+  grid-template-columns: repeat(3, minmax(150px, 210px));
   gap: 0;
 }
 

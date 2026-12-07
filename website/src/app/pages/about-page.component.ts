@@ -12,20 +12,20 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
   template: `
     <section class="relative overflow-hidden border-b border-[var(--border)] py-12 sm:py-16">
       <div class="hero-facets-pattern" aria-hidden="true"></div>
-      <div class="relative z-10 mx-auto max-w-4xl px-4 sm:px-8">
+      <div class="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <app-breadcrumbs [items]="breadcrumbs" />
         <span class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">About Tapit</span>
-        <h1 class="mt-2 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-5xl">
+        <h1 class="mt-2 max-w-4xl text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-5xl">
           Calm, honest expense sharing built for everyday life in India
         </h1>
-        <p class="mt-5 text-lg leading-relaxed text-[var(--text)]">
+        <p class="mt-5 max-w-3xl text-lg leading-relaxed text-[var(--text)]">
           Tapit – Split Expenses started with a straightforward goal: build a clean, fast Android tool for splitting bills with friends, roommates, families, and travel groups—without daily entry limits, ad popups, or invasive phone permissions.
         </p>
       </div>
     </section>
 
     <section class="py-12 sm:py-16">
-      <div class="mx-auto max-w-4xl space-y-12 px-4 sm:px-8">
+      <div class="mx-auto max-w-7xl space-y-12 px-4 sm:px-6 lg:px-8">
         <div class="grid gap-6 sm:grid-cols-3">
           <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
             <p class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">Principle 01</p>

@@ -22,42 +22,44 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
         <!-- Header -->
         <header class="relative overflow-hidden border-b border-[var(--border)] pb-10 pt-10 sm:pb-12 sm:pt-14">
           <div class="hero-facets-pattern" aria-hidden="true"></div>
-          <div class="relative z-10 mx-auto max-w-4xl px-4 sm:px-8">
-            <app-breadcrumbs [items]="breadcrumbs()" />
+          <div class="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div class="max-w-5xl">
+              <app-breadcrumbs [items]="breadcrumbs()" />
 
-            <div class="flex flex-wrap items-center gap-2.5 text-xs font-medium text-[var(--text-muted)] sm:text-sm">
-              <span class="rounded-full bg-[var(--accent-soft)] px-3 py-1 font-bold text-[var(--accent)]">
-                {{ article.category }}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>Published <time [attr.datetime]="article.date">{{ article.date | date: 'MMM d, y' }}</time></span>
-              @if (article.updatedAt && article.updatedAt !== article.date) {
+              <div class="flex flex-wrap items-center gap-2.5 text-xs font-medium text-[var(--text-muted)] sm:text-sm">
+                <span class="rounded-full bg-[var(--accent-soft)] px-3 py-1 font-bold text-[var(--accent)]">
+                  {{ article.category }}
+                </span>
                 <span aria-hidden="true">·</span>
-                <span>Updated <time [attr.datetime]="article.updatedAt">{{ article.updatedAt | date: 'MMM d, y' }}</time></span>
-              }
-              <span aria-hidden="true">·</span>
-              <span>{{ article.readingMinutes }} min read</span>
-            </div>
+                <span>Published <time [attr.datetime]="article.date">{{ article.date | date: 'MMM d, y' }}</time></span>
+                @if (article.updatedAt && article.updatedAt !== article.date) {
+                  <span aria-hidden="true">·</span>
+                  <span>Updated <time [attr.datetime]="article.updatedAt">{{ article.updatedAt | date: 'MMM d, y' }}</time></span>
+                }
+                <span aria-hidden="true">·</span>
+                <span>{{ article.readingMinutes }} min read</span>
+              </div>
 
-            <h1 class="mt-4 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-4xl lg:text-5xl">
-              {{ article.title }}
-            </h1>
+              <h1 class="mt-4 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-4xl lg:text-5xl">
+                {{ article.title }}
+              </h1>
 
-            <p class="mt-4 text-lg leading-relaxed text-[var(--text)]">
-              {{ article.description }}
-            </p>
+              <p class="mt-4 text-lg leading-relaxed text-[var(--text)]">
+                {{ article.description }}
+              </p>
 
-            <div class="mt-6 flex items-center gap-3">
-              <img
-                src="images/tapit-icon.png"
-                alt="Tapit logo"
-                width="36"
-                height="36"
-                class="h-9 w-9 rounded-full border border-[var(--border)] object-cover"
-              />
-              <div class="text-sm">
-                <p class="font-bold text-[var(--text-strong)]">{{ article.author }}</p>
-                <p class="text-xs text-[var(--text-muted)]">Creator of Tapit – Split Expenses</p>
+              <div class="mt-6 flex items-center gap-3">
+                <img
+                  src="images/tapit-icon.png"
+                  alt="Tapit logo"
+                  width="36"
+                  height="36"
+                  class="h-9 w-9 rounded-full border border-[var(--border)] object-cover"
+                />
+                <div class="text-sm">
+                  <p class="font-bold text-[var(--text-strong)]">{{ article.author }}</p>
+                  <p class="text-xs text-[var(--text-muted)]">Creator of Tapit – Split Expenses</p>
+                </div>
               </div>
             </div>
 
@@ -69,15 +71,15 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
                 height="500"
                 loading="eager"
                 fetchpriority="high"
-                class="max-h-[420px] w-full object-cover"
+                class="max-h-[460px] w-full object-cover"
               />
             </div>
           </div>
         </header>
 
         <!-- Body & Table of Contents -->
-        <div class="mx-auto max-w-[1120px] px-4 py-10 sm:px-8 sm:py-14">
-          <div class="grid gap-10 lg:grid-cols-12">
+        <div class="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
+          <div class="grid gap-12 lg:grid-cols-12">
             <!-- Sticky Sidebar TOC on Desktop -->
             @if (article.toc.length > 0) {
               <aside class="lg:col-span-4 lg:order-2">
@@ -173,7 +175,7 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
       <!-- Related Guides -->
       @if (relatedPosts().length > 0) {
         <section class="border-t border-[var(--border)] bg-[var(--surface-subtle)] py-14 sm:py-16">
-          <div class="mx-auto max-w-[1120px] px-4 sm:px-8">
+          <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div class="flex items-end justify-between gap-4">
               <div>
                 <h2 class="text-2xl font-extrabold tracking-tight text-[var(--text-strong)] sm:text-3xl">

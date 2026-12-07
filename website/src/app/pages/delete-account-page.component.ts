@@ -11,20 +11,21 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
   template: `
     <section class="relative overflow-hidden border-b border-[var(--border)] py-12 sm:py-16">
       <div class="hero-facets-pattern" aria-hidden="true"></div>
-      <div class="relative z-10 mx-auto max-w-4xl px-4 sm:px-8">
+      <div class="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <app-breadcrumbs [items]="breadcrumbs" />
         <span class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">Account &amp; Data Control</span>
         <h1 class="mt-2 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-5xl">
           Delete Your Tapit Account &amp; Data
         </h1>
-        <p class="mt-4 text-base leading-relaxed text-[var(--text)] sm:text-lg">
+        <p class="mt-4 max-w-3xl text-base leading-relaxed text-[var(--text)] sm:text-lg">
           Account and associated cloud data deletion options for <strong>Tapit – Split Expenses</strong> ({{ packageId }}).
         </p>
       </div>
     </section>
 
     <section class="py-12 sm:py-16">
-      <div class="article-prose mx-auto max-w-4xl px-4 sm:px-8">
+      <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div class="article-prose max-w-4xl">
         <h2>Option 1: Delete Immediately Inside the Android App</h2>
         <ol>
           <li>Open <strong>Tapit – Split Expenses</strong> on your Android phone.</li>
@@ -46,6 +47,7 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
         <p>
           For full data handling terms, review our <a routerLink="/privacy-policy">Privacy Policy</a>.
         </p>
+        </div>
       </div>
     </section>
   `,

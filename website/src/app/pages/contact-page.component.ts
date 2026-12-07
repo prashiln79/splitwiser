@@ -12,20 +12,20 @@ import { SeoService, type BreadcrumbItem } from '../services/seo.service';
   template: `
     <section class="relative overflow-hidden border-b border-[var(--border)] py-12 sm:py-16">
       <div class="hero-facets-pattern" aria-hidden="true"></div>
-      <div class="relative z-10 mx-auto max-w-4xl px-4 sm:px-8">
+      <div class="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <app-breadcrumbs [items]="breadcrumbs" />
         <span class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">Contact &amp; Support</span>
         <h1 class="mt-2 text-3xl font-black tracking-tight text-[var(--text-strong)] sm:text-5xl">
           Get in touch with Tapit support
         </h1>
-        <p class="mt-4 text-lg leading-relaxed text-[var(--text)]">
+        <p class="mt-4 max-w-3xl text-lg leading-relaxed text-[var(--text)]">
           Have a bug report, feature idea, Play Store inquiry, or account deletion question? Reach out directly below.
         </p>
       </div>
     </section>
 
     <section class="py-12 sm:py-16">
-      <div class="mx-auto grid max-w-5xl gap-8 px-4 sm:px-8 lg:grid-cols-12">
+      <div class="mx-auto grid max-w-7xl gap-8 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
         <div class="space-y-5 lg:col-span-5">
           <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
             <p class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">Email Support</p>

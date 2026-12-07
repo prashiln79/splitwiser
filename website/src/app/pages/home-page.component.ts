@@ -380,7 +380,7 @@ const HOME_FAQS: readonly BlogFaq[] = [
 
     <!-- Latest Blog Guides (matched calmly to open-canvas theme) -->
     <section class="border-t border-[var(--border)] bg-[var(--surface-subtle)] py-16">
-      <div class="mx-auto max-w-[1120px] px-4 sm:px-8">
+      <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">
@@ -389,7 +389,7 @@ const HOME_FAQS: readonly BlogFaq[] = [
             <h2 class="mt-1.5 text-3xl font-bold tracking-tight text-[var(--text-strong)]">
               Latest from the Tapit Blog
             </h2>
-            <p class="mt-2 max-w-xl text-base text-[var(--text-muted)]">
+            <p class="mt-2 max-w-2xl text-base text-[var(--text-muted)]">
               Real playbooks on splitting trip bills, managing roommate rent without spreadsheets, and comparing free Splitwise alternatives.
             </p>
           </div>
@@ -408,21 +408,23 @@ const HOME_FAQS: readonly BlogFaq[] = [
 
     <!-- FAQ Section -->
     <section class="py-16">
-      <div class="mx-auto max-w-4xl px-4 sm:px-8">
-        <div class="text-center">
-          <p class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">
-            Questions &amp; Answers
-          </p>
-          <h2 class="mt-2 text-3xl font-bold tracking-tight text-[var(--text-strong)]">
-            Frequently asked questions
-          </h2>
-          <p class="mt-2.5 text-base text-[var(--text-muted)]">
-            Clear answers about pricing, offline SQLite sync, privacy, and supported platforms.
-          </p>
-        </div>
+      <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div class="mx-auto max-w-5xl">
+          <div class="text-center">
+            <p class="text-xs font-bold tracking-wider text-[var(--accent)] uppercase">
+              Questions &amp; Answers
+            </p>
+            <h2 class="mt-2 text-3xl font-bold tracking-tight text-[var(--text-strong)]">
+              Frequently asked questions
+            </h2>
+            <p class="mt-2.5 text-base text-[var(--text-muted)]">
+              Clear answers about pricing, offline SQLite sync, privacy, and supported platforms.
+            </p>
+          </div>
 
-        <div class="mt-8">
-          <app-faq-accordion [faqs]="faqs" />
+          <div class="mt-8">
+            <app-faq-accordion [faqs]="faqs" />
+          </div>
         </div>
       </div>
     </section>
