@@ -16,11 +16,13 @@ export interface MonthTrendItem {
 interface MonthlyTrendsChartProps {
   data: MonthTrendItem[];
   height?: number;
+  currency?: string;
 }
 
 export const MonthlyTrendsChart: React.FC<MonthlyTrendsChartProps> = ({
   data,
   height = 160,
+  currency,
 }) => {
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
@@ -48,7 +50,7 @@ export const MonthlyTrendsChart: React.FC<MonthlyTrendsChartProps> = ({
             {selectedItem.monthLabel} {selectedItem.year}:
           </Text>
           <Text style={styles.calloutAmountText}>
-            {formatCurrency(selectedItem.total)}
+            {formatCurrency(selectedItem.total, currency)}
           </Text>
           <Text style={styles.calloutCountText}>
             ({selectedItem.count} {selectedItem.count === 1 ? 'bill' : 'bills'})
@@ -79,7 +81,7 @@ export const MonthlyTrendsChart: React.FC<MonthlyTrendsChartProps> = ({
               {(isSelected || (isHighest && !selectedMonth)) && item.total > 0 && (
                 <View style={styles.topBadge}>
                   <Text style={styles.topBadgeText}>
-                    {formatCurrency(item.total)}
+                    {formatCurrency(item.total, currency)}
                   </Text>
                 </View>
               )}

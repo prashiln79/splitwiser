@@ -83,6 +83,13 @@ import {
   GroupCategorySummary,
   isSettlementOrTransferExpense,
 } from '../services/categoryDetector';
+import {
+  computeGroupMonthlyTrends,
+  computeMemberChartSpending,
+  computeUserChartFairShare,
+  filterExpensesByChartTimeframe,
+  GroupChartTimeframe,
+} from '../utils/groupChartCalculator';
 import { MonthlyTrendsChart, MonthTrendItem } from '../components/common/MonthlyTrendsChart';
 import {
   GroupCoverHeader,
@@ -135,7 +142,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const useNativeDriver = false;
   const [activeTabIndex, setActiveTabIndex] = useState<number>(0);
   const [showSettledExpenses, setShowSettledExpenses] = useState<boolean>(false);
-  const [chartTimeframe, setChartTimeframe] = useState<'1M' | '3M' | 'ALL'>('ALL');
+  const [chartTimeframe, setChartTimeframe] = useState<GroupChartTimeframe>('ALL');
   const [selectedChartCurrency, setSelectedChartCurrency] = useState<string | null>(null);
   const [selectedChartCategory, setSelectedChartCategory] = useState<string | null>(null);
   const [isStickyActive, setIsStickyActive] = useState<boolean>(false);
@@ -654,17 +661,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   // Chart Timeframe Filtered Expenses (lazy: computed only when Charts tab is active)
   const chartFilteredExpenses = useMemo(() => {
     if (!isChartsTabActive) return [];
-    const active = expenses.filter((e) => !e.isDeleted && !isSettlementOrTransferExpense(e));
-    if (chartTimeframe === 'ALL') return active;
-    const now = new Date();
-    const cutoff = new Date();
-    if (chartTimeframe === '1M') {
-      cutoff.setMonth(now.getMonth() - 1);
-    } else if (chartTimeframe === '3M') {
-      cutoff.setMonth(now.getMonth() - 3);
-    }
-    const cutoffTime = cutoff.getTime();
-    return active.filter((e) => new Date(e.createdAt).getTime() >= cutoffTime);
+    return filterExpensesByChartTimeframe(expenses, chartTimeframe);
   }, [isChartsTabActive, expenses, chartTimeframe]);
 
   const availableChartCurrencies = useMemo(() => {
@@ -717,46 +714,19 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const filteredTotalExpensesAmount = groupChartSummary.totalSpending;
 
   const filteredMyShareAmount = useMemo(() => {
-    if (!isChartsTabActive || !user) return 0;
-    return chartCurrencyExpenses.reduce((sum, e) => {
-      const mySplit = e.splits?.find((s) => s.userId === user.uid);
-      return sum + (mySplit ? mySplit.amount : 0);
-    }, 0);
-  }, [isChartsTabActive, chartCurrencyExpenses, user]);
+    if (!isChartsTabActive) return 0;
+    return computeUserChartFairShare(
+      chartCurrencyExpenses,
+      user?.uid,
+      activeChartCurrency,
+      isPersonal
+    );
+  }, [isChartsTabActive, chartCurrencyExpenses, user?.uid, activeChartCurrency, isPersonal]);
 
-  // 6-month historical spending trends (currency-isolated)
+  // 6-month historical spending trends (currency-isolated, settlements excluded)
   const monthlyTrendsData = useMemo<MonthTrendItem[]>(() => {
     if (!isChartsTabActive) return [];
-    const now = new Date();
-    const months: MonthTrendItem[] = [];
-
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      months.push({
-        monthLabel: d.toLocaleDateString('en-US', { month: 'short' }),
-        year: d.getFullYear(),
-        monthIdx: d.getMonth(),
-        total: 0,
-        count: 0,
-      });
-    }
-
-    expenses
-      .filter(
-        (e) => !e.isDeleted && normalizeCurrencyCode(e.currency || groupCurrency) === activeChartCurrency
-      )
-      .forEach((e) => {
-        const d = new Date(e.createdAt);
-        const match = months.find(
-          (m) => m.monthIdx === d.getMonth() && m.year === d.getFullYear()
-        );
-        if (match) {
-          match.total += e.amount || 0;
-          match.count += 1;
-        }
-      });
-
-    return months;
+    return computeGroupMonthlyTrends(expenses, activeChartCurrency, groupCurrency);
   }, [isChartsTabActive, expenses, groupCurrency, activeChartCurrency]);
 
   // Map of userId -> profile picture URL for fast lookup across the screen
@@ -776,50 +746,33 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   // Filtered member spending for Charts tab (distinguishing cash disbursed vs fair share)
   const filteredMemberSpending = useMemo(() => {
     if (!isChartsTabActive) return [];
-    const paidMap = new Map<string, number>();
-    const shareMap = new Map<string, number>();
-
-    members.forEach((m) => {
-      paidMap.set(m.userId, 0);
-      shareMap.set(m.userId, 0);
-    });
-
-    chartCurrencyExpenses.forEach((e) => {
-      if (e.isDeleted) return;
-      parseExpensePayers(e).forEach((p) => {
-        paidMap.set(p.userId, (paidMap.get(p.userId) || 0) + p.amount);
-      });
-      e.splits?.forEach((s) => {
-        shareMap.set(s.userId, (shareMap.get(s.userId) || 0) + s.amount);
-      });
-    });
-
     const currentUserPhoto = user
       ? resolveProfilePicture(user).displayUrl || user.imageUrl || user.photoURL || user.googlePhotoUrl
       : null;
 
-    return members.map((m) => {
-      const totalPaid = paidMap.get(m.userId) || 0;
-      const totalShare = shareMap.get(m.userId) || 0;
-      const net = totalPaid - totalShare;
-      const percentage =
-        filteredTotalExpensesAmount > 0 ? (totalPaid / filteredTotalExpensesAmount) * 100 : 0;
-      const isMe = m.userId === user?.uid;
-      const name = isMe && user?.name ? user.name : m.userName;
-      const photo = isMe ? (currentUserPhoto || m.imageUrl) : m.imageUrl;
-
-      return {
-        userId: m.userId,
-        userName: name,
-        imageUrl: photo,
-        totalPaid,
-        totalShare,
-        net,
-        percentage,
-        isMe,
-      };
-    });
-  }, [isChartsTabActive, members, chartCurrencyExpenses, filteredTotalExpensesAmount, user]);
+    return computeMemberChartSpending(
+      chartCurrencyExpenses,
+      members,
+      filteredTotalExpensesAmount,
+      activeChartCurrency,
+      user
+        ? {
+            uid: user.uid,
+            name: user.name,
+            resolvedPhotoUrl: currentUserPhoto,
+          }
+        : null,
+      isPersonal
+    );
+  }, [
+    isChartsTabActive,
+    members,
+    chartCurrencyExpenses,
+    filteredTotalExpensesAmount,
+    activeChartCurrency,
+    user,
+    isPersonal,
+  ]);
 
   // Member balances grouped by currency
   const memberBalancesByCurrency = useMemo(() => {
@@ -1360,7 +1313,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
               <Text style={styles.chartsHeroStatLabel}>Average / Person</Text>
               <Text style={styles.chartsHeroStatVal}>
                 {formatAmount(
-                  members.length > 0 ? filteredTotalExpensesAmount / members.length : 0,
+                  members.length > 0
+                    ? filteredTotalExpensesAmount / members.length
+                    : isPersonal
+                    ? filteredTotalExpensesAmount
+                    : 0,
                   activeChartCurrency
                 )}
               </Text>
@@ -1405,7 +1362,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
             <Text style={styles.chartBlockTitle}>6-Month Spending Trends</Text>
           </View>
           <View style={{ marginVertical: 8 }}>
-            <MonthlyTrendsChart data={monthlyTrendsData} height={170} />
+            <MonthlyTrendsChart
+              data={monthlyTrendsData}
+              height={170}
+              currency={activeChartCurrency}
+            />
           </View>
         </View>
 
@@ -1417,8 +1378,9 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           </View>
 
           {filteredMemberSpending.map((m) => {
-            const isOverpaid = m.net > 0.01;
-            const isUnderpaid = m.net < -0.01;
+            const minUnit = getCurrencyMinUnit(activeChartCurrency);
+            const isOverpaid = m.net >= minUnit;
+            const isUnderpaid = m.net <= -minUnit;
 
             return (
               <View key={m.userId} style={styles.memberSpendingRow}>
