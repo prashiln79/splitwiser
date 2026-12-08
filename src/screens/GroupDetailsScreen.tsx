@@ -61,7 +61,10 @@ import {
   getCurrencyMinUnit,
   parseExpensePayers,
 } from '../utils/balanceCalculator';
-import { filterGroupExpenses } from '../utils/expenseSearch';
+import {
+  extractGroupExpenseCategoryOptions,
+  filterGroupExpensesWithCategory,
+} from '../utils/expenseSearch';
 import { getGroupConversionsLocal } from '../repositories/conversionRepository';
 import { getGroupBudgetLocal } from '../repositories/budgetRepository';
 import {
@@ -92,9 +95,15 @@ import {
 } from '../utils/groupChartCalculator';
 import { MonthlyTrendsChart, MonthTrendItem } from '../components/common/MonthlyTrendsChart';
 import {
+  computeGroupMemberTotalsByCurrency,
+  computeGroupTotalsSummary,
+  resolveGroupActiveCurrencies,
+} from '../utils/groupTotalsCalculator';
+import {
   GroupCoverHeader,
   GroupTopBar,
   GroupPillTabs,
+  GroupCategoryFilterBar,
   COVER_SCROLL_DISTANCE,
   TABS,
   PERSONAL_TABS,
@@ -118,7 +127,6 @@ import {
   normalizeCurrencyCode,
   getCurrencySymbol,
   getCurrencyName,
-  fromMinorUnit,
 } from '../utils/currency';
 import { useIsFocused } from '@react-navigation/native';
 
@@ -138,6 +146,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const mainListRef = useRef<FlatList<any>>(null);
   const currentScrollYRef = useRef<number>(0);
   const sharedPillScrollXRef = useRef<number>(0);
+  const sharedCategoryScrollXRef = useRef<number>(0);
   const scrollY = useRef(new Animated.Value(0)).current;
   const useNativeDriver = false;
   const [activeTabIndex, setActiveTabIndex] = useState<number>(0);
@@ -192,6 +201,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [coverModalVisible, setCoverModalVisible] = useState(false);
   const [isSearchActive, setIsSearchActive] = useState(false);
   const [expenseSearchQuery, setExpenseSearchQuery] = useState('');
+  const [selectedExpenseCategoryId, setSelectedExpenseCategoryId] = useState<string | null>(null);
 
   // Expense details modal state (comments, receipt viewer & trend details live inside ExpenseDetailModal)
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
@@ -535,9 +545,59 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     [memberMap, user?.uid, user?.name]
   );
 
+  const activeExpensesCount = useMemo(
+    () => expenses.filter((e) => !e.isDeleted).length,
+    [expenses]
+  );
+
+  const groupCategoryOptions = useMemo(
+    () => extractGroupExpenseCategoryOptions(expenses, group),
+    [expenses, group]
+  );
+
+  // Clear category selection cleanly on group change or if the last expense in that category was deleted
+  useEffect(() => {
+    setSelectedExpenseCategoryId(null);
+    sharedCategoryScrollXRef.current = 0;
+  }, [groupId]);
+
+  useEffect(() => {
+    if (
+      selectedExpenseCategoryId &&
+      !groupCategoryOptions.some((c) => c.categoryId === selectedExpenseCategoryId)
+    ) {
+      setSelectedExpenseCategoryId(null);
+    }
+  }, [selectedExpenseCategoryId, groupCategoryOptions]);
+
+  const handleSelectExpenseCategory = useCallback(
+    (categoryId: string | null) => {
+      if (Platform.OS !== 'web') {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
+      setSelectedExpenseCategoryId(categoryId);
+      if (currentScrollYRef.current > COVER_SCROLL_DISTANCE + 2) {
+        requestAnimationFrame(() => {
+          mainListRef.current?.scrollToOffset({
+            offset: COVER_SCROLL_DISTANCE + 2,
+            animated: true,
+          });
+        });
+      }
+    },
+    []
+  );
+
   const filteredExpenses = useMemo(
-    () => filterGroupExpenses(expenses, expenseSearchQuery, getMemberName),
-    [expenses, expenseSearchQuery, getMemberName]
+    () =>
+      filterGroupExpensesWithCategory(
+        expenses,
+        expenseSearchQuery,
+        selectedExpenseCategoryId,
+        getMemberName,
+        group
+      ),
+    [expenses, expenseSearchQuery, selectedExpenseCategoryId, getMemberName, group]
   );
 
   // Precompute month headers and resolved payer names once per list update to keep FlatList frames light
@@ -573,90 +633,50 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   }, [expenses, members, recordedSettlements, user?.uid, recordedConversions]);
 
   // Distinct currencies active across all expenses, settlements and conversions in this group
-  const groupActiveCurrencies = useMemo(() => {
-    const set = new Set<string>();
-    if (group?.currency) set.add(group.currency);
-    expenses.forEach((e) => {
-      if (e.currency) set.add(e.currency);
-    });
-    recordedSettlements.forEach((s) => {
-      if (s.currency) set.add(s.currency);
-    });
-    recordedConversions.forEach((c) => {
-      if (c.sourceCurrency) set.add(c.sourceCurrency);
-      if (c.targetCurrency) set.add(c.targetCurrency);
-    });
-    if (set.size === 0) set.add('INR');
-    return Array.from(set);
-  }, [group?.currency, expenses, recordedSettlements, recordedConversions]);
+  const groupActiveCurrencies = useMemo(
+    () =>
+      resolveGroupActiveCurrencies({
+        fallbackCurrency: group?.currency || 'INR',
+        expenses,
+        settlements: recordedSettlements,
+        conversions: recordedConversions,
+      }),
+    [group?.currency, expenses, recordedSettlements, recordedConversions]
+  );
 
   // Totals grouped by currency to avoid cross-currency summing
-  const totalsByCurrency = useMemo(() => {
-    const map = new Map<string, { total: number; myPaid: number; myShare: number }>();
-    expenses.forEach((e) => {
-      if (e.isDeleted) return;
-      const curr = normalizeCurrencyCode(e.currency || group?.currency || 'INR');
-      const existing = map.get(curr) || { total: 0, myPaid: 0, myShare: 0 };
-      existing.total += e.amount || 0;
-      if (user?.uid) {
-        existing.myPaid += parseExpensePayers(e)
-          .filter((p) => p.userId === user.uid)
-          .reduce((sum, p) => sum + p.amount, 0);
-      }
-      if (user?.uid && e.splits) {
-        const mySplit = e.splits.find((s) => s.userId === user.uid);
-        if (mySplit) {
-          existing.myShare += mySplit.amount || 0;
-        }
-      }
-      map.set(curr, existing);
-    });
-    return Array.from(map.entries()).map(([currency, data]) => ({
-      currency,
-      ...data,
-    }));
-  }, [expenses, group?.currency, user?.uid]);
+  const {
+    totalsByCurrency,
+    totalExpensesAmount,
+    myPaidAmount,
+    myShareAmount,
+    billCount: totalBillCount,
+  } = useMemo(
+    () =>
+      computeGroupTotalsSummary(expenses, {
+        userId: user?.uid,
+        fallbackCurrency: group?.currency || 'INR',
+        isPersonalGroup: isPersonal,
+      }),
+    [expenses, user?.uid, group?.currency, isPersonal]
+  );
 
   // Legacy single netBalance for GroupCoverHeader fallback
   const { netBalance } = useMemo(() => {
     if (!user) return { netBalance: 0 };
+    const normGroupCurrency = normalizeCurrencyCode(group?.currency || 'INR');
     const primaryBalance = myCurrencyBalances.find(
-      (b) => b.currency === (group?.currency || 'INR')
+      (b) => normalizeCurrencyCode(b.currency) === normGroupCurrency
     );
     return { netBalance: primaryBalance ? primaryBalance.balance : (myCurrencyBalances[0]?.balance || 0) };
   }, [myCurrencyBalances, group?.currency, user]);
 
   const isSettled = useMemo(() => {
     if (myCurrencyBalances.length === 0) return true;
-    return myCurrencyBalances.every((b) => Math.abs(b.balance) < 0.01);
+    return myCurrencyBalances.every(
+      (b) => Math.abs(b.balance) < getCurrencyMinUnit(b.currency) / 2
+    );
   }, [myCurrencyBalances]);
-
-  // Total expense amounts (single default currency or total sum)
-  const totalExpensesAmount = useMemo(() => {
-    return expenses.reduce((sum, e) => sum + (e.amount || 0), 0);
-  }, [expenses]);
-
-  const myPaidAmount = useMemo(() => {
-    if (!user) return 0;
-    return expenses
-      .filter((e) => !e.isDeleted)
-      .reduce(
-        (sum, e) =>
-          sum +
-          parseExpensePayers(e)
-            .filter((p) => p.userId === user.uid)
-            .reduce((s, p) => s + p.amount, 0),
-        0
-      );
-  }, [expenses, user]);
-
-  const myShareAmount = useMemo(() => {
-    if (!user) return 0;
-    return expenses.reduce((sum, e) => {
-      const mySplit = e.splits?.find((s) => s.userId === user.uid);
-      return sum + (mySplit ? mySplit.amount : 0);
-    }, 0);
-  }, [expenses, user]);
 
   // Chart Timeframe Filtered Expenses (lazy: computed only when Charts tab is active)
   const chartFilteredExpenses = useMemo(() => {
@@ -774,78 +794,41 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     isPersonal,
   ]);
 
-  // Member balances grouped by currency
-  const memberBalancesByCurrency = useMemo(() => {
-    return groupActiveCurrencies.map((curr) => {
-      const paidMap = new Map<string, number>();
-      const shareMap = new Map<string, number>();
-      members.forEach((m) => {
-        paidMap.set(m.userId, 0);
-        shareMap.set(m.userId, 0);
-      });
-
-      expenses
-        .filter((e) => !e.isDeleted && normalizeCurrencyCode(e.currency || group?.currency || 'INR') === curr)
-        .forEach((e) => {
-          parseExpensePayers(e).forEach((p) => {
-            paidMap.set(p.userId, (paidMap.get(p.userId) || 0) + p.amount);
-          });
-          e.splits?.forEach((s) => {
-            shareMap.set(s.userId, (shareMap.get(s.userId) || 0) + s.amount);
-          });
-        });
-
-      const settlementNetMap = new Map<string, number>();
-      members.forEach((m) => settlementNetMap.set(m.userId, 0));
-      recordedSettlements
-        .filter((s) => (s.currency || group?.currency || 'INR') === curr)
-        .forEach((s) => {
-          settlementNetMap.set(s.fromUserId, (settlementNetMap.get(s.fromUserId) || 0) + s.amount);
-          settlementNetMap.set(s.toUserId, (settlementNetMap.get(s.toUserId) || 0) - s.amount);
-        });
-
-      recordedConversions.forEach((conv) => {
-        const srcAmt = fromMinorUnit(conv.sourceAmountMinor, conv.sourceCurrency);
-        const tgtAmt = fromMinorUnit(conv.targetAmountMinor, conv.targetCurrency);
-        if (conv.sourceCurrency === curr) {
-          settlementNetMap.set(conv.createdBy, (settlementNetMap.get(conv.createdBy) || 0) + srcAmt);
-        } else if (conv.targetCurrency === curr) {
-          settlementNetMap.set(conv.createdBy, (settlementNetMap.get(conv.createdBy) || 0) - tgtAmt);
-        }
-      });
-
-      const currentUserPhoto = user
-        ? resolveProfilePicture(user).displayUrl || user.imageUrl || user.photoURL || user.googlePhotoUrl
-        : null;
-
-      const memberRows = members.map((m) => {
-        const totalPaid = paidMap.get(m.userId) || 0;
-        const totalShare = shareMap.get(m.userId) || 0;
-        const settlementAdj = settlementNetMap.get(m.userId) || 0;
-        const net = totalPaid - totalShare + settlementAdj;
-        const isMe = m.userId === user?.uid;
-        const name = isMe && user?.name ? user.name : m.userName;
-        const photo = isMe ? (currentUserPhoto || m.imageUrl) : m.imageUrl;
-
-        return {
-          userId: m.userId,
-          userName: name,
-          imageUrl: photo,
-          totalPaid,
-          totalShare,
-          net,
-          isMe,
-        };
-      });
-
-      const minUnit = getCurrencyMinUnit(curr);
-      return {
-        currency: curr,
-        members: memberRows,
-        hasActivity: memberRows.some((m) => Math.abs(m.net) >= minUnit || m.totalPaid >= minUnit),
-      };
-    }).filter((grp) => grp.hasActivity);
-  }, [groupActiveCurrencies, members, expenses, group?.currency, recordedSettlements, recordedConversions, user]);
+  // Member balances grouped by currency (uses canonical settlement/conversion reconciliation for net balances)
+  const memberBalancesByCurrency = useMemo(
+    () =>
+      computeGroupMemberTotalsByCurrency({
+        activeCurrencies: groupActiveCurrencies,
+        members,
+        expenses,
+        settlements: recordedSettlements,
+        conversions: recordedConversions,
+        fallbackCurrency: group?.currency || 'INR',
+        currentUser: user
+          ? {
+              uid: user.uid,
+              name: user.name,
+              resolvedPhotoUrl:
+                resolveProfilePicture(user).displayUrl ||
+                user.imageUrl ||
+                user.photoURL ||
+                user.googlePhotoUrl ||
+                null,
+            }
+          : null,
+        isPersonalGroup: isPersonal,
+      }),
+    [
+      groupActiveCurrencies,
+      members,
+      expenses,
+      recordedSettlements,
+      recordedConversions,
+      group?.currency,
+      user,
+      isPersonal,
+    ]
+  );
 
   const hasCover = Boolean(group?.coverPhoto?.imageUrl?.trim() || group?.bannerUrl?.trim());
 
@@ -914,36 +897,52 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     handleTabPress(5);
   }, [handleTabPress]);
 
+  const showInlineCategoryBar =
+    activeTabIndex === 0 &&
+    groupCategoryOptions.length > 0 &&
+    (selectedExpenseCategoryId !== null || isSearchActive);
+
   // Persistent memoized header element so switching tabs updates props in-place
   // instead of unmounting/remounting GroupCoverHeader or resetting GroupPillTabs scroll.
   const sharedHeaderElement = useMemo(
     () => (
-      <GroupCoverHeader
-        group={group}
-        initialGroupName={initialGroupName}
-        memberCount={members.length}
-        expenseCount={expenses.length}
-        netBalance={netBalance}
-        settlements={settlements}
-        currentUserId={user?.uid || ''}
-        onShareCode={isPersonal ? undefined : handleShareCode}
-        currencyBalances={myCurrencyBalances}
-        isPersonal={isPersonal}
-        budgetSummary={headerBudgetSummary}
-        onPressBudget={
-          !isPersonal && isBudgetAboutToBreach(headerBudgetSummary)
-            ? handleOpenBudgetTab
-            : undefined
-        }
-      >
-        <GroupPillTabs
-          activeTabIndex={activeTabIndex}
-          onTabPress={handleTabPress}
-          hasCover={hasCover}
-          tabs={isPersonal ? PERSONAL_TABS : TABS}
-          sharedScrollXRef={sharedPillScrollXRef}
-        />
-      </GroupCoverHeader>
+      <View collapsable={false}>
+        <GroupCoverHeader
+          group={group}
+          initialGroupName={initialGroupName}
+          memberCount={members.length}
+          expenseCount={expenses.length}
+          netBalance={netBalance}
+          settlements={settlements}
+          currentUserId={user?.uid || ''}
+          onShareCode={isPersonal ? undefined : handleShareCode}
+          currencyBalances={myCurrencyBalances}
+          isPersonal={isPersonal}
+          budgetSummary={headerBudgetSummary}
+          onPressBudget={
+            !isPersonal && isBudgetAboutToBreach(headerBudgetSummary)
+              ? handleOpenBudgetTab
+              : undefined
+          }
+        >
+          <GroupPillTabs
+            activeTabIndex={activeTabIndex}
+            onTabPress={handleTabPress}
+            hasCover={hasCover}
+            tabs={isPersonal ? PERSONAL_TABS : TABS}
+            sharedScrollXRef={sharedPillScrollXRef}
+          />
+        </GroupCoverHeader>
+        {showInlineCategoryBar && (
+          <GroupCategoryFilterBar
+            categories={groupCategoryOptions}
+            selectedCategoryId={selectedExpenseCategoryId}
+            totalCount={activeExpensesCount}
+            onSelectCategory={handleSelectExpenseCategory}
+            sharedScrollXRef={sharedCategoryScrollXRef}
+          />
+        )}
+      </View>
     ),
     [
       group,
@@ -961,6 +960,11 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       activeTabIndex,
       handleTabPress,
       hasCover,
+      showInlineCategoryBar,
+      groupCategoryOptions,
+      selectedExpenseCategoryId,
+      activeExpensesCount,
+      handleSelectExpenseCategory,
     ]
   );
 
@@ -1004,15 +1008,33 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   // Section 0 Empty State (Expenses)
   const renderExpensesEmptyState = () => {
     const isSearching = expenseSearchQuery.trim().length > 0;
-    return isSearching ? (
-      <EmptyState
-        icon={Search}
-        title="No matching expenses"
-        description={`No expenses matched "${expenseSearchQuery.trim()}". Try a different description, amount, category, or member.`}
-        actionLabel="Clear search"
-        onAction={() => setExpenseSearchQuery('')}
-      />
-    ) : (
+    const activeCatLabel = selectedExpenseCategoryId
+      ? groupCategoryOptions.find((c) => c.categoryId === selectedExpenseCategoryId)?.label || 'selected category'
+      : null;
+
+    if (isSearching || activeCatLabel) {
+      const description =
+        isSearching && activeCatLabel
+          ? `No ${activeCatLabel} expenses matched "${expenseSearchQuery.trim()}". Try clearing filters or trying another keyword.`
+          : isSearching
+          ? `No expenses matched "${expenseSearchQuery.trim()}". Try a different description, amount, category, or member.`
+          : `No expenses found under ${activeCatLabel}.`;
+
+      return (
+        <EmptyState
+          icon={Search}
+          title="No matching expenses"
+          description={description}
+          actionLabel={isSearching && activeCatLabel ? 'Clear filters' : activeCatLabel ? 'Show all categories' : 'Clear search'}
+          onAction={() => {
+            setExpenseSearchQuery('');
+            setSelectedExpenseCategoryId(null);
+          }}
+        />
+      );
+    }
+
+    return (
       <EmptyState
         icon={Receipt}
         title="No expenses yet"
@@ -1635,7 +1657,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
                 </View>
                 <View style={styles.gridCard}>
                   <Text style={styles.gridCardLabel}>Number of Bills</Text>
-                  <Text style={styles.gridCardValue}>{expenses.length}</Text>
+                  <Text style={styles.gridCardValue}>{totalBillCount}</Text>
                 </View>
                 <View style={styles.gridCard}>
                   <Text style={styles.gridCardLabel}>You Paid</Text>
@@ -1829,7 +1851,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         totalExpenseCount={expenses.length}
       />
 
-      {/* Sticky Pill Navigation Tabs (Docked directly below Top Bar when scrolled) */}
+      {/* Sticky Pill Navigation Bar (Category filters when scrolled on Expenses; Tabs on other views) */}
       <Animated.View
         style={[
           styles.stickyTabsWrapper,
@@ -1840,14 +1862,25 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         ]}
         pointerEvents={isStickyActive ? 'auto' : 'none'}
       >
-        <GroupPillTabs
-          activeTabIndex={activeTabIndex}
-          onTabPress={handleTabPress}
-          hasCover={hasCover}
-          isSticky
-          tabs={isPersonal ? PERSONAL_TABS : TABS}
-          sharedScrollXRef={sharedPillScrollXRef}
-        />
+        {activeTabIndex === 0 && groupCategoryOptions.length > 0 ? (
+          <GroupCategoryFilterBar
+            categories={groupCategoryOptions}
+            selectedCategoryId={selectedExpenseCategoryId}
+            totalCount={activeExpensesCount}
+            onSelectCategory={handleSelectExpenseCategory}
+            isSticky
+            sharedScrollXRef={sharedCategoryScrollXRef}
+          />
+        ) : (
+          <GroupPillTabs
+            activeTabIndex={activeTabIndex}
+            onTabPress={handleTabPress}
+            hasCover={hasCover}
+            isSticky
+            tabs={isPersonal ? PERSONAL_TABS : TABS}
+            sharedScrollXRef={sharedPillScrollXRef}
+          />
+        )}
       </Animated.View>
 
       {/* Floating Action Button (Bottom Right) */}
