@@ -13,14 +13,14 @@ import { AdminAuthService } from '../admin-auth.service';
           <span class="rounded-full border border-[var(--border-card)] bg-[var(--accent-soft)] px-3 py-1 text-xs font-bold tracking-wider text-[var(--accent)] uppercase">
             Internal Admin Console
           </span>
-          <span class="text-xs font-semibold text-[var(--text-muted)]">Project: money-manager-b394e</span>
+          <span class="text-xs font-semibold text-[var(--text-muted)]">Splitwiser Scope: /splitwiser/data/*</span>
         </div>
 
         <h1 class="mt-4 text-2xl font-black tracking-tight text-[var(--text-strong)] sm:text-3xl">
           Splitwiser Administrator Sign-In
         </h1>
         <p class="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
-          Sign in with your administrator Google account or Email &amp; Password (e.g., <code>prashiln79&#64;gmail.com</code>). Connects directly via Firebase Auth and Firestore.
+          Sign in with your administrator Google account or Email &amp; Password (e.g., <code>prashiln79&#64;gmail.com</code>). Scoped strictly to Splitwiser data (<code>/splitwiser/data/users</code>).
         </p>
 
         @if (authService.status() === 'initializing' || authService.status() === 'verifying') {

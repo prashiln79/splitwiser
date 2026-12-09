@@ -404,6 +404,8 @@ async function main() {
     assert.strictEqual(dash.userStatistics.activeLast7Days, 2); // admin_1 + u_active
     assert.strictEqual(dash.userStatistics.recentlyCreatedPendingActivityCount, 1); // u_new
     assert.strictEqual(dash.userStatistics.inactive90Days, 3); // u_inactive_120, u_guest_idle, u_owner_shared
+    assert.strictEqual(dash.userStatistics.splitwiserEngagedUsers, 4); // u_guest_idle, u_owner_shared, u_active, u_new
+    assert.strictEqual(dash.userStatistics.splitwiserZeroActivityUsers, 2); // admin_1, u_inactive_120
     assert.strictEqual(dash.productUsage.lifetime.totalGroupsCreated, 2);
     assert.strictEqual(dash.productUsage.lifetime.totalPersonalExpenses, 1);
     assert.strictEqual(dash.productUsage.lifetime.totalSharedExpenses, 1);
@@ -452,6 +454,14 @@ async function main() {
     assert.ok(inactive.items.some((u) => u.uid === 'u_guest_idle'));
     assert.ok(inactive.items.some((u) => u.uid === 'u_owner_shared'));
     assert.ok(!inactive.items.some((u) => u.uid === 'admin_1'));
+
+    const engagedOnly = await runListUsers(ctx, { usageFilter: 'engaged' });
+    assert.strictEqual(engagedOnly.items.length, 4);
+    assert.ok(engagedOnly.items.every((u) => u.hasSplitwiserUsage === true));
+
+    const zeroActivityOnly = await runListUsers(ctx, { usageFilter: 'zero_activity' });
+    assert.strictEqual(zeroActivityOnly.items.length, 2);
+    assert.ok(zeroActivityOnly.items.every((u) => u.hasSplitwiserUsage === false));
 
     // Scale pagination test across 1,000 and 10,000 users without full client downloads on listUsers
     for (const targetCount of [1000, 10000]) {

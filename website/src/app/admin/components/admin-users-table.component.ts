@@ -159,39 +159,61 @@ import type { AdminUserRow } from '../admin.models';
         </div>
 
         @if (mode() !== 'inactive') {
-          <div class="mt-3 flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-3 text-xs">
-            <span class="font-bold text-[var(--text-muted)]">Registered Between:</span>
-            <input
-              type="date"
-              aria-label="Registered from date"
-              [ngModel]="registeredFrom()"
-              (ngModelChange)="registeredFrom.set($event)"
-              class="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs text-[var(--text-strong)]"
-            />
-            <span class="text-[var(--text-muted)]">to</span>
-            <input
-              type="date"
-              aria-label="Registered to date"
-              [ngModel]="registeredTo()"
-              (ngModelChange)="registeredTo.set($event)"
-              class="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs text-[var(--text-strong)]"
-            />
-            <button
-              type="button"
-              (click)="reloadFromFirstPage()"
-              class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-bold text-[var(--text-strong)] hover:border-[var(--accent)]"
-            >
-              Apply Date Filter
-            </button>
-            @if (registeredFrom() || registeredTo() || searchQuery()) {
+          <div class="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3 text-xs">
+            <div class="flex flex-wrap items-center gap-3">
+              <div class="flex items-center gap-2">
+                <label for="usage-filter" class="font-bold text-[var(--text-muted)]">Splitwiser Activity:</label>
+                <select
+                  id="usage-filter"
+                  [ngModel]="usageFilter()"
+                  (ngModelChange)="usageFilter.set($event); reloadFromFirstPage()"
+                  class="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs font-semibold text-[var(--text-strong)]"
+                >
+                  <option value="all">All Splitwiser sign-ups (/splitwiser/data/users)</option>
+                  <option value="engaged">Has Groups / Friends / Expenses</option>
+                  <option value="onboarded">Onboarded or Has Splitwiser Data</option>
+                  <option value="zero_activity">0 Groups, 0 Friends, 0 Expenses</option>
+                </select>
+              </div>
+
+              <span class="hidden text-[var(--border)] sm:inline">|</span>
+
+              <span class="font-bold text-[var(--text-muted)]">Registered Between:</span>
+              <input
+                type="date"
+                aria-label="Registered from date"
+                [ngModel]="registeredFrom()"
+                (ngModelChange)="registeredFrom.set($event)"
+                class="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs text-[var(--text-strong)]"
+              />
+              <span class="text-[var(--text-muted)]">to</span>
+              <input
+                type="date"
+                aria-label="Registered to date"
+                [ngModel]="registeredTo()"
+                (ngModelChange)="registeredTo.set($event)"
+                class="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs text-[var(--text-strong)]"
+              />
               <button
                 type="button"
-                (click)="clearFilters()"
-                class="font-semibold text-[var(--accent)] hover:underline"
+                (click)="reloadFromFirstPage()"
+                class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-bold text-[var(--text-strong)] hover:border-[var(--accent)]"
               >
-                Reset filters
+                Apply Date Filter
               </button>
-            }
+              @if (registeredFrom() || registeredTo() || searchQuery() || usageFilter() !== 'all') {
+                <button
+                  type="button"
+                  (click)="clearFilters()"
+                  class="font-semibold text-[var(--accent)] hover:underline"
+                >
+                  Reset filters
+                </button>
+              }
+            </div>
+            <span class="text-[11px] text-[var(--text-muted)]">
+              Collection: <code>splitwiser/data/users</code>
+            </span>
           </div>
         } @else {
           <p class="mt-3 border-t border-[var(--border)] pt-2.5 text-xs text-[var(--text-muted)]">
@@ -316,6 +338,9 @@ import type { AdminUserRow } from '../admin.models';
                       @if (u.groupsOwnedCount > 0) {
                         <span class="text-[11px] font-normal text-[var(--text-muted)]">({{ u.groupsOwnedCount }} owned)</span>
                       }
+                      @if ((u.friendsCount || 0) > 0) {
+                        <p class="text-[11px] font-normal text-[var(--text-muted)]">{{ u.friendsCount }} friend(s)</p>
+                      }
                     </td>
 
                     <td class="px-3 py-3 font-semibold text-[var(--text-strong)]">{{ u.expenseCount }}</td>
@@ -377,6 +402,7 @@ export class AdminUsersTableComponent {
   readonly searchQuery = signal('');
   readonly statusFilter = signal('all');
   readonly accountTypeFilter = signal('all');
+  readonly usageFilter = signal<'all' | 'engaged' | 'onboarded' | 'zero_activity'>('all');
   readonly sortValue = signal<'createdAt:desc' | 'createdAt:asc' | 'lastActiveAt:desc' | 'lastActiveAt:asc'>('createdAt:desc');
   readonly registeredFrom = signal('');
   readonly registeredTo = signal('');
@@ -428,6 +454,7 @@ export class AdminUsersTableComponent {
 
   clearFilters(): void {
     this.searchQuery.set('');
+    this.usageFilter.set('all');
     this.registeredFrom.set('');
     this.registeredTo.set('');
     this.reloadFromFirstPage();
@@ -478,6 +505,7 @@ export class AdminUsersTableComponent {
           search: this.searchQuery(),
           status: this.statusFilter(),
           accountType: this.accountTypeFilter(),
+          usageFilter: this.usageFilter(),
           registeredFrom: this.registeredFrom() || null,
           registeredTo: this.registeredTo() || null,
           sortBy,

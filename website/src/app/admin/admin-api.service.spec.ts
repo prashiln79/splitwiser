@@ -156,8 +156,8 @@ describe('Admin Direct Firestore & Spark Plan Security Boundary', () => {
     });
 
     const directFs = TestBed.inject(AdminDirectFirestoreService);
-    await directFs.listUsers({ accountType: 'guest', sortBy: 'createdAt', sortDir: 'desc' });
-    await directFs.listUsers({ accountType: 'all', sortBy: 'lastActiveAt', sortDir: 'desc' });
+    await directFs.listUsers({ accountType: 'guest', usageFilter: 'engaged', sortBy: 'createdAt', sortDir: 'desc' });
+    await directFs.listUsers({ accountType: 'all', usageFilter: 'zero_activity', sortBy: 'lastActiveAt', sortDir: 'desc' });
     await directFs.listAuditLogs({ actionType: 'admin_login', targetUid: 'u1' });
 
     expect(recordedQueries.length).toBeGreaterThanOrEqual(3);

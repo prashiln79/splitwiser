@@ -114,14 +114,14 @@ const ADMIN_NAV_ITEMS: readonly NavItem[] = [
               <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4">
                 <div>
                   <span class="text-[11px] font-bold tracking-wider text-[var(--accent)] uppercase">
-                    Splitwiser Operations &bull; Internal
+                    Splitwiser Users Only &bull; /splitwiser/data/users
                   </span>
                   <h1 class="mt-0.5 text-xl font-black tracking-tight text-[var(--text-strong)] sm:text-2xl">
                     {{ pageTitle() }}
                   </h1>
                 </div>
                 <span class="rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1 text-xs font-semibold text-[var(--text-strong)]">
-                  Firebase Auth &amp; Direct Firestore (Spark Plan)
+                  Splitwiser Firestore &bull; Spark Plan
                 </span>
               </div>
 

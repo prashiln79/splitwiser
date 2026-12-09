@@ -76,6 +76,7 @@ export class AdminDirectFirestoreService {
     search?: string;
     status?: string;
     accountType?: string;
+    usageFilter?: string;
     registeredFrom?: string | null;
     registeredTo?: string | null;
     sortBy?: 'createdAt' | 'lastActiveAt';

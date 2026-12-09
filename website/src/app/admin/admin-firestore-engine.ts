@@ -250,10 +250,13 @@ export function buildAdminUserRowFromData(params: {
 
   const groupsCount = Number(usage?.['groupsCount'] ?? 0);
   const groupsOwnedCount = Number(usage?.['groupsOwnedCount'] ?? 0);
+  const friendsCount = Number(usage?.['friendsCount'] ?? 0);
   const personalExpenseCount = Number(usage?.['personalExpenseCount'] ?? 0);
   const sharedExpenseCount = Number(usage?.['sharedExpenseCount'] ?? 0);
   const expenseCount = Number(usage?.['expenseCount'] ?? personalExpenseCount + sharedExpenseCount);
   const settlementCount = Number(usage?.['settlementCount'] ?? 0);
+  const hasSplitwiserUsage =
+    groupsCount > 0 || friendsCount > 0 || expenseCount > 0 || settlementCount > 0;
 
   let accountStatus: AccountActivityStatus = 'activity_unavailable';
   if (isDisabled) accountStatus = 'disabled';
@@ -308,7 +311,7 @@ export function buildAdminUserRowFromData(params: {
     daysSinceAppActivity,
     effectiveInactiveDays: effInactiveDays,
     neverSignedIn: false,
-    neverOpenedApp: !lastAppActivityAt && groupsCount === 0 && expenseCount === 0 && !fallbackUpdateAt,
+    neverOpenedApp: !lastAppActivityAt && !hasSplitwiserUsage && !fallbackUpdateAt,
     recentlyCreatedNotYetActive,
     accountStatus,
     isDisabled,
@@ -322,10 +325,12 @@ export function buildAdminUserRowFromData(params: {
     ),
     groupsCount,
     groupsOwnedCount,
+    friendsCount,
     personalExpenseCount,
     sharedExpenseCount,
     expenseCount,
     settlementCount,
+    hasSplitwiserUsage,
     hasOutstandingBalance: Boolean(usage?.['hasOutstandingBalance']),
   };
 }
@@ -340,7 +345,9 @@ export async function runGetDashboard(
     if (cacheSnap.exists()) {
       const cached = cacheSnap.data() as any;
       const fresh =
-        typeof cached?.cachedAtMs === 'number' && nowMs - cached.cachedAtMs <= DASHBOARD_CACHE_TTL_MS;
+        typeof cached?.cachedAtMs === 'number' &&
+        nowMs - cached.cachedAtMs <= DASHBOARD_CACHE_TTL_MS &&
+        typeof cached?.userStatistics?.splitwiserEngagedUsers === 'number';
       if (fresh && cached?.range?.range === String(params.range || '30d')) {
         return { ...cached, servedFromCache: true };
       }
@@ -363,9 +370,10 @@ export async function runRebuildDashboard(
   const weekMs = nowMs - 7 * MS_PER_DAY;
   const monthMs = nowMs - 30 * MS_PER_DAY;
 
-  const [usersSnap, groupsSnap, delSnap, adminIdentifiers] = await Promise.all([
+  const [usersSnap, groupsSnap, friendsSnap, delSnap, adminIdentifiers] = await Promise.all([
     ctx.fs.getDocs(ctx.fs.collection(ctx.db, 'splitwiser', 'data', 'users')),
     ctx.fs.getDocs(ctx.fs.collection(ctx.db, 'splitwiser', 'data', 'groups')),
+    ctx.fs.getDocs(ctx.fs.collection(ctx.db, 'splitwiser', 'data', 'friendships')),
     ctx.fs.getDocs(ctx.fs.collection(ctx.db, 'splitwiser', 'admin', 'deletionRequests')),
     loadActiveAdminIdentifiers(ctx),
   ]);
@@ -380,6 +388,7 @@ export async function runRebuildDashboard(
       usageMap.set(uid, {
         groupsCount: 0,
         groupsOwnedCount: 0,
+        friendsCount: 0,
         personalExpenseCount: 0,
         sharedExpenseCount: 0,
         settlementCount: 0,
@@ -387,6 +396,15 @@ export async function runRebuildDashboard(
     }
     return usageMap.get(uid);
   };
+
+  for (const fDoc of friendsSnap.docs) {
+    const f = fDoc.data() || {};
+    if (f.isDeleted) continue;
+    const fUids: string[] = Array.isArray(f.memberUids) ? f.memberUids : [];
+    for (const uid of fUids) {
+      if (uid) ensureUsage(uid).friendsCount += 1;
+    }
+  }
 
   let totalGroupsCreated = 0;
   let activeGroupsCount = 0;
@@ -483,6 +501,8 @@ export async function runRebuildDashboard(
   let neverOpenedAppCount = 0;
   let recentlyCreatedPendingActivityCount = 0;
   let activityDataUnavailableCount = 0;
+  let splitwiserEngagedUsers = 0;
+  let splitwiserZeroActivityUsers = 0;
   let usersWithNoGroups = 0;
   let usersWithNoExpenses = 0;
   let activeUserGroupsSum = 0;
@@ -522,6 +542,8 @@ export async function runRebuildDashboard(
     if (row.neverOpenedApp) neverOpenedAppCount += 1;
     if (row.recentlyCreatedNotYetActive) recentlyCreatedPendingActivityCount += 1;
     if (row.activityDataUnavailable) activityDataUnavailableCount += 1;
+    if (row.hasSplitwiserUsage) splitwiserEngagedUsers += 1;
+    else splitwiserZeroActivityUsers += 1;
     if (row.groupsCount === 0) usersWithNoGroups += 1;
     if (row.expenseCount === 0) usersWithNoExpenses += 1;
 
@@ -586,6 +608,7 @@ export async function runRebuildDashboard(
         uid,
         groupsCount: row.groupsCount,
         groupsOwnedCount: row.groupsOwnedCount,
+        friendsCount: row.friendsCount ?? 0,
         personalExpenseCount: row.personalExpenseCount,
         sharedExpenseCount: row.sharedExpenseCount,
         expenseCount: row.expenseCount,
@@ -644,6 +667,8 @@ export async function runRebuildDashboard(
       neverOpenedAppCount,
       recentlyCreatedPendingActivityCount,
       activityDataUnavailableCount,
+      splitwiserEngagedUsers,
+      splitwiserZeroActivityUsers,
     },
     growthAnalytics: {
       dailyRegistrations: Array.from(dailyMap.entries())
@@ -712,6 +737,7 @@ export async function runListUsers(
     search?: string;
     status?: string;
     accountType?: string;
+    usageFilter?: string;
     registeredFrom?: string | null;
     registeredTo?: string | null;
     sortBy?: 'createdAt' | 'lastActiveAt';
@@ -749,6 +775,7 @@ export async function runListUsers(
     cleanSearch ||
       (params.status && params.status !== 'all') ||
       (params.accountType && params.accountType !== 'all') ||
+      (params.usageFilter && params.usageFilter !== 'all') ||
       params.registeredFrom ||
       params.registeredTo
   );
@@ -833,6 +860,18 @@ export async function runListUsers(
         } else if (row.accountStatus !== params.status) {
           continue;
         }
+      }
+      if (params.usageFilter && params.usageFilter !== 'all') {
+        if (params.usageFilter === 'engaged' && !row.hasSplitwiserUsage) continue;
+        if (
+          params.usageFilter === 'onboarded' &&
+          !row.hasSplitwiserUsage &&
+          !row.onboardingCompleted &&
+          !row.hasCompletedProfile
+        ) {
+          continue;
+        }
+        if (params.usageFilter === 'zero_activity' && row.hasSplitwiserUsage) continue;
       }
       if (regFromMs || regToMs) {
         const rMs = row.registrationDate ? new Date(row.registrationDate).getTime() : null;
@@ -1230,6 +1269,7 @@ export async function runGetUserDetail(ctx: AdminFirestoreContext, targetUid: st
     usage: {
       groupsCount: groupRelationships.length,
       groupsOwnedCount,
+      friendsCount: eligibility.directFriendshipsCount,
       personalExpenseCount: personalExpensesCount,
       sharedExpenseCount: sharedExpensesCount,
       expenseCount: personalExpensesCount + sharedExpensesCount,

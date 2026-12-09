@@ -61,10 +61,12 @@ export interface AdminUserRow {
   isDeletionCandidate: boolean;
   groupsCount: number;
   groupsOwnedCount: number;
+  friendsCount?: number;
   personalExpenseCount: number;
   sharedExpenseCount: number;
   expenseCount: number;
   settlementCount: number;
+  hasSplitwiserUsage?: boolean;
   hasOutstandingBalance: boolean;
   // Additional fields populated inside /inactive
   eligibilitySummary?: 'eligible' | 'requires_review' | 'requires_financial_review';
@@ -134,6 +136,8 @@ export interface AdminDashboardStats {
     neverOpenedAppCount: number;
     recentlyCreatedPendingActivityCount: number;
     activityDataUnavailableCount: number;
+    splitwiserEngagedUsers?: number;
+    splitwiserZeroActivityUsers?: number;
   };
   growthAnalytics: {
     dailyRegistrations: DashboardDatePoint[];

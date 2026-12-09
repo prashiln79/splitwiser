@@ -96,10 +96,13 @@ import type { AdminDashboardStats, AdminSectionId } from '../admin.models';
 
           <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
-              <p class="text-xs font-bold tracking-wider text-[var(--text-muted)] uppercase">Total Registered Users</p>
+              <p class="text-xs font-bold tracking-wider text-[var(--text-muted)] uppercase">Splitwiser Users (/splitwiser/data/users)</p>
               <p class="mt-2 text-3xl font-black text-[var(--text-strong)]">{{ s.userStatistics.totalRegisteredUsers }}</p>
               <p class="mt-2 text-xs text-[var(--text-muted)]">
                 {{ s.userStatistics.permanentRegisteredAccounts }} permanent &bull; {{ s.userStatistics.anonymousGuestAccounts }} guest
+              </p>
+              <p class="mt-1 text-[11px] text-[var(--text-muted)]">
+                {{ s.userStatistics.splitwiserEngagedUsers ?? 0 }} with groups/friends &bull; {{ s.userStatistics.splitwiserZeroActivityUsers ?? s.productUsage.lifetime.usersWithNoGroups }} 0-activity
               </p>
             </div>
 
