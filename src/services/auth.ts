@@ -145,6 +145,7 @@ export async function signInAsGuest(): Promise<AppUser> {
     uid,
     name: '',
     createdAt: serverTimestamp(),
+    lastActiveAt: serverTimestamp(),
     isAnonymous: true,
     authProvider: 'anonymous',
     hasCompletedProfile: false,
@@ -183,6 +184,7 @@ export async function signUpWithEmail(
     name: displayName,
     email: email.trim(),
     createdAt: serverTimestamp(),
+    lastActiveAt: serverTimestamp(),
     isAnonymous: false,
     authProvider: 'password',
     hasCompletedProfile: Boolean(displayName),
@@ -291,6 +293,7 @@ export async function signInAndCreateProfile(name: string): Promise<AppUser> {
     uid,
     name: profile.name,
     createdAt: serverTimestamp(),
+    lastActiveAt: serverTimestamp(),
     isAnonymous: true,
     authProvider: 'anonymous',
     hasCompletedProfile: true,
@@ -336,6 +339,8 @@ export async function loadUserProfile(uid: string): Promise<AppUser | null> {
       photoURL: data.photoURL,
       authProvider: data.authProvider,
       updatedAt: data.updatedAt?.toDate?.(),
+      lastActiveAt: data.lastActiveAt?.toDate?.(),
+      accountStatus: data.accountStatus || undefined,
       accountLinkedAt: data.accountLinkedAt?.toDate?.(),
       phone: data.phone,
       currency: data.currency,
@@ -652,6 +657,7 @@ export async function signInWithGoogleCredential(
       onboardingCompleted: false,
       createdAt: now,
       updatedAt: now,
+      lastActiveAt: now,
     };
     await setDoc(usersPath(googleUser.uid), newProfile);
     profile = await loadUserProfile(googleUser.uid);
@@ -907,6 +913,7 @@ export async function migrateAnonymousDataToExistingGoogleAccount(
       currency: anonCurrency || 'INR',
       createdAt: now,
       updatedAt: now,
+      lastActiveAt: now,
     };
     await setDoc(usersPath(googleUid), newProfile);
     profile = await loadUserProfile(googleUid);

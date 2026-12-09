@@ -17,6 +17,8 @@ export interface AppUser {
   photoURL?: string;
   authProvider?: string;
   updatedAt?: Date;
+  lastActiveAt?: Date;
+  accountStatus?: 'active' | 'disabled' | 'pending_deletion' | 'deleted';
   accountLinkedAt?: Date;
   phone?: string;
   currency?: string;

@@ -8,9 +8,11 @@ import React, {
   useRef,
   ReactNode,
 } from 'react';
+import { AppState, AppStateStatus } from 'react-native';
 import { AppUser } from '../types';
 import { syncService } from '../sync/syncService';
 import { setDefaultCurrency } from '../utils/currency';
+import { recordThrottledUserActivity } from '../utils/activityTracker';
 import {
   subscribeToAuthState,
   loadUserProfile,
@@ -133,6 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!uid || initializedUidRef.current === uid) return;
     initializedUidRef.current = uid;
     syncService.initialize(uid);
+    recordThrottledUserActivity(uid, 'session_start').catch(() => {});
   }, []);
 
   const refreshUser = useCallback(async () => {
@@ -250,6 +253,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unsubscribe();
     };
   }, [initializeSyncOnce, setUserIfChanged]);
+
+  // Refresh throttled `lastActiveAt` (max 1 write/day) when returning from background
+  useEffect(() => {
+    let prevState: AppStateStatus = (AppState.currentState || 'active') as AppStateStatus;
+    const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (prevState.match(/inactive|background/) && nextState === 'active') {
+        const uid = userRef.current?.uid;
+        if (uid) {
+          recordThrottledUserActivity(uid, 'foreground_resume').catch(() => {});
+        }
+      }
+      prevState = nextState;
+    });
+    return () => sub.remove();
+  }, []);
 
   const signInAsGuest = useCallback(async (): Promise<AppUser> => {
     const profile = await serviceSignInAsGuest();

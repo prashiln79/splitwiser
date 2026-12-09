@@ -1,8 +1,11 @@
 const functions = require('firebase-functions/v2');
 const admin = require('firebase-admin');
+const { createAdminHttpHandler } = require('./adminHttpRouter');
+const { USER_ACTIVITY_PATH } = require('./deletionEngine');
 
 admin.initializeApp();
 const db = admin.firestore();
+const authAdmin = admin.auth();
 
 /**
  * Deterministic notification ID generator to guarantee idempotency.
@@ -132,5 +135,53 @@ exports.onSettlementCreated = functions.firestore.onDocumentCreated(
       dedupeKey: `set_created_${settlementId}`,
     });
   }
+);
+
+/**
+ * Keeps `splitwiser/admin/userActivity/{uid}` fresh whenever a user's app telemetry
+ * (`lastActiveAt` / profile fields) updates without scanning the entire collection.
+ */
+exports.onUserActivitySynced = functions.firestore.onDocumentWritten(
+  'splitwiser/data/users/{uid}',
+  async (event) => {
+    const uid = event.params.uid;
+    const afterSnap = event.data?.after;
+    if (!afterSnap || !afterSnap.exists) return;
+
+    const data = afterSnap.data() || {};
+    await db.doc(`${USER_ACTIVITY_PATH}/${uid}`).set(
+      {
+        uid,
+        name: data.name || null,
+        email: data.email || null,
+        accountType: data.isAnonymous ? 'guest' : 'permanent',
+        primaryProvider: data.authProvider || (data.isAnonymous ? 'anonymous' : 'unknown'),
+        createdAt: data.createdAt || null,
+        lastActiveAt: data.lastActiveAt || null,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+);
+
+/**
+ * Trusted HTTPS Admin API (Firebase Admin SDK + verified `admin: true` ID token).
+ */
+const adminRequestHandler = createAdminHttpHandler({
+  db,
+  authAdmin,
+  serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+  arrayRemove: (val) => admin.firestore.FieldValue.arrayRemove(val),
+});
+
+exports.adminApi = functions.https.onRequest(
+  {
+    region: 'us-central1',
+    timeoutSeconds: 60,
+    memory: '512MiB',
+    invoker: 'public', // Cloud Run invoker public so browser preflight/OPTIONS reaches verifyAdminRequest(Bearer JWT)
+  },
+  adminRequestHandler
 );
 
