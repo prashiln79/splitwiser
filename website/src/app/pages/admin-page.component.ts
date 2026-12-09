@@ -73,10 +73,13 @@ const ADMIN_NAV_ITEMS: readonly NavItem[] = [
               <div class="sticky top-6 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
                 <div class="border-b border-[var(--border)] pb-3">
                   <span class="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold tracking-wider text-[var(--accent)] uppercase">
-                    Verified Admin
+                    Verified Admin &bull; {{ authService.adminSource() || 'allowlist' }}
                   </span>
                   <p class="mt-2 truncate text-xs font-extrabold text-[var(--text-strong)]">
                     {{ authService.adminIdentity()?.email || authService.adminIdentity()?.uid }}
+                  </p>
+                  <p class="mt-1 text-[11px] font-semibold text-[var(--text-muted)]">
+                    {{ authService.backendMode() === 'backend' ? 'Cloud Functions (Admin SDK)' : 'Direct Firestore (Spark Free Tier)' }}
                   </p>
                 </div>
 
@@ -117,8 +120,8 @@ const ADMIN_NAV_ITEMS: readonly NavItem[] = [
                     {{ pageTitle() }}
                   </h1>
                 </div>
-                <span class="text-xs font-semibold text-[var(--text-muted)]">
-                  Backend-Authorized Firebase Admin SDK
+                <span class="rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1 text-xs font-semibold text-[var(--text-strong)]">
+                  {{ authService.backendMode() === 'backend' ? 'Backend Cloud Functions (Admin SDK)' : 'Direct Firestore Mode (Spark Free Tier)' }}
                 </span>
               </div>
 

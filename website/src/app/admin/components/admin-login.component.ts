@@ -20,7 +20,7 @@ import { AdminAuthService } from '../admin-auth.service';
           Splitwiser Administrator Sign-In
         </h1>
         <p class="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
-          Protected by Firebase Authentication and backend-verified <code>admin: true</code> custom claims. Ordinary application accounts are rejected on the server.
+          Sign in with your administrator Google account or Email &amp; Password (e.g., <code>prashiln79&#64;gmail.com</code>). Automatically uses Cloud Functions when deployed on Blaze, or Direct Firestore Mode on Spark Free Tier.
         </p>
 
         @if (authService.status() === 'initializing' || authService.status() === 'verifying') {
@@ -43,8 +43,8 @@ import { AdminAuthService } from '../admin-auth.service';
                 <p class="mt-1.5 text-xs opacity-90">{{ authService.authError() }}</p>
               }
               <p class="mt-2 text-xs opacity-90">
-                To grant administrator privileges safely on the backend, run:
-                <code class="ml-1 rounded bg-black/10 px-1.5 py-0.5">node functions/scripts/provision-admin.js --email {{ authService.currentEmail() || 'owner@example.com' }}</code>
+                To grant administrator access, either add this email in Settings &rarr; Admin Registry (or <code>ADMIN_ALLOWED_EMAILS</code>), or set custom claim on Blaze:
+                <code class="ml-1 rounded bg-black/10 px-1.5 py-0.5">node functions/scripts/provision-admin.js --email {{ authService.currentEmail() || 'prashiln79&#64;gmail.com' }}</code>
               </p>
               <div class="mt-3 flex flex-wrap gap-2">
                 <button
@@ -96,25 +96,37 @@ import { AdminAuthService } from '../admin-auth.service';
                   id="admin-email"
                   name="email"
                   type="email"
+                  autocomplete="email"
                   required
                   [ngModel]="email()"
                   (ngModelChange)="email.set($event)"
-                  placeholder="owner@example.com"
+                  placeholder="prashiln79&#64;gmail.com"
                   class="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-strong)]"
                 />
               </div>
               <div>
                 <label for="admin-password" class="block text-xs font-bold text-[var(--text-strong)]">Password</label>
-                <input
-                  id="admin-password"
-                  name="password"
-                  type="password"
-                  required
-                  [ngModel]="password()"
-                  (ngModelChange)="password.set($event)"
-                  placeholder="••••••••"
-                  class="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm text-[var(--text-strong)]"
-                />
+                <div class="relative mt-1">
+                  <input
+                    id="admin-password"
+                    name="password"
+                    [type]="showPassword() ? 'text' : 'password'"
+                    autocomplete="current-password"
+                    required
+                    [ngModel]="password()"
+                    (ngModelChange)="password.set($event)"
+                    placeholder="••••••••"
+                    class="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 pr-16 text-sm text-[var(--text-strong)]"
+                  />
+                  <button
+                    type="button"
+                    (click)="showPassword.set(!showPassword())"
+                    [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'"
+                    class="absolute inset-y-1.5 right-1.5 rounded-lg px-2.5 text-xs font-bold text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text-strong)]"
+                  >
+                    {{ showPassword() ? 'Hide' : 'Show' }}
+                  </button>
+                </div>
               </div>
               <button
                 type="submit"
@@ -176,6 +188,7 @@ export class AdminLoginComponent {
 
   readonly email = signal('');
   readonly password = signal('');
+  readonly showPassword = signal(false);
   readonly showEndpointConfig = signal(false);
   readonly endpointInput = signal(this.authService.apiBaseUrl());
   readonly endpointNotice = signal<string | null>(null);

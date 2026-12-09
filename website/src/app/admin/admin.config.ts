@@ -16,6 +16,8 @@ export interface ActivityThresholdsConfig {
   recentlyCreatedGraceDays: number;
 }
 
+export type AdminBackendMode = 'backend' | 'direct_firestore';
+
 export const ADMIN_FIREBASE_WEB_CONFIG: FirebaseWebConfig = {
   apiKey: 'AIzaSyCbi9w0M2U4jtO6tkf78SHvXrgvL4TbyqI',
   authDomain: 'money-manager-b394e.firebaseapp.com',
@@ -25,6 +27,15 @@ export const ADMIN_FIREBASE_WEB_CONFIG: FirebaseWebConfig = {
   appId: '1:844099376199:web:d778d53279e65258b48d62',
   measurementId: 'G-G75KP504VD',
 };
+
+/**
+ * Built-in owner/admin emails authorized after Firebase Auth verification
+ * (matching Goa-SolarTrack's allowlist pattern when operating on Spark Direct Firestore mode,
+ * while Cloud Functions mode additionally requires server-side `admin: true` claims).
+ */
+export const ADMIN_ALLOWED_EMAILS: readonly string[] = [
+  'prashiln79@gmail.com',
+];
 
 export const DEFAULT_ADMIN_API_BASE_URL =
   'https://us-central1-money-manager-b394e.cloudfunctions.net/adminApi';

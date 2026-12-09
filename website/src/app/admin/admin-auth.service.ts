@@ -1,12 +1,14 @@
 import { isPlatformBrowser } from '@angular/common';
 import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import {
+  ADMIN_ALLOWED_EMAILS,
   ADMIN_API_URL_STORAGE_KEY,
   ADMIN_FIREBASE_WEB_CONFIG,
   ADMIN_THRESHOLDS_STORAGE_KEY,
   DEFAULT_ACTIVITY_THRESHOLDS,
   DEFAULT_ADMIN_API_BASE_URL,
   type ActivityThresholdsConfig,
+  type AdminBackendMode,
 } from './admin.config';
 import type { AdminIdentity, AdminMeResponse } from './admin.models';
 
@@ -18,6 +20,8 @@ export type AdminAuthStatus =
   | 'session_expired'
   | 'authenticated';
 
+export type AdminAuthSource = 'claim' | 'allowlist' | 'firestore' | null;
+
 @Injectable({ providedIn: 'root' })
 export class AdminAuthService {
   private readonly platformId = inject(PLATFORM_ID);
@@ -26,6 +30,8 @@ export class AdminAuthService {
   private firebaseApp: any = null;
   private authInstance: any = null;
   private authModule: any = null;
+  private firestoreDbInstance: any = null;
+  private firestoreModule: any = null;
   private initPromise: Promise<void> | null = null;
   private loginAuditRecordedForUid: string | null = null;
 
@@ -34,6 +40,8 @@ export class AdminAuthService {
   readonly currentUid = signal<string | null>(null);
   readonly adminIdentity = signal<AdminIdentity | null>(null);
   readonly adminCount = signal<number>(1);
+  readonly adminSource = signal<AdminAuthSource>(null);
+  readonly backendMode = signal<AdminBackendMode>('direct_firestore');
   readonly authError = signal<string | null>(null);
   readonly apiBaseUrl = signal<string>(DEFAULT_ADMIN_API_BASE_URL);
   readonly thresholds = signal<ActivityThresholdsConfig>({ ...DEFAULT_ACTIVITY_THRESHOLDS });
@@ -68,7 +76,7 @@ export class AdminAuthService {
         });
       }
     } catch {
-      // Ignore storage access errors
+      // Ignore storage errors
     }
   }
 
@@ -122,17 +130,19 @@ export class AdminAuthService {
 
     this.initPromise = (async () => {
       try {
-        const [{ initializeApp, getApps, getApp }, authMod] = await Promise.all([
+        const [{ initializeApp, getApps, getApp }, authMod, fsMod] = await Promise.all([
           import('firebase/app'),
           import('firebase/auth'),
+          import('firebase/firestore'),
         ]);
         this.authModule = authMod;
+        this.firestoreModule = fsMod;
 
         this.firebaseApp =
           getApps().length > 0 ? getApp() : initializeApp(ADMIN_FIREBASE_WEB_CONFIG);
         this.authInstance = authMod.getAuth(this.firebaseApp);
+        this.firestoreDbInstance = fsMod.getFirestore(this.firebaseApp);
 
-        // Process redirect result if Google signInWithRedirect fallback ran
         try {
           await authMod.getRedirectResult(this.authInstance);
         } catch (redirectErr: any) {
@@ -151,12 +161,55 @@ export class AdminAuthService {
     return this.initPromise;
   }
 
+  async getFirestoreRuntime(): Promise<{ db: any; fs: any }> {
+    await this.ensureInitialized();
+    if (!this.firestoreDbInstance || !this.firestoreModule) {
+      throw new Error('Firestore browser SDK is not initialized.');
+    }
+    return { db: this.firestoreDbInstance, fs: this.firestoreModule };
+  }
+
+  private async resolveAdminSource(firebaseUser: any, tokenResult: any): Promise<AdminAuthSource> {
+    if (tokenResult?.claims?.['admin'] === true) {
+      return 'claim';
+    }
+
+    const email = String(firebaseUser.email || '').trim().toLowerCase();
+    if (email && ADMIN_ALLOWED_EMAILS.some((e) => e.toLowerCase() === email)) {
+      return 'allowlist';
+    }
+
+    // Also check Firestore admin registry (splitwiser/admin/admins/{email} and legacy admins/{email})
+    try {
+      const { db, fs } = await this.getFirestoreRuntime();
+      if (email) {
+        const regSnap = await fs.getDoc(fs.doc(db, 'splitwiser', 'admin', 'admins', email));
+        if (regSnap.exists() && regSnap.data()?.['active'] !== false) {
+          return 'firestore';
+        }
+        const sharedRegSnap = await fs.getDoc(fs.doc(db, 'admins', email));
+        if (sharedRegSnap.exists() && sharedRegSnap.data()?.['active'] !== false) {
+          return 'firestore';
+        }
+      }
+      const uidSnap = await fs.getDoc(fs.doc(db, 'splitwiser', 'admin', 'admins', firebaseUser.uid));
+      if (uidSnap.exists() && uidSnap.data()?.['active'] !== false) {
+        return 'firestore';
+      }
+    } catch {
+      // Ignore if admin registry doc doesn't exist or rules forbid client read
+    }
+
+    return null;
+  }
+
   private async verifyFirebaseUserSession(firebaseUser: any): Promise<void> {
     if (!firebaseUser) {
       this.loginAuditRecordedForUid = null;
       this.currentEmail.set(null);
       this.currentUid.set(null);
       this.adminIdentity.set(null);
+      this.adminSource.set(null);
       if (this.status() !== 'session_expired') {
         this.status.set('signed_out');
       }
@@ -169,70 +222,110 @@ export class AdminAuthService {
     this.currentUid.set(firebaseUser.uid || null);
 
     try {
-      // Force-refresh ID token claims cleanly so newly granted or revoked admin claims are respected
       const tokenResult = await firebaseUser.getIdTokenResult(true);
-      const hasAdminClaim = tokenResult?.claims?.['admin'] === true;
+      const source = await this.resolveAdminSource(firebaseUser, tokenResult);
 
-      if (!hasAdminClaim) {
+      if (!source) {
         this.adminIdentity.set(null);
+        this.adminSource.set(null);
         this.status.set('unauthorized');
         this.authError.set(
-          'Your account does not carry the server-provisioned `admin: true` Firebase Auth custom claim.'
+          `Signed in as "${firebaseUser.email || firebaseUser.uid}", which is not authorized as a Splitwiser administrator.`
         );
         return;
       }
 
-      // Server-side verification on backend (rejects non-admin or disabled actors cleanly)
-      const meRes = await fetch(`${this.apiBaseUrl()}/me`, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${tokenResult.token}`,
-        },
-      });
+      // Attempt Cloud Functions Admin SDK verification first if deployed and user holds custom claim
+      if (source === 'claim') {
+        try {
+          const meRes = await fetch(`${this.apiBaseUrl()}/me`, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${tokenResult.token}`,
+            },
+          });
 
-      if (!meRes.ok) {
-        const errPayload = await meRes.json().catch(() => ({}));
-        const code = errPayload?.error?.code;
-        const msg =
-          errPayload?.error?.message ||
-          `Backend administrator verification failed (HTTP ${meRes.status}).`;
+          if (meRes.ok) {
+            const meData = (await meRes.json()) as AdminMeResponse;
+            this.adminIdentity.set(meData.admin);
+            this.adminCount.set(meData.adminCount || 1);
+            this.adminSource.set('claim');
+            this.backendMode.set('backend');
+            this.status.set('authenticated');
 
-        if (meRes.status === 401) {
-          this.status.set('session_expired');
-        } else if (meRes.status === 403 || code === 'auth/admin-claim-required') {
-          this.status.set('unauthorized');
-        } else {
-          this.status.set('unauthorized');
+            if (this.loginAuditRecordedForUid !== firebaseUser.uid) {
+              this.loginAuditRecordedForUid = firebaseUser.uid;
+              fetch(`${this.apiBaseUrl()}/session/login-audit`, {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${tokenResult.token}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({}),
+              }).catch(() => {});
+            }
+            return;
+          }
+
+          // Only reject cleanly if Cloud Functions explicitly returned 401/403
+          if (meRes.status === 401 || meRes.status === 403) {
+            const errPayload = await meRes.json().catch(() => ({}));
+            this.status.set(meRes.status === 401 ? 'session_expired' : 'unauthorized');
+            this.authError.set(
+              errPayload?.error?.message || `Backend verification failed (HTTP ${meRes.status}).`
+            );
+            this.adminIdentity.set(null);
+            return;
+          }
+        } catch {
+          // Network/404/CORS error means Cloud Functions adminApi is not deployed (Spark free plan) -> fall back seamlessly
         }
-        this.adminIdentity.set(null);
-        this.authError.set(msg);
-        return;
       }
 
-      const meData = (await meRes.json()) as AdminMeResponse;
-      this.adminIdentity.set(meData.admin);
-      this.adminCount.set(meData.adminCount || 1);
+      // Direct Firestore Mode (Spark free-tier / allowlist & client Firebase Auth, matching Goa-SolarTrack)
+      this.backendMode.set('direct_firestore');
+      this.adminSource.set(source);
+      this.adminIdentity.set({
+        uid: firebaseUser.uid,
+        email: firebaseUser.email || null,
+        displayName: firebaseUser.displayName || null,
+        authTime: null,
+      });
+      this.adminCount.set(ADMIN_ALLOWED_EMAILS.length);
       this.status.set('authenticated');
 
-      // Record admin_login audit event once per authenticated UID session
+      // Record direct Firestore audit login entry once per session
       if (this.loginAuditRecordedForUid !== firebaseUser.uid) {
         this.loginAuditRecordedForUid = firebaseUser.uid;
-        fetch(`${this.apiBaseUrl()}/session/login-audit`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${tokenResult.token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({}),
-        }).catch(() => {});
+        void this.writeDirectLoginAudit(firebaseUser, source);
       }
     } catch (err: any) {
       this.adminIdentity.set(null);
-      const msg =
-        err?.message ||
-        'Unable to reach the Firebase Admin API backend. Confirm Cloud Functions deployment or API URL in Settings.';
-      this.authError.set(msg);
+      this.adminSource.set(null);
+      this.authError.set(err?.message || 'Failed to verify administrator session.');
       this.status.set('unauthorized');
+    }
+  }
+
+  private async writeDirectLoginAudit(firebaseUser: any, source: AdminAuthSource): Promise<void> {
+    try {
+      const { db, fs } = await this.getFirestoreRuntime();
+      const actionId = `audit_${Date.now()}_${firebaseUser.uid.slice(0, 8)}`;
+      await fs.setDoc(fs.doc(db, 'splitwiser', 'admin', 'auditLogs', actionId), {
+        auditId: actionId,
+        actionId,
+        actorUid: firebaseUser.uid,
+        actorEmail: firebaseUser.email || null,
+        targetUid: firebaseUser.uid,
+        actionType: 'admin_login',
+        timestamp: fs.serverTimestamp(),
+        reason: `Administrator authenticated via Direct Firestore mode (${source})`,
+        result: `Authenticated ${firebaseUser.email || firebaseUser.uid}`,
+        status: 'success',
+        metadata: { mode: 'direct_firestore', source },
+      });
+    } catch {
+      // Non-blocking audit log attempt
     }
   }
 
@@ -282,6 +375,7 @@ export class AdminAuthService {
   async signOut(markExpired = false): Promise<void> {
     this.loginAuditRecordedForUid = null;
     this.adminIdentity.set(null);
+    this.adminSource.set(null);
     this.currentEmail.set(null);
     this.currentUid.set(null);
 
@@ -310,9 +404,10 @@ export class AdminAuthService {
     }
     try {
       const tokenResult = await current.getIdTokenResult(forceRefresh);
-      if (tokenResult?.claims?.['admin'] !== true) {
+      const source = await this.resolveAdminSource(current, tokenResult);
+      if (!source) {
         this.status.set('unauthorized');
-        throw new Error('Administrator claim missing or revoked.');
+        throw new Error('Administrator authorization missing or revoked.');
       }
       return tokenResult.token;
     } catch (err: any) {
@@ -338,10 +433,13 @@ export class AdminAuthService {
     if (code === 'auth/unauthorized-domain') {
       return 'Unauthorized domain: add this hostname (e.g. prashiln79.github.io or localhost) in Firebase Console -> Authentication -> Settings -> Authorized domains.';
     }
+    if (code === 'auth/operation-not-allowed') {
+      return 'This sign-in provider is disabled in Firebase Console (Authentication -> Sign-in method).';
+    }
     if (code === 'auth/popup-closed-by-user') {
       return 'Sign-in popup was closed before finishing authentication.';
     }
-    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
       return 'Invalid email or password credentials.';
     }
     if (code === 'auth/user-disabled') {

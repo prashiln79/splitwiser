@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AdminAuthService } from '../admin-auth.service';
+import { AdminDirectFirestoreService, type FirestoreAdminEntry } from '../admin-direct-firestore.service';
 import { DEFAULT_ACTIVITY_THRESHOLDS } from '../admin.config';
 
 @Component({
@@ -99,9 +100,128 @@ import { DEFAULT_ACTIVITY_THRESHOLDS } from '../admin.config';
       <!-- Backend API & Security Diagnostics -->
       <div class="space-y-5">
         <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-extrabold text-[var(--text-strong)]">Firebase &amp; Mode Diagnostics</h3>
+              <p class="mt-0.5 text-xs text-[var(--text-muted)]">
+                Current runtime automatically selects Cloud Functions when Blaze <code>adminApi</code> is reachable, or Direct Firestore on Spark Free Tier.
+              </p>
+            </div>
+            <button
+              type="button"
+              (click)="runPing()"
+              [disabled]="pingRunning()"
+              class="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-bold text-[var(--text-strong)] hover:border-[var(--accent)] disabled:opacity-50"
+            >
+              {{ pingRunning() ? 'Testing...' : 'Test Firestore Ping' }}
+            </button>
+          </div>
+
+          <div class="mt-4 grid grid-cols-2 gap-3 text-xs">
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
+              <p class="text-[11px] font-bold text-[var(--text-muted)] uppercase">Execution Mode</p>
+              <p class="mt-1 font-extrabold text-[var(--text-strong)]">
+                {{ authService.backendMode() === 'backend' ? 'Cloud Functions (Admin SDK)' : 'Direct Firestore (Spark)' }}
+              </p>
+            </div>
+            <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
+              <p class="text-[11px] font-bold text-[var(--text-muted)] uppercase">Verification Source</p>
+              <p class="mt-1 font-extrabold text-[var(--text-strong)]">
+                {{ authService.adminSource() || 'allowlist' }}
+              </p>
+            </div>
+          </div>
+
+          @if (pingResult(); as ping) {
+            <div
+              [class]="ping.ok
+                ? 'mt-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs font-semibold text-emerald-800 dark:text-emerald-200'
+                : 'mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs font-semibold text-rose-800 dark:text-rose-200'"
+            >
+              {{ ping.message }}
+            </div>
+          }
+        </div>
+
+        <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-extrabold text-[var(--text-strong)]">Firestore Admin Registry</h3>
+              <p class="mt-0.5 text-xs text-[var(--text-muted)]">
+                Manage extra admin emails in <code>splitwiser/admin/admins</code> (works on Spark Free Tier alongside hardcoded allowlist).
+              </p>
+            </div>
+            <button
+              type="button"
+              (click)="loadAdminRegistry()"
+              [disabled]="registryLoading()"
+              class="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-bold text-[var(--text-strong)] hover:border-[var(--accent)] disabled:opacity-50"
+            >
+              Refresh
+            </button>
+          </div>
+
+          <form (ngSubmit)="addAdmin()" class="mt-4 flex flex-col gap-2 sm:flex-row">
+            <input
+              type="email"
+              name="newAdminEmail"
+              required
+              [ngModel]="newAdminEmail()"
+              (ngModelChange)="newAdminEmail.set($event)"
+              placeholder="colleague&#64;example.com"
+              class="flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--text-strong)]"
+            />
+            <input
+              type="text"
+              name="newAdminNote"
+              [ngModel]="newAdminNote()"
+              (ngModelChange)="newAdminNote.set($event)"
+              placeholder="Role / note"
+              class="sm:w-36 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs text-[var(--text-strong)]"
+            />
+            <button
+              type="submit"
+              [disabled]="registrySaving()"
+              class="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-50"
+            >
+              {{ registrySaving() ? 'Adding...' : 'Add Admin' }}
+            </button>
+          </form>
+
+          @if (registryNotice()) {
+            <p class="mt-2 text-xs font-semibold text-[var(--accent)]">{{ registryNotice() }}</p>
+          }
+
+          <div class="mt-3 space-y-2">
+            @for (entry of adminRegistry(); track entry.id) {
+              <div class="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 text-xs">
+                <div class="min-w-0">
+                  <p class="truncate font-bold text-[var(--text-strong)]">{{ entry.email }}</p>
+                  @if (entry.note) {
+                    <p class="truncate text-[11px] text-[var(--text-muted)]">{{ entry.note }}</p>
+                  }
+                </div>
+                <button
+                  type="button"
+                  (click)="removeAdmin(entry)"
+                  [disabled]="entry.email.toLowerCase() === (authService.adminIdentity()?.email || '').toLowerCase()"
+                  class="rounded-lg border border-rose-500/35 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-500/10 disabled:opacity-40 dark:text-rose-300"
+                >
+                  Remove
+                </button>
+              </div>
+            } @empty {
+              <p class="rounded-xl border border-dashed border-[var(--border)] p-3 text-xs text-[var(--text-muted)]">
+                No extra Firestore admin registry docs yet. Primary access is active via <code>ADMIN_ALLOWED_EMAILS</code>.
+              </p>
+            }
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
           <h3 class="text-base font-extrabold text-[var(--text-strong)]">Backend API Configuration</h3>
           <p class="mt-1 text-xs text-[var(--text-muted)]">
-            All privileged operations verify your Firebase ID token and <code>admin: true</code> custom claim against this endpoint.
+            When Cloud Functions are deployed on Firebase Blaze, requests carrying <code>admin: true</code> custom claims authenticate against this endpoint.
           </p>
 
           <label for="settings-api-url" class="mt-4 block text-xs font-bold text-[var(--text-strong)]">Admin API Base URL</label>
@@ -139,16 +259,16 @@ import { DEFAULT_ACTIVITY_THRESHOLDS } from '../admin.config';
           <ul class="mt-3 space-y-2 text-[var(--text-muted)]">
             <li>&bull; Active Admin Count: <strong class="text-[var(--text-strong)]">{{ authService.adminCount() }}</strong> (last admin protected against deletion)</li>
             <li>&bull; Signed-In Admin: <strong class="text-[var(--text-strong)]">{{ authService.adminIdentity()?.email || authService.adminIdentity()?.uid }}</strong></li>
-            <li>&bull; Admin backend endpoints verify Firebase ID tokens + <code>admin: true</code> custom claims (ensure <code>firestore.rules</code> locks <code>/splitwiser/admin/**</code> before production rollout)</li>
-            <li>&bull; Self-deletion protection &amp; shared transaction anonymization: enforced on backend</li>
+            <li>&bull; Self-deletion protection &amp; shared transaction anonymization: enforced in both Backend Cloud Functions &amp; Direct Firestore Mode</li>
           </ul>
         </div>
       </div>
     </div>
   `,
 })
-export class AdminSettingsComponent {
+export class AdminSettingsComponent implements OnInit {
   readonly authService = inject(AdminAuthService);
+  private readonly directFs = inject(AdminDirectFirestoreService);
 
   readonly activeMaxDays = signal(this.authService.thresholds().activeMaxDays);
   readonly recentInactiveMaxDays = signal(this.authService.thresholds().recentInactiveMaxDays);
@@ -159,6 +279,70 @@ export class AdminSettingsComponent {
 
   readonly apiUrlInput = signal(this.authService.apiBaseUrl());
   readonly apiNotice = signal<string | null>(null);
+
+  readonly pingRunning = signal(false);
+  readonly pingResult = signal<{ ok: boolean; latencyMs: number; message: string } | null>(null);
+  readonly adminRegistry = signal<FirestoreAdminEntry[]>([]);
+  readonly registryLoading = signal(false);
+  readonly registrySaving = signal(false);
+  readonly registryNotice = signal<string | null>(null);
+  readonly newAdminEmail = signal('');
+  readonly newAdminNote = signal('');
+
+  ngOnInit(): void {
+    void this.loadAdminRegistry();
+  }
+
+  async runPing(): Promise<void> {
+    this.pingRunning.set(true);
+    try {
+      const res = await this.directFs.pingFirestore();
+      this.pingResult.set(res);
+    } finally {
+      this.pingRunning.set(false);
+    }
+  }
+
+  async loadAdminRegistry(): Promise<void> {
+    this.registryLoading.set(true);
+    try {
+      const entries = await this.directFs.listAdminRegistry();
+      this.adminRegistry.set(entries);
+    } catch (err: any) {
+      this.registryNotice.set(err?.message || 'Unable to load admin registry.');
+    } finally {
+      this.registryLoading.set(false);
+    }
+  }
+
+  async addAdmin(): Promise<void> {
+    const email = this.newAdminEmail().trim();
+    if (!email) return;
+    this.registrySaving.set(true);
+    this.registryNotice.set(null);
+    try {
+      await this.directFs.addAdminRegistry(email, this.newAdminNote());
+      this.newAdminEmail.set('');
+      this.newAdminNote.set('');
+      this.registryNotice.set(`Added ${email} to Firestore admin registry.`);
+      await this.loadAdminRegistry();
+    } catch (err: any) {
+      this.registryNotice.set(err?.message || 'Failed to add administrator.');
+    } finally {
+      this.registrySaving.set(false);
+    }
+  }
+
+  async removeAdmin(entry: FirestoreAdminEntry): Promise<void> {
+    this.registryNotice.set(null);
+    try {
+      await this.directFs.removeAdminRegistry(entry.id);
+      this.registryNotice.set(`Removed ${entry.email} from Firestore admin registry.`);
+      await this.loadAdminRegistry();
+    } catch (err: any) {
+      this.registryNotice.set(err?.message || 'Failed to remove administrator.');
+    }
+  }
 
   saveThresholds(): void {
     this.authService.saveThresholds({
