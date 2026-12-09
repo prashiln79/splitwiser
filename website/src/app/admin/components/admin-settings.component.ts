@@ -97,14 +97,14 @@ import { DEFAULT_ACTIVITY_THRESHOLDS } from '../admin.config';
         </div>
       </div>
 
-      <!-- Backend API & Security Diagnostics -->
+      <!-- Firebase & Security Diagnostics -->
       <div class="space-y-5">
         <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 class="text-base font-extrabold text-[var(--text-strong)]">Firebase &amp; Mode Diagnostics</h3>
+              <h3 class="text-base font-extrabold text-[var(--text-strong)]">Firebase &amp; Firestore Diagnostics</h3>
               <p class="mt-0.5 text-xs text-[var(--text-muted)]">
-                Current runtime automatically selects Cloud Functions when Blaze <code>adminApi</code> is reachable, or Direct Firestore on Spark Free Tier.
+                Connected directly to Firebase Authentication &amp; Cloud Firestore (Spark Basic Plan &mdash; zero Cloud Functions required).
               </p>
             </div>
             <button
@@ -121,7 +121,7 @@ import { DEFAULT_ACTIVITY_THRESHOLDS } from '../admin.config';
             <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
               <p class="text-[11px] font-bold text-[var(--text-muted)] uppercase">Execution Mode</p>
               <p class="mt-1 font-extrabold text-[var(--text-strong)]">
-                {{ authService.backendMode() === 'backend' ? 'Cloud Functions (Admin SDK)' : 'Direct Firestore (Spark)' }}
+                Direct Firestore (Spark Plan)
               </p>
             </div>
             <div class="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3">
@@ -218,48 +218,12 @@ import { DEFAULT_ACTIVITY_THRESHOLDS } from '../admin.config';
           </div>
         </div>
 
-        <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
-          <h3 class="text-base font-extrabold text-[var(--text-strong)]">Backend API Configuration</h3>
-          <p class="mt-1 text-xs text-[var(--text-muted)]">
-            When Cloud Functions are deployed on Firebase Blaze, requests carrying <code>admin: true</code> custom claims authenticate against this endpoint.
-          </p>
-
-          <label for="settings-api-url" class="mt-4 block text-xs font-bold text-[var(--text-strong)]">Admin API Base URL</label>
-          <input
-            id="settings-api-url"
-            type="url"
-            [ngModel]="apiUrlInput()"
-            (ngModelChange)="apiUrlInput.set($event)"
-            class="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2 font-mono text-xs text-[var(--text-strong)]"
-          />
-          @if (apiNotice()) {
-            <p class="mt-2 text-xs font-bold text-[var(--accent)]">{{ apiNotice() }}</p>
-          }
-
-          <div class="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              (click)="saveApiUrl()"
-              class="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-bold text-[var(--accent-contrast)]"
-            >
-              Update API Endpoint
-            </button>
-            <button
-              type="button"
-              (click)="resetApiUrl()"
-              class="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-2 text-xs font-bold text-[var(--text-strong)]"
-            >
-              Use Default Production URL
-            </button>
-          </div>
-        </div>
-
         <div class="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-xs">
           <h3 class="text-sm font-extrabold text-[var(--text-strong)]">Active Security Posture</h3>
           <ul class="mt-3 space-y-2 text-[var(--text-muted)]">
             <li>&bull; Active Admin Count: <strong class="text-[var(--text-strong)]">{{ authService.adminCount() }}</strong> (last admin protected against deletion)</li>
             <li>&bull; Signed-In Admin: <strong class="text-[var(--text-strong)]">{{ authService.adminIdentity()?.email || authService.adminIdentity()?.uid }}</strong></li>
-            <li>&bull; Self-deletion protection &amp; shared transaction anonymization: enforced in both Backend Cloud Functions &amp; Direct Firestore Mode</li>
+            <li>&bull; Self-deletion protection, audit logging &amp; shared transaction anonymization to <code>"Deleted user"</code>: active in Direct Firestore</li>
           </ul>
         </div>
       </div>
@@ -276,9 +240,6 @@ export class AdminSettingsComponent implements OnInit {
   readonly deletionCandidateDays = signal(this.authService.thresholds().deletionCandidateDays);
   readonly recentlyCreatedGraceDays = signal(this.authService.thresholds().recentlyCreatedGraceDays);
   readonly thresholdNotice = signal<string | null>(null);
-
-  readonly apiUrlInput = signal(this.authService.apiBaseUrl());
-  readonly apiNotice = signal<string | null>(null);
 
   readonly pingRunning = signal(false);
   readonly pingResult = signal<{ ok: boolean; latencyMs: number; message: string } | null>(null);
@@ -363,20 +324,5 @@ export class AdminSettingsComponent implements OnInit {
     this.deletionCandidateDays.set(DEFAULT_ACTIVITY_THRESHOLDS.deletionCandidateDays);
     this.recentlyCreatedGraceDays.set(DEFAULT_ACTIVITY_THRESHOLDS.recentlyCreatedGraceDays);
     this.thresholdNotice.set('Restored default classification thresholds.');
-  }
-
-  saveApiUrl(): void {
-    try {
-      this.authService.saveApiBaseUrl(this.apiUrlInput());
-      this.apiNotice.set('Saved Admin API endpoint.');
-    } catch (err: any) {
-      this.apiNotice.set(err?.message || 'Invalid URL.');
-    }
-  }
-
-  resetApiUrl(): void {
-    this.authService.resetApiBaseUrl();
-    this.apiUrlInput.set(this.authService.apiBaseUrl());
-    this.apiNotice.set('Restored production Cloud Functions endpoint.');
   }
 }

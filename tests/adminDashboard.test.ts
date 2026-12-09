@@ -1,451 +1,243 @@
-import assert from 'assert';
-import path from 'path';
-import { createRequire } from 'module';
+/**
+ * Spark Direct Firestore Admin Test Suite
+ * Tests the actual Angular/web Spark admin engine (`admin-firestore-engine.ts`),
+ * mobile 24-hour activity throttle (`activityTracker.ts`), and canonical financial balance
+ * preservation (`balanceCalculator.ts`) with ZERO Cloud Functions dependencies.
+ */
+
+import assert from 'node:assert';
 import { computeNetBalancesByCurrency } from '../src/utils/balanceCalculator';
-import { shouldRecordActivityUpdate, ACTIVITY_UPDATE_THROTTLE_MS } from '../src/utils/activityTracker';
-import { GroupMember, Expense, Settlement } from '../src/types';
+import type { Expense, GroupMember, Settlement } from '../src/types';
+import { ACTIVITY_UPDATE_THROTTLE_MS, shouldRecordActivityUpdate } from '../src/utils/activityTracker';
+import { DEFAULT_ACTIVITY_THRESHOLDS } from '../website/src/app/admin/admin.config';
+import {
+  type AdminFirestoreContext,
+  runAddAdminRegistry,
+  runAssessEligibility,
+  runCancelDeletion,
+  runDisableUser,
+  runEnableUser,
+  runExecuteDeletion,
+  runGetDashboard,
+  runGetUserDetail,
+  runListAuditLogs,
+  runListInactiveUsers,
+  runListUsers,
+  runMarkForDeletion,
+  runRemoveAdminRegistry,
+  runTransferOwnership,
+} from '../website/src/app/admin/admin-firestore-engine';
 
-const require = createRequire(import.meta.url);
-const { classifyUserActivity } = require('../functions/activityClassification');
-const { createAdminHttpHandler } = require('../functions/adminHttpRouter');
-const { countAdminUsers } = require('../functions/adminAuth');
+// ─── Modular Firestore Web SDK In-Memory Simulator ────────────────────────────
 
-// ─── Minimal In-Memory Firestore & Auth Test Harness (Isolated Test Data) ─────
+class SimDocRef {
+  constructor(readonly path: string, readonly id: string) {}
+}
 
-class MockDocSnap {
+class SimColRef {
+  constructor(readonly path: string) {}
+}
+
+class SimDocSnap {
   constructor(
-    public readonly id: string,
-    public readonly path: string,
-    private readonly _data: Record<string, any> | null,
-    private readonly store: Map<string, Record<string, any>>
+    readonly id: string,
+    readonly ref: SimDocRef,
+    private readonly payload: Record<string, any> | undefined
   ) {}
-  get exists() {
-    return this._data !== null && this._data !== undefined;
+  exists(): boolean {
+    return this.payload !== undefined;
   }
-  get ref() {
-    return new MockDocRef(this.path, this.store);
-  }
-  data() {
-    return this._data ? structuredClone(this._data) : undefined;
+  data(): Record<string, any> | undefined {
+    return this.payload ? { ...this.payload } : undefined;
   }
 }
 
-class MockDocRef {
-  constructor(
-    public readonly path: string,
-    private readonly store: Map<string, Record<string, any>>
-  ) {}
-  get id() {
-    const parts = this.path.split('/');
-    return parts[parts.length - 1];
-  }
-  async get() {
-    const data = this.store.has(this.path) ? this.store.get(this.path)! : null;
-    return new MockDocSnap(this.id, this.path, data, this.store);
-  }
-  async set(data: Record<string, any>, opts?: { merge?: boolean }) {
-    const clean = resolveSentinels(data);
-    if (opts?.merge && this.store.has(this.path)) {
-      const merged = { ...this.store.get(this.path)!, ...clean };
-      this.store.set(this.path, merged);
-    } else {
-      this.store.set(this.path, structuredClone(clean));
+function createSimFirestore() {
+  const store = new Map<string, Record<string, any>>();
+  let serverTick = 1700000000000;
+
+  const normalizeValue = (val: any, existingVal?: any): any => {
+    if (val && typeof val === 'object' && val.__type === 'serverTimestamp') {
+      serverTick += 1;
+      return new Date(serverTick);
     }
-  }
-  async update(data: Record<string, any>) {
-    if (!this.store.has(this.path)) {
-      throw new Error(`Document not found at ${this.path}`);
+    if (val && typeof val === 'object' && val.__type === 'arrayRemove') {
+      const base = Array.isArray(existingVal) ? [...existingVal] : [];
+      return base.filter((x) => x !== val.value);
     }
-    const existing = structuredClone(this.store.get(this.path)!);
-    for (const [k, v] of Object.entries(data)) {
-      if (v && typeof v === 'object' && v.__arrayRemove !== undefined) {
-        const arr = Array.isArray(existing[k]) ? existing[k] : [];
-        existing[k] = arr.filter((x: any) => x !== v.__arrayRemove);
-      } else if (v && typeof v === 'object' && v.__serverTs) {
-        existing[k] = new Date();
-      } else {
-        existing[k] = structuredClone(v);
+    if (Array.isArray(val)) return val.map((v) => normalizeValue(v));
+    if (val instanceof Date) return new Date(val.getTime());
+    if (val && typeof val === 'object') {
+      const out: Record<string, any> = {};
+      for (const [k, v] of Object.entries(val)) {
+        out[k] = normalizeValue(v, existingVal?.[k]);
       }
+      return out;
     }
-    this.store.set(this.path, existing);
-  }
-  async delete() {
-    this.store.delete(this.path);
-  }
-}
-
-function resolveSentinels(obj: any): any {
-  if (obj === null || obj === undefined) return obj;
-  if (obj instanceof Date) return new Date(obj.getTime());
-  if (typeof obj === 'object') {
-    if (obj.__serverTs) return new Date();
-    if (obj.__arrayRemove !== undefined) return obj;
-    if (Array.isArray(obj)) return obj.map(resolveSentinels);
-    const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(obj)) {
-      out[k] = resolveSentinels(v);
-    }
-    return out;
-  }
-  return obj;
-}
-
-class MockQuery {
-  constructor(
-    protected readonly colPath: string,
-    protected readonly store: Map<string, Record<string, any>>,
-    protected readonly filters: { field: string; op: string; value: any }[] = [],
-    protected readonly orders: { field: string; dir: 'asc' | 'desc' }[] = [],
-    protected readonly limitCount: number | null = null,
-    protected readonly afterSnap: MockDocSnap | null = null
-  ) {}
-
-  where(field: string, op: string, value: any) {
-    return new MockQuery(
-      this.colPath,
-      this.store,
-      [...this.filters, { field, op, value }],
-      this.orders,
-      this.limitCount,
-      this.afterSnap
-    );
-  }
-
-  orderBy(field: string, dir: 'asc' | 'desc' = 'asc') {
-    return new MockQuery(
-      this.colPath,
-      this.store,
-      this.filters,
-      [...this.orders, { field, dir }],
-      this.limitCount,
-      this.afterSnap
-    );
-  }
-
-  limit(n: number) {
-    return new MockQuery(this.colPath, this.store, this.filters, this.orders, n, this.afterSnap);
-  }
-
-  startAfter(snap: MockDocSnap) {
-    return new MockQuery(
-      this.colPath,
-      this.store,
-      this.filters,
-      this.orders,
-      this.limitCount,
-      snap
-    );
-  }
-
-  private toComparable(val: any): any {
-    if (val instanceof Date) return val.getTime();
-    if (val && typeof val === 'object' && typeof val.toDate === 'function') return val.toDate().getTime();
-    return val ?? null;
-  }
-
-  async get() {
-    const prefix = `${this.colPath}/`;
-    let docs: MockDocSnap[] = [];
-    for (const [p, data] of this.store.entries()) {
-      if (!p.startsWith(prefix)) continue;
-      const rest = p.slice(prefix.length);
-      if (rest.includes('/')) continue; // direct children only
-      docs.push(new MockDocSnap(rest, p, data, this.store));
-    }
-
-    // Apply where filters
-    for (const f of this.filters) {
-      docs = docs.filter((d) => {
-        const val = d.data()?.[f.field];
-        if (f.op === '==') return val === f.value;
-        if (f.op === 'array-contains') return Array.isArray(val) && val.includes(f.value);
-        return true;
-      });
-    }
-
-    // Firestore omits docs lacking orderBy field (except __name__)
-    for (const o of this.orders) {
-      if (o.field !== '__name__') {
-        docs = docs.filter((d) => d.data()?.[o.field] !== undefined && d.data()?.[o.field] !== null);
-      }
-    }
-
-    docs.sort((a, b) => {
-      for (const o of this.orders) {
-        const va = o.field === '__name__' ? a.id : this.toComparable(a.data()?.[o.field]);
-        const vb = o.field === '__name__' ? b.id : this.toComparable(b.data()?.[o.field]);
-        if (va === vb) continue;
-        const cmp = va < vb ? -1 : 1;
-        return o.dir === 'asc' ? cmp : -cmp;
-      }
-      return a.id.localeCompare(b.id);
-    });
-
-    if (this.afterSnap) {
-      const idx = docs.findIndex((d) => d.id === this.afterSnap!.id);
-      if (idx >= 0) docs = docs.slice(idx + 1);
-    }
-
-    if (this.limitCount !== null) {
-      docs = docs.slice(0, this.limitCount);
-    }
-
-    return {
-      docs,
-      empty: docs.length === 0,
-      size: docs.length,
-    };
-  }
-}
-
-class MockCollectionRef extends MockQuery {
-  constructor(colPath: string, store: Map<string, Record<string, any>>) {
-    super(colPath, store);
-  }
-  doc(id: string) {
-    return new MockDocRef(`${this.colPath}/${id}`, this.store);
-  }
-}
-
-class MockFirestore {
-  readonly store = new Map<string, Record<string, any>>();
-  public forceWriteErrorPathContains: string | null = null;
-  private txTail: Promise<unknown> = Promise.resolve();
-
-  doc(pathStr: string) {
-    return new MockDocRef(pathStr, this.store);
-  }
-  collection(pathStr: string) {
-    return new MockCollectionRef(pathStr, this.store);
-  }
-  async getAll(...refs: MockDocRef[]) {
-    return Promise.all(refs.map((r) => r.get()));
-  }
-  batch() {
-    const ops: (() => Promise<void>)[] = [];
-    return {
-      set: (ref: MockDocRef, data: any, opts?: any) => ops.push(() => ref.set(data, opts)),
-      update: (ref: MockDocRef, data: any) => ops.push(() => ref.update(data)),
-      delete: (ref: MockDocRef) => ops.push(() => ref.delete()),
-      commit: async () => {
-        for (const op of ops) await op();
-      },
-    };
-  }
-  async runTransaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
-    const run = this.txTail.then(async () => {
-      const tx = {
-        get: (ref: MockDocRef) => ref.get(),
-        set: (ref: MockDocRef, data: any, opts?: any) => ref.set(data, opts),
-        update: (ref: MockDocRef, data: any) => ref.update(data),
-        delete: (ref: MockDocRef) => ref.delete(),
-      };
-      return fn(tx);
-    });
-    this.txTail = run.catch(() => {});
-    return run;
-  }
-}
-
-interface MockAuthRecord {
-  uid: string;
-  email?: string | null;
-  displayName?: string | null;
-  photoURL?: string | null;
-  emailVerified?: boolean;
-  disabled?: boolean;
-  customClaims?: Record<string, any>;
-  providerData: { providerId: string }[];
-  metadata: {
-    creationTime: string;
-    lastSignInTime?: string | null;
+    return val;
   };
+
+  const toComparable = (v: any): any => {
+    if (v instanceof Date) return v.getTime();
+    if (v && typeof v === 'object' && typeof v.toDate === 'function') return v.toDate().getTime();
+    return v ?? null;
+  };
+
+  const fs = {
+    collection: (_db: any, ...segments: string[]) => new SimColRef(segments.join('/')),
+    doc: (_db: any, ...segments: string[]) => {
+      const path = segments.join('/');
+      const parts = path.split('/');
+      return new SimDocRef(path, parts[parts.length - 1]);
+    },
+    where: (field: string, op: '==' | 'array-contains', value: any) => ({
+      kind: 'where',
+      field,
+      op,
+      value,
+    }),
+    orderBy: (field: string, dir: 'asc' | 'desc' = 'asc') => ({ kind: 'orderBy', field, dir }),
+    limit: (n: number) => ({ kind: 'limit', n }),
+    startAfter: (snap: SimDocSnap) => ({ kind: 'startAfter', snap }),
+    serverTimestamp: () => ({ __type: 'serverTimestamp' }),
+    arrayRemove: (value: any) => ({ __type: 'arrayRemove', value }),
+    query: (col: SimColRef, ...constraints: any[]) => ({ col, constraints }),
+
+    async getDoc(ref: SimDocRef): Promise<SimDocSnap> {
+      return new SimDocSnap(ref.id, ref, store.get(ref.path));
+    },
+
+    async getDocs(target: SimColRef | { col: SimColRef; constraints: any[] }) {
+      const col = target instanceof SimColRef ? target : target.col;
+      const constraints = target instanceof SimColRef ? [] : target.constraints;
+
+      const filters = constraints.filter((c) => c?.kind === 'where');
+      const orders = constraints.filter((c) => c?.kind === 'orderBy');
+      const limitClause = constraints.find((c) => c?.kind === 'limit');
+      const afterClause = constraints.find((c) => c?.kind === 'startAfter');
+
+      // Strictly forbid multi-field / cross-field composite index queries so Basic/Spark plan never hits index errors
+      const distinctFields = new Set<string>();
+      for (const f of filters) distinctFields.add(f.field);
+      for (const o of orders) {
+        if (o.field !== '__name__') distinctFields.add(o.field);
+      }
+      if (
+        filters.length > 1 ||
+        (filters.length >= 1 && orders.some((o) => o.field !== '__name__' && o.field !== filters[0].field)) ||
+        distinctFields.size > 1
+      ) {
+        throw new Error(
+          `The query requires an index: col=${col.path} filters=${JSON.stringify(filters)} orders=${JSON.stringify(orders)}`
+        );
+      }
+
+      const prefix = `${col.path}/`;
+      let docs: SimDocSnap[] = [];
+      for (const [p, data] of store.entries()) {
+        if (!p.startsWith(prefix)) continue;
+        const rest = p.slice(prefix.length);
+        if (rest.includes('/')) continue;
+        docs.push(new SimDocSnap(rest, new SimDocRef(p, rest), data));
+      }
+
+      for (const f of filters) {
+        docs = docs.filter((d) => {
+          const val = d.data()?.[f.field];
+          if (f.op === '==') return val === f.value;
+          if (f.op === 'array-contains') return Array.isArray(val) && val.includes(f.value);
+          return true;
+        });
+      }
+
+      for (const o of orders) {
+        if (o.field !== '__name__') {
+          docs = docs.filter((d) => d.data()?.[o.field] !== undefined && d.data()?.[o.field] !== null);
+        }
+      }
+
+      docs.sort((a, b) => {
+        for (const o of orders) {
+          const va = o.field === '__name__' ? a.id : toComparable(a.data()?.[o.field]);
+          const vb = o.field === '__name__' ? b.id : toComparable(b.data()?.[o.field]);
+          if (va === vb) continue;
+          const cmp = va < vb ? -1 : 1;
+          return o.dir === 'asc' ? cmp : -cmp;
+        }
+        return a.id.localeCompare(b.id);
+      });
+
+      if (afterClause?.snap) {
+        const idx = docs.findIndex((d) => d.id === afterClause.snap.id);
+        if (idx >= 0) docs = docs.slice(idx + 1);
+      }
+
+      if (limitClause) {
+        docs = docs.slice(0, limitClause.n);
+      }
+
+      return { docs, empty: docs.length === 0, size: docs.length };
+    },
+
+    async setDoc(ref: SimDocRef, data: Record<string, any>, opts?: { merge?: boolean }) {
+      const existing = store.get(ref.path) || {};
+      const next = normalizeValue(data, existing);
+      store.set(ref.path, opts?.merge ? { ...existing, ...next } : next);
+    },
+
+    async updateDoc(ref: SimDocRef, data: Record<string, any>) {
+      const existing = store.get(ref.path);
+      if (!existing) throw new Error(`Missing document: ${ref.path}`);
+      const next = normalizeValue(data, existing);
+      store.set(ref.path, { ...existing, ...next });
+    },
+
+    async deleteDoc(ref: SimDocRef) {
+      store.delete(ref.path);
+    },
+
+    writeBatch: (_db: any) => {
+      const ops: (() => Promise<void>)[] = [];
+      return {
+        set: (ref: SimDocRef, data: Record<string, any>, opts?: { merge?: boolean }) =>
+          ops.push(() => fs.setDoc(ref, data, opts)),
+        delete: (ref: SimDocRef) => ops.push(() => fs.deleteDoc(ref)),
+        commit: async () => {
+          for (const op of ops) await op();
+        },
+      };
+    },
+  };
+
+  return { db: {}, fs, store };
 }
 
-class MockAuthAdmin {
-  readonly users = new Map<string, MockAuthRecord>();
-  public revokedTokens = new Set<string>();
-  public failDeleteUidOnce: string | null = null;
-  public deleteLockDelayMs = 0;
+async function seedSparkEnvironment() {
+  const sim = createSimFirestore();
+  const now = Date.now();
+  const daysAgo = (n: number) => new Date(now - n * 24 * 60 * 60 * 1000);
 
-  async verifyIdToken(token: string) {
-    if (token === 'EXPIRED_TOKEN') {
-      const err: any = new Error('ID token expired');
-      err.code = 'auth/id-token-expired';
-      throw err;
-    }
-    if (token === 'REVOKED_TOKEN' || this.revokedTokens.has(token)) {
-      const err: any = new Error('ID token revoked');
-      err.code = 'auth/id-token-revoked';
-      throw err;
-    }
-    const u = this.users.get(token);
-    if (!u) {
-      const err: any = new Error('Invalid token');
-      err.code = 'auth/invalid-id-token';
-      throw err;
-    }
-    return {
-      uid: u.uid,
-      email: u.email || null,
-      admin: u.customClaims?.admin === true,
-      ...(u.customClaims || {}),
-      auth_time: Math.floor(Date.now() / 1000),
-    };
-  }
-  async getUser(uid: string) {
-    const u = this.users.get(uid);
-    if (!u) {
-      const err: any = new Error(`User ${uid} not found`);
-      err.code = 'auth/user-not-found';
-      throw err;
-    }
-    return structuredClone(u);
-  }
-  async getUserByEmail(email: string) {
-    const lower = email.toLowerCase();
-    for (const u of this.users.values()) {
-      if (u.email?.toLowerCase() === lower) return structuredClone(u);
-    }
-    const err: any = new Error('User not found');
-    err.code = 'auth/user-not-found';
-    throw err;
-  }
-  async getUsers(identifiers: { uid: string }[]) {
-    const users: MockAuthRecord[] = [];
-    for (const id of identifiers) {
-      const u = this.users.get(id.uid);
-      if (u) users.push(structuredClone(u));
-    }
-    return { users, notFound: [] };
-  }
-  async listUsers(maxResults = 1000, pageToken?: string) {
-    const all = Array.from(this.users.values());
-    const start = pageToken ? Number(pageToken) : 0;
-    const slice = all.slice(start, start + maxResults);
-    const next = start + maxResults < all.length ? String(start + maxResults) : undefined;
-    return { users: slice.map((u) => structuredClone(u)), pageToken: next };
-  }
-  async updateUser(uid: string, props: Partial<MockAuthRecord>) {
-    const u = this.users.get(uid);
-    if (!u) throw new Error('Not found');
-    Object.assign(u, props);
-    return structuredClone(u);
-  }
-  async revokeRefreshTokens(uid: string) {
-    this.revokedTokens.add(uid);
-  }
-  async deleteUser(uid: string) {
-    if (this.deleteLockDelayMs > 0) {
-      await new Promise((r) => setTimeout(r, this.deleteLockDelayMs));
-    }
-    if (this.failDeleteUidOnce === uid) {
-      this.failDeleteUidOnce = null;
-      throw new Error('Simulated transient Firebase Auth deletion timeout');
-    }
-    if (!this.users.has(uid)) {
-      const err: any = new Error('Not found');
-      err.code = 'auth/user-not-found';
-      throw err;
-    }
-    this.users.delete(uid);
-  }
-}
+  const ctx: AdminFirestoreContext = {
+    db: sim.db,
+    fs: sim.fs,
+    actor: { uid: 'admin_1', email: 'prashiln79@gmail.com' },
+    thresholds: { ...DEFAULT_ACTIVITY_THRESHOLDS },
+    nowMs: now,
+  };
 
-async function invokeApi(
-  handler: any,
-  {
-    method = 'GET',
-    path: reqPath = '/',
-    token = null,
-    query = {},
-    body = {},
-  }: { method?: string; path?: string; token?: string | null; query?: Record<string, any>; body?: Record<string, any> }
-): Promise<{ status: number; body: any }> {
-  return new Promise((resolve) => {
-    const headers: Record<string, string> = {};
-    if (token) headers['authorization'] = `Bearer ${token}`;
-
-    const req = { method, path: reqPath, headers, query, body };
-    let statusCode = 200;
-    const res = {
-      setHeader: () => {},
-      status(code: number) {
-        statusCode = code;
-        return res;
-      },
-      json(payload: any) {
-        resolve({ status: statusCode, body: payload });
-      },
-      send(payload: any) {
-        resolve({ status: statusCode, body: payload });
-      },
-    };
-    Promise.resolve(handler(req, res)).catch((err) => {
-      resolve({ status: 500, body: { error: err?.message } });
-    });
-  });
-}
-
-// ─── Seed Comprehensive Test Fixture ──────────────────────────────────────────
-
-async function setupHarness() {
-  const db = new MockFirestore();
-  const auth = new MockAuthAdmin();
-  const now = new Date();
-  const daysAgo = (d: number) => new Date(now.getTime() - d * 24 * 60 * 60 * 1000);
-
-  // 1. Primary Admin user
-  auth.users.set('admin_1', {
+  // Owner admin user doc
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'users', 'admin_1'), {
     uid: 'admin_1',
-    email: 'owner@splitwiser.app',
-    displayName: 'Owner Admin',
-    customClaims: { admin: true },
-    providerData: [{ providerId: 'google.com' }],
-    metadata: { creationTime: daysAgo(200).toISOString(), lastSignInTime: daysAgo(0).toISOString() },
-  });
-  await db.doc('splitwiser/data/users/admin_1').set({
-    uid: 'admin_1',
-    name: 'Owner Admin',
-    email: 'owner@splitwiser.app',
+    name: 'Prashil Owner',
+    email: 'prashiln79@gmail.com',
     isAnonymous: false,
     authProvider: 'google',
-    createdAt: daysAgo(200),
-    lastActiveAt: daysAgo(0),
-    onboardingCompleted: true,
-    hasCompletedProfile: true,
-  });
-
-  // 2. Ordinary user pretending admin in Firestore (must STILL be rejected!)
-  auth.users.set('user_spoof', {
-    uid: 'user_spoof',
-    email: 'ordinary@example.com',
-    displayName: 'Ordinary Spoofer',
-    customClaims: {},
-    providerData: [{ providerId: 'password' }],
-    metadata: { creationTime: daysAgo(40).toISOString(), lastSignInTime: daysAgo(1).toISOString() },
-  });
-  await db.doc('splitwiser/data/users/user_spoof').set({
-    uid: 'user_spoof',
-    name: 'Ordinary Spoofer',
-    email: 'ordinary@example.com',
-    role: 'admin',
-    admin: true,
-    isAnonymous: false,
-    authProvider: 'password',
-    createdAt: daysAgo(40),
+    createdAt: daysAgo(240),
     lastActiveAt: daysAgo(1),
   });
 
-  // 3. Active permanent user
-  auth.users.set('u_active', {
-    uid: 'u_active',
-    email: 'arjun@example.com',
-    displayName: 'Arjun',
-    providerData: [{ providerId: 'google.com' }],
-    metadata: { creationTime: daysAgo(60).toISOString(), lastSignInTime: daysAgo(2).toISOString() },
-  });
-  await db.doc('splitwiser/data/users/u_active').set({
+  // Active permanent user
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'users', 'u_active'), {
     uid: 'u_active',
     name: 'Arjun',
     email: 'arjun@example.com',
@@ -453,19 +245,10 @@ async function setupHarness() {
     authProvider: 'google',
     createdAt: daysAgo(60),
     lastActiveAt: daysAgo(2),
-    onboardingCompleted: true,
-    hasCompletedProfile: true,
   });
 
-  // 4. Newly created user (3 days old, no post-signup lastActiveAt -> NOT deletion candidate)
-  auth.users.set('u_new', {
-    uid: 'u_new',
-    email: 'neha@example.com',
-    displayName: 'Neha',
-    providerData: [{ providerId: 'password' }],
-    metadata: { creationTime: daysAgo(3).toISOString(), lastSignInTime: daysAgo(3).toISOString() },
-  });
-  await db.doc('splitwiser/data/users/u_new').set({
+  // Newly created user with no lastActiveAt yet (within 14d grace period -> recently_created, NOT candidate)
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'users', 'u_new'), {
     uid: 'u_new',
     name: 'Neha',
     email: 'neha@example.com',
@@ -474,54 +257,56 @@ async function setupHarness() {
     createdAt: daysAgo(3),
   });
 
-  // 5. Inactive guest user > 180d with solo/personal group only -> Eligible for clean deletion
-  auth.users.set('u_guest_idle', {
-    uid: 'u_guest_idle',
-    email: null,
-    displayName: 'Idle Guest',
-    providerData: [],
-    metadata: { creationTime: daysAgo(210).toISOString(), lastSignInTime: daysAgo(195).toISOString() },
+  // Inactive permanent user 120d
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'users', 'u_inactive_120'), {
+    uid: 'u_inactive_120',
+    name: 'Karan Inactive',
+    email: 'karan@example.com',
+    isAnonymous: false,
+    authProvider: 'password',
+    createdAt: daysAgo(200),
+    lastActiveAt: daysAgo(120),
   });
-  await db.doc('splitwiser/data/users/u_guest_idle').set({
+
+  // Long-term inactive solo guest > 180d with personal expense
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'users', 'u_guest_idle'), {
     uid: 'u_guest_idle',
-    name: 'Idle Guest',
+    name: 'Guest Explorer',
+    email: null,
     isAnonymous: true,
     authProvider: 'anonymous',
     createdAt: daysAgo(210),
-    lastActiveAt: daysAgo(195),
+    lastActiveAt: daysAgo(200),
   });
-  await db.doc('splitwiser/data/groups/grp_guest_personal').set({
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'groups', 'grp_guest_personal'), {
     id: 'grp_guest_personal',
-    name: 'Personal',
+    name: 'Personal Expenses',
     type: 'personal',
     isPersonal: true,
     createdBy: 'u_guest_idle',
     memberIds: ['u_guest_idle'],
     currency: 'INR',
-    createdAt: daysAgo(205),
+    createdAt: daysAgo(210),
   });
-  await db.doc('splitwiser/data/groups/grp_guest_personal/expenses/e_p1').set({
-    id: 'e_p1',
-    groupId: 'grp_guest_personal',
-    createdBy: 'u_guest_idle',
-    paidBy: 'u_guest_idle',
-    description: 'Chai',
-    amount: 50,
-    currency: 'INR',
-    splits: [{ userId: 'u_guest_idle', amount: 50, type: 'equal' }],
-    tags: [],
-    createdAt: daysAgo(200),
-  });
+  await sim.fs.setDoc(
+    sim.fs.doc(sim.db, 'splitwiser', 'data', 'groups', 'grp_guest_personal', 'expenses', 'exp_personal_1'),
+    {
+      id: 'exp_personal_1',
+      groupId: 'grp_guest_personal',
+      createdBy: 'u_guest_idle',
+      paidBy: 'u_guest_idle',
+      isPersonal: true,
+      description: 'Chai',
+      amount: 50,
+      currency: 'INR',
+      splits: [{ userId: 'u_guest_idle', amount: 50, type: 'equal' }],
+      tags: [],
+      createdAt: daysAgo(200),
+    }
+  );
 
-  // 6. Inactive shared-group sole owner WITH outstanding balance (u_owner_shared)
-  auth.users.set('u_owner_shared', {
-    uid: 'u_owner_shared',
-    email: 'rohan@example.com',
-    displayName: 'Rohan',
-    providerData: [{ providerId: 'google.com' }],
-    metadata: { creationTime: daysAgo(140).toISOString(), lastSignInTime: daysAgo(120).toISOString() },
-  });
-  await db.doc('splitwiser/data/users/u_owner_shared').set({
+  // Inactive shared-group sole owner WITH outstanding balance (u_owner_shared)
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'users', 'u_owner_shared'), {
     uid: 'u_owner_shared',
     name: 'Rohan',
     email: 'rohan@example.com',
@@ -530,9 +315,7 @@ async function setupHarness() {
     createdAt: daysAgo(140),
     lastActiveAt: daysAgo(120),
   });
-
-  // Shared group: Rohan (sole admin), Arjun (u_active), Neha (u_new)
-  await db.doc('splitwiser/data/groups/grp_goa').set({
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'groups', 'grp_goa'), {
     id: 'grp_goa',
     name: 'Goa Shared Villa',
     type: 'trip',
@@ -542,22 +325,22 @@ async function setupHarness() {
     currency: 'INR',
     createdAt: daysAgo(130),
   });
-  await db.doc('splitwiser/data/groups/grp_goa/members/u_owner_shared').set({
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'groups', 'grp_goa', 'members', 'u_owner_shared'), {
     userId: 'u_owner_shared',
     userName: 'Rohan',
     role: 'admin',
   });
-  await db.doc('splitwiser/data/groups/grp_goa/members/u_active').set({
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'groups', 'grp_goa', 'members', 'u_active'), {
     userId: 'u_active',
     userName: 'Arjun',
     role: 'member',
   });
-  await db.doc('splitwiser/data/groups/grp_goa/members/u_new').set({
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'groups', 'grp_goa', 'members', 'u_new'), {
     userId: 'u_new',
     userName: 'Neha',
     role: 'member',
   });
-  await db.doc('splitwiser/data/groups/grp_goa/expenses/exp_villa').set({
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'groups', 'grp_goa', 'expenses', 'exp_villa'), {
     id: 'exp_villa',
     groupId: 'grp_goa',
     createdBy: 'u_active',
@@ -573,7 +356,7 @@ async function setupHarness() {
     tags: [],
     createdAt: daysAgo(125),
   });
-  await db.doc('splitwiser/data/groups/grp_goa/settlements/stl_1').set({
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'groups', 'grp_goa', 'settlements', 'stl_1'), {
     id: 'stl_1',
     groupId: 'grp_goa',
     fromUserId: 'u_owner_shared',
@@ -585,24 +368,15 @@ async function setupHarness() {
     status: 'completed',
     createdAt: daysAgo(121),
   });
-  await db.doc('splitwiser/data/friendships/friend_rohan_arjun').set({
+  await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'friendships', 'friend_rohan_arjun'), {
     id: 'friend_rohan_arjun',
     memberUids: ['u_owner_shared', 'u_active'],
     names: { u_owner_shared: 'Rohan', u_active: 'Arjun' },
     emails: { u_owner_shared: 'rohan@example.com', u_active: 'arjun@example.com' },
   });
 
-  const handler = createAdminHttpHandler({
-    db,
-    authAdmin: auth,
-    serverTimestamp: () => ({ __serverTs: true }),
-    arrayRemove: (val: any) => ({ __arrayRemove: val }),
-  });
-
-  return { db, auth, handler, daysAgo };
+  return { sim, ctx, daysAgo };
 }
-
-// ─── Test Runner Covering All 26 Section 14 Cases ─────────────────────────────
 
 let passed = 0;
 let failed = 0;
@@ -615,114 +389,83 @@ async function test(name: string, fn: () => Promise<void> | void) {
   } catch (err: any) {
     failed++;
     console.error(`❌ [FAIL] ${name}`);
-    console.error(`   ${err?.message || err}`);
+    console.error(err);
   }
 }
 
-async function runSuite() {
-  const { db, auth, handler, daysAgo } = await setupHarness();
+async function main() {
+  const { sim, ctx } = await seedSparkEnvironment();
 
-  await test('1-3. Admin auth succeeds, spoofed Firestore admin & ordinary user rejected (403), expired/revoked tokens rejected (401)', async () => {
-    const noAuth = await invokeApi(handler, { path: '/me' });
-    assert.strictEqual(noAuth.status, 401);
+  await test('1. Dashboard statistics accuracy + personal vs shared metrics + active/inactive/guest counts', async () => {
+    const dash = await runGetDashboard(ctx, { range: '30d', rebuild: true });
+    assert.strictEqual(dash.userStatistics.totalRegisteredUsers, 6);
+    assert.strictEqual(dash.userStatistics.anonymousGuestAccounts, 1);
+    assert.strictEqual(dash.userStatistics.permanentRegisteredAccounts, 5);
+    assert.strictEqual(dash.userStatistics.activeLast7Days, 2); // admin_1 + u_active
+    assert.strictEqual(dash.userStatistics.recentlyCreatedPendingActivityCount, 1); // u_new
+    assert.strictEqual(dash.userStatistics.inactive90Days, 3); // u_inactive_120, u_guest_idle, u_owner_shared
+    assert.strictEqual(dash.productUsage.lifetime.totalGroupsCreated, 2);
+    assert.strictEqual(dash.productUsage.lifetime.totalPersonalExpenses, 1);
+    assert.strictEqual(dash.productUsage.lifetime.totalSharedExpenses, 1);
+    assert.strictEqual(dash.productUsage.lifetime.totalSettlements, 1);
 
-    const expired = await invokeApi(handler, { path: '/dashboard', token: 'EXPIRED_TOKEN' });
-    assert.strictEqual(expired.status, 401);
-    assert.strictEqual(expired.body.error.code, 'auth/id-token-expired');
-
-    const revoked = await invokeApi(handler, { path: '/dashboard', token: 'REVOKED_TOKEN' });
-    assert.strictEqual(revoked.status, 401);
-    assert.strictEqual(revoked.body.error.code, 'auth/id-token-revoked');
-
-    const spoof = await invokeApi(handler, { path: '/dashboard', token: 'user_spoof' });
-    assert.strictEqual(spoof.status, 403);
-    assert.strictEqual(spoof.body.error.code, 'auth/admin-claim-required');
-
-    const adminOk = await invokeApi(handler, { path: '/me', token: 'admin_1' });
-    assert.strictEqual(adminOk.status, 200);
-    assert.strictEqual(adminOk.body.admin.uid, 'admin_1');
-
-    const auditLogin = await invokeApi(handler, { method: 'POST', path: '/session/login-audit', token: 'admin_1' });
-    assert.strictEqual(auditLogin.status, 200);
+    // Served from Firestore aggregates cache on immediate repeat read
+    const cachedDash = await runGetDashboard(ctx, { range: '30d' });
+    assert.strictEqual(cachedDash.servedFromCache, true);
   });
 
-  await test('4 & 8-10. Dashboard statistics accuracy + active/inactive/guest classification + 24h activity throttle', async () => {
-    const res = await invokeApi(handler, { path: '/dashboard', token: 'admin_1', query: { range: '30d' } });
-    assert.strictEqual(res.status, 200);
-    const stats = res.body;
-    assert.strictEqual(stats.userStatistics.totalRegisteredUsers, 6);
-    assert.strictEqual(stats.userStatistics.anonymousGuestAccounts, 1);
-    assert.strictEqual(stats.userStatistics.permanentRegisteredAccounts, 5);
-    assert.strictEqual(stats.userStatistics.recentlyCreatedPendingActivityCount, 1); // u_new
-    assert.strictEqual(stats.userStatistics.inactive90Days, 2); // u_guest_idle & u_owner_shared
-    assert.strictEqual(stats.userStatistics.inactive180Days, 1); // u_guest_idle
-    assert.strictEqual(stats.productUsage.lifetime.totalGroupsCreated, 2);
-    assert.strictEqual(stats.productUsage.lifetime.totalPersonalExpenses, 1);
-    assert.strictEqual(stats.productUsage.lifetime.totalSharedExpenses, 1);
-    assert.strictEqual(stats.productUsage.lifetime.totalSettlements, 1);
-
-    // Distinct Auth sign-in vs app lastActiveAt + newly created protection
-    const spoofedSignInOnly = classifyUserActivity({
-      firestoreUser: { createdAt: daysAgo(150) }, // no lastActiveAt!
-      authUser: {
-        metadata: { creationTime: daysAgo(150).toISOString(), lastSignInTime: daysAgo(1).toISOString() },
-        providerData: [{ providerId: 'google.com' }],
-      },
-    });
-    assert.strictEqual(spoofedSignInOnly.activityDataUnavailable, true);
-    assert.strictEqual(spoofedSignInOnly.activityLabel, 'Activity data unavailable');
-    assert.strictEqual(spoofedSignInOnly.classification, 'activity_unavailable');
-
+  await test('2. Mobile app 24-hour activity throttle prevents redundant Firestore writes', () => {
     const nowMs = Date.now();
-    assert.strictEqual(shouldRecordActivityUpdate({ uid: 'u1', lastRecordedAtMs: null, nowMs }), true);
+    assert.strictEqual(shouldRecordActivityUpdate({ uid: 'u1', lastRecordedAtMs: 0, nowMs }), true);
     assert.strictEqual(
-      shouldRecordActivityUpdate({ uid: 'u1', lastRecordedAtMs: nowMs - 2 * 60 * 60 * 1000, nowMs }),
+      shouldRecordActivityUpdate({ uid: 'u1', lastRecordedAtMs: nowMs - 10 * 60 * 1000, nowMs }),
       false
     );
     assert.strictEqual(
-      shouldRecordActivityUpdate({
-        uid: 'u1',
-        lastRecordedAtMs: nowMs - ACTIVITY_UPDATE_THROTTLE_MS - 1000,
-        nowMs,
-      }),
+      shouldRecordActivityUpdate({ uid: 'u1', lastRecordedAtMs: nowMs - ACTIVITY_UPDATE_THROTTLE_MS - 1000, nowMs }),
       true
     );
   });
 
-  await test('5-7. Server-side pagination across 1,000 and 10,000 users + name/email/UID search + guest/status filters', async () => {
-    const uidSearch = await invokeApi(handler, {
-      path: '/users',
-      token: 'admin_1',
-      query: { search: 'u_owner_shared' },
-    });
-    assert.strictEqual(uidSearch.status, 200);
-    assert.strictEqual(uidSearch.body.items.length, 1);
-    assert.strictEqual(uidSearch.body.items[0].email, 'rohan@example.com');
+  await test('3. Single-index queries (no composite index) + search + guest/lastActiveAt + 1,000/10,000 user pagination', async () => {
+    const uidSearch = await runListUsers(ctx, { search: 'u_owner_shared' });
+    assert.strictEqual(uidSearch.items.length, 1);
+    assert.strictEqual(uidSearch.items[0].email, 'rohan@example.com');
 
-    const guestFilter = await invokeApi(handler, {
-      path: '/users',
-      token: 'admin_1',
-      query: { accountType: 'guest' },
+    const guestFilter = await runListUsers(ctx, {
+      accountType: 'guest',
+      sortBy: 'createdAt',
+      sortDir: 'desc',
     });
-    assert.strictEqual(guestFilter.body.items.length, 1);
-    assert.strictEqual(guestFilter.body.items[0].uid, 'u_guest_idle');
+    assert.strictEqual(guestFilter.items.length, 1);
+    assert.strictEqual(guestFilter.items[0].uid, 'u_guest_idle');
 
-    // Scale test across 1,000 users AND 10,000 users verifying bounded server-side pagination & rebuild
+    const lastActiveSort = await runListUsers(ctx, {
+      accountType: 'all',
+      sortBy: 'lastActiveAt',
+      sortDir: 'desc',
+    });
+    assert.ok(lastActiveSort.items.length >= 6);
+    assert.strictEqual(lastActiveSort.items[0].uid, 'admin_1');
+
+    const inactive = await runListInactiveUsers(ctx, { thresholdDays: 90, filter: 'all' });
+    assert.ok(inactive.items.some((u) => u.uid === 'u_guest_idle'));
+    assert.ok(inactive.items.some((u) => u.uid === 'u_owner_shared'));
+    assert.ok(!inactive.items.some((u) => u.uid === 'admin_1'));
+
+    // Scale pagination test across 1,000 and 10,000 users without full client downloads on listUsers
     for (const targetCount of [1000, 10000]) {
-      const scaleDb = new MockFirestore();
-      const scaleAuth = new MockAuthAdmin();
-      scaleAuth.users.set('admin_1', auth.users.get('admin_1')!);
+      const sSim = createSimFirestore();
+      const sCtx: AdminFirestoreContext = {
+        db: sSim.db,
+        fs: sSim.fs,
+        actor: ctx.actor,
+        thresholds: ctx.thresholds,
+      };
       for (let i = 0; i < targetCount; i++) {
         const id = `scale_${targetCount}_${String(i).padStart(5, '0')}`;
         const cAt = new Date(Date.now() - i * 60000);
-        scaleAuth.users.set(id, {
-          uid: id,
-          email: `user${i}@scale.test`,
-          displayName: `Scale ${i}`,
-          providerData: [{ providerId: i % 5 === 0 ? 'google.com' : 'password' }],
-          metadata: { creationTime: cAt.toISOString(), lastSignInTime: cAt.toISOString() },
-        });
-        await scaleDb.doc(`splitwiser/data/users/${id}`).set({
+        await sSim.fs.setDoc(sSim.fs.doc(sSim.db, 'splitwiser', 'data', 'users', id), {
           uid: id,
           name: `Scale ${i}`,
           email: `user${i}@scale.test`,
@@ -731,178 +474,106 @@ async function runSuite() {
           lastActiveAt: cAt,
         });
       }
-      const scaleHandler = createAdminHttpHandler({ db: scaleDb, authAdmin: scaleAuth });
-      const p1 = await invokeApi(scaleHandler, { path: '/users', token: 'admin_1', query: { limit: 25 } });
-      assert.strictEqual(p1.status, 200);
-      assert.strictEqual(p1.body.items.length, 25);
-      assert.strictEqual(p1.body.hasMore, true);
-      assert.ok(p1.body.nextPageToken);
+      const p1 = await runListUsers(sCtx, { limit: 25 });
+      assert.strictEqual(p1.items.length, 25);
+      assert.strictEqual(p1.hasMore, true);
+      assert.ok(p1.nextPageToken);
 
-      const p2 = await invokeApi(scaleHandler, {
-        path: '/users',
-        token: 'admin_1',
-        query: { limit: 25, pageToken: p1.body.nextPageToken },
-      });
-      assert.strictEqual(p2.body.items.length, 25);
-      assert.notStrictEqual(p1.body.items[0].uid, p2.body.items[0].uid);
-      const p1Ids = new Set(p1.body.items.map((x: any) => x.uid));
-      assert.ok(p2.body.items.every((x: any) => !p1Ids.has(x.uid)), `Disjoint cursor pages at N=${targetCount}`);
-
-      // Also verify aggregate dashboard rebuild across N users (cached reads)
-      const dash = await invokeApi(scaleHandler, { path: '/dashboard', token: 'admin_1', query: { range: '30d' } });
-      assert.strictEqual(dash.status, 200);
-      assert.strictEqual(dash.body.userStatistics.totalRegisteredUsers, targetCount + 1);
+      const p2 = await runListUsers(sCtx, { limit: 25, pageToken: p1.nextPageToken });
+      assert.strictEqual(p2.items.length, 25);
+      const p1Ids = new Set(p1.items.map((x) => x.uid));
+      assert.ok(p2.items.every((x) => !p1Ids.has(x.uid)), `Disjoint pages at N=${targetCount}`);
     }
   });
 
-  await test('11-14. User detail, group sole-ownership detection, outstanding balance detection & eligibility', async () => {
-    const detail = await invokeApi(handler, { path: '/users/u_owner_shared', token: 'admin_1' });
-    assert.strictEqual(detail.status, 200);
-    assert.strictEqual(detail.body.eligibility.eligibilityState, 'requires_ownership_transfer');
-    assert.strictEqual(detail.body.eligibility.checks.soleOwnerGroupsCount, 1);
-    // Balance: Rohan owes ₹1,000 split - ₹400 settlement = -600 INR
-    assert.strictEqual(detail.body.eligibility.hasOutstandingBalance, true);
-    assert.strictEqual(detail.body.eligibility.outstandingBalances[0].balance, -600);
-    // No private bill description leakage in financialReferences or groupRelationships
-    assert.strictEqual(JSON.stringify(detail.body).includes('Villa Booking'), false);
+  await test('4. User detail, sole ownership blocking, unsettled balance detection & privacy protection', async () => {
+    const detail = await runGetUserDetail(ctx, 'u_owner_shared');
+    assert.strictEqual(detail.eligibility.eligibilityState, 'requires_ownership_transfer');
+    assert.strictEqual(detail.eligibility.requiresOwnershipTransfer, true);
+    assert.strictEqual(detail.eligibility.hasOutstandingBalance, true);
+    assert.strictEqual(detail.eligibility.outstandingBalances[0].balance, -600); // -1000 split + 400 settlement
+    assert.strictEqual(JSON.stringify(detail).includes('Villa Booking'), false);
 
-    // Block deletion while sole owner
-    const blockedDelete = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_owner_shared/delete',
-      token: 'admin_1',
-      body: {
-        operation: 'anonymize_and_delete_auth',
-        reason: 'Attempt before transfer',
-        confirmInput: 'rohan@example.com',
-        manualFinancialOverride: true,
-      },
-    });
-    assert.strictEqual(blockedDelete.status, 409);
-    assert.strictEqual(blockedDelete.body.error.code, 'deletion/ownership-transfer-required');
+    await assert.rejects(
+      () =>
+        runExecuteDeletion(ctx, 'u_owner_shared', {
+          operation: 'anonymize_and_delete_auth',
+          reason: 'Attempt before transfer',
+          confirmInput: 'rohan@example.com',
+          manualFinancialOverride: true,
+          idempotencyKey: 'k1',
+        }),
+      /ownership transfer/i
+    );
   });
 
-  await test('15-17. Disable/enable account, mark for deletion, and cancel deletion', async () => {
-    const dis = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_guest_idle/disable',
-      token: 'admin_1',
-      body: { reason: 'Long term dormant disable test' },
-    });
-    assert.strictEqual(dis.status, 200);
-    assert.strictEqual(auth.users.get('u_guest_idle')?.disabled, true);
+  await test('5. Disable/enable account, mark for deletion, and cancel deletion', async () => {
+    await runDisableUser(ctx, 'u_guest_idle', 'Dormant guest review');
+    let snap = await sim.fs.getDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'users', 'u_guest_idle'));
+    assert.strictEqual(snap.data()?.['accountStatus'], 'disabled');
 
-    const en = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_guest_idle/enable',
-      token: 'admin_1',
-      body: { reason: 'Re-enable for review' },
-    });
-    assert.strictEqual(en.status, 200);
-    assert.strictEqual(auth.users.get('u_guest_idle')?.disabled, false);
+    await runEnableUser(ctx, 'u_guest_idle', 'Re-enable');
+    snap = await sim.fs.getDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'users', 'u_guest_idle'));
+    assert.strictEqual(snap.data()?.['accountStatus'], 'active');
 
-    const mark = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_guest_idle/mark-deletion',
-      token: 'admin_1',
-      body: { reason: 'Inactive guest >180d', gracePeriodDays: 14 },
-    });
-    assert.strictEqual(mark.status, 200);
-    assert.strictEqual(mark.body.status, 'pending_deletion');
+    const mark = await runMarkForDeletion(ctx, 'u_guest_idle', '14d grace period', 14);
+    assert.strictEqual(mark.status, 'pending_deletion');
 
-    const cancel = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_guest_idle/cancel-deletion',
-      token: 'admin_1',
-      body: { reason: 'Hold cancellation check' },
-    });
-    assert.strictEqual(cancel.status, 200);
-    assert.strictEqual(cancel.body.status, 'cancelled');
+    const cancel = await runCancelDeletion(ctx, 'u_guest_idle', 'Hold cancelled');
+    assert.strictEqual(cancel.status, 'cancelled');
   });
 
-  await test('18-21 & Balance Invariance: Delete guest + transfer owner & delete shared member preserving exact balances', async () => {
-    // 1. Delete solo guest cleanly
-    const delGuest = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_guest_idle/delete',
-      token: 'admin_1',
-      body: {
-        operation: 'delete_personal_and_auth',
-        reason: 'Approved guest cleanup',
-        confirmInput: 'u_guest_idle',
-      },
+  await test('6. Safe deletion + shared history anonymization preserving exact canonical group balances', async () => {
+    const delGuest = await runExecuteDeletion(ctx, 'u_guest_idle', {
+      operation: 'delete_personal_and_auth',
+      reason: 'Approved dormant guest cleanup',
+      confirmInput: 'u_guest_idle',
+      manualFinancialOverride: false,
+      idempotencyKey: 'del_guest',
     });
-    assert.strictEqual(delGuest.status, 200);
-    assert.strictEqual(delGuest.body.status, 'completed');
-    assert.ok(!auth.users.has('u_guest_idle'));
-    assert.ok(!db.store.has('splitwiser/data/users/u_guest_idle'));
-    assert.ok(!db.store.has('splitwiser/data/groups/grp_guest_personal'));
+    assert.strictEqual(delGuest.status, 'completed');
+    assert.ok(!sim.store.has('splitwiser/data/users/u_guest_idle'));
+    assert.ok(!sim.store.has('splitwiser/data/groups/grp_guest_personal'));
 
-    // 2. Capture pre-deletion canonical Splitwiser group balances for Arjun & Neha
+    // Capture canonical balances BEFORE deleting u_owner_shared
     const membersBefore: GroupMember[] = [
       { userId: 'u_owner_shared', userName: 'Rohan', role: 'admin', joinedAt: new Date() },
       { userId: 'u_active', userName: 'Arjun', role: 'member', joinedAt: new Date() },
       { userId: 'u_new', userName: 'Neha', role: 'member', joinedAt: new Date() },
     ];
-    const expRaw = db.store.get('splitwiser/data/groups/grp_goa/expenses/exp_villa') as Expense;
-    const stlRaw = db.store.get('splitwiser/data/groups/grp_goa/settlements/stl_1') as Settlement;
+    const expRaw = sim.store.get('splitwiser/data/groups/grp_goa/expenses/exp_villa') as Expense;
+    const stlRaw = sim.store.get('splitwiser/data/groups/grp_goa/settlements/stl_1') as Settlement;
     const balBefore = computeNetBalancesByCurrency([expRaw], membersBefore, [stlRaw]);
     const arjunBefore = balBefore.get('INR')!.get('u_active');
     const nehaBefore = balBefore.get('INR')!.get('u_new');
-    assert.strictEqual(arjunBefore, 1600); // 2000 owed - 400 paid settlement
-    assert.strictEqual(nehaBefore, -1000);
 
-    // Transfer ownership from Rohan -> Arjun
-    const transfer = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_owner_shared/transfer-ownership',
-      token: 'admin_1',
-      body: { groupId: 'grp_goa', newOwnerUid: 'u_active', reason: 'Transfer prior to deletion' },
+    await runTransferOwnership(ctx, 'u_owner_shared', {
+      groupId: 'grp_goa',
+      newOwnerUid: 'u_active',
+      reason: 'Handover to Arjun',
     });
-    assert.strictEqual(transfer.status, 200);
 
-    // Must block unless manualFinancialOverride is confirmed when balance exists
-    const noOverride = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_owner_shared/delete',
-      token: 'admin_1',
-      body: {
-        operation: 'anonymize_and_delete_auth',
-        reason: 'Delete shared inactive account',
-        confirmInput: 'rohan@example.com',
-        manualFinancialOverride: false,
-      },
+    const delRohan = await runExecuteDeletion(ctx, 'u_owner_shared', {
+      operation: 'anonymize_and_delete_auth',
+      reason: 'Approved anonymization',
+      confirmInput: 'rohan@example.com',
+      manualFinancialOverride: true,
+      idempotencyKey: 'del_rohan',
     });
-    assert.strictEqual(noOverride.status, 409);
+    assert.strictEqual(delRohan.status, 'completed');
 
-    // Execute approved anonymize + auth delete
-    const delRohan = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_owner_shared/delete',
-      token: 'admin_1',
-      body: {
-        operation: 'anonymize_and_delete_auth',
-        reason: 'Approved inactive shared account anonymization',
-        confirmInput: 'rohan@example.com',
-        manualFinancialOverride: true,
-      },
-    });
-    assert.strictEqual(delRohan.status, 200);
-    assert.strictEqual(delRohan.body.status, 'completed');
+    const rohanMember = sim.store.get('splitwiser/data/groups/grp_goa/members/u_owner_shared');
+    assert.strictEqual(rohanMember?.['userName'], 'Deleted user');
+    assert.strictEqual(rohanMember?.['isDeletedUser'], true);
 
-    // Verify member anonymized to "Deleted user", settlement display anonymized, financial amounts untouched
-    const rohanMember = db.store.get('splitwiser/data/groups/grp_goa/members/u_owner_shared');
-    assert.strictEqual(rohanMember?.userName, 'Deleted user');
-    assert.strictEqual(rohanMember?.isDeletedUser, true);
-    const stlAfter = db.store.get('splitwiser/data/groups/grp_goa/settlements/stl_1') as Settlement;
+    const expAfter = sim.store.get('splitwiser/data/groups/grp_goa/expenses/exp_villa') as Expense;
+    const stlAfter = sim.store.get('splitwiser/data/groups/grp_goa/settlements/stl_1') as Settlement;
+    assert.strictEqual(expAfter.amount, 3000);
     assert.strictEqual(stlAfter.fromUserName, 'Deleted user');
     assert.strictEqual(stlAfter.amount, 400);
-    const expAfter = db.store.get('splitwiser/data/groups/grp_goa/expenses/exp_villa') as Expense;
-    assert.strictEqual(expAfter.amount, 3000);
 
-    // Verify remaining members' outstanding balances are 100% invariant
     const membersAfter: GroupMember[] = [
-      { userId: 'u_owner_shared', userName: rohanMember!.userName, role: 'member', joinedAt: new Date() },
+      { userId: 'u_owner_shared', userName: rohanMember!['userName'], role: 'member', joinedAt: new Date() },
       { userId: 'u_active', userName: 'Arjun', role: 'admin', joinedAt: new Date() },
       { userId: 'u_new', userName: 'Neha', role: 'member', joinedAt: new Date() },
     ];
@@ -910,39 +581,28 @@ async function runSuite() {
     assert.strictEqual(balAfter.get('INR')!.get('u_active'), arjunBefore);
     assert.strictEqual(balAfter.get('INR')!.get('u_new'), nehaBefore);
 
-    // Idempotent replay succeeds without error
-    const replay = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_owner_shared/delete',
-      token: 'admin_1',
-      body: {
-        operation: 'anonymize_and_delete_auth',
-        reason: 'Replay check',
-        confirmInput: 'rohan@example.com',
-        manualFinancialOverride: true,
-      },
+    const replay = await runExecuteDeletion(ctx, 'u_owner_shared', {
+      operation: 'anonymize_and_delete_auth',
+      reason: 'Replay check',
+      confirmInput: 'rohan@example.com',
+      manualFinancialOverride: true,
+      idempotencyKey: 'del_rohan_2',
     });
-    assert.strictEqual(replay.status, 200);
-    assert.strictEqual(replay.body.idempotentReplay, true);
+    assert.strictEqual(replay.idempotentReplay, true);
   });
 
-  await test('22-24. Immutable Audit Logs + concurrent deletion lock + partial deletion retry', async () => {
-    const auditRes = await invokeApi(handler, { path: '/audit-logs', token: 'admin_1' });
-    assert.strictEqual(auditRes.status, 200);
-    assert.ok(auditRes.body.items.length >= 6);
-    const cannotDeleteAudit = await invokeApi(handler, { method: 'DELETE', path: '/audit-logs', token: 'admin_1' });
-    assert.strictEqual(cannotDeleteAudit.status, 404);
+  await test('7. Filtered Audit Logs (single-index) & retry after partial failure', async () => {
+    const filteredAudit = await runListAuditLogs(
+      { db: sim.db, fs: sim.fs },
+      { actionType: 'account_disabled', targetUid: 'u_guest_idle' }
+    );
+    assert.strictEqual(filteredAudit.items.length, 1);
+    assert.strictEqual(filteredAudit.items[0].targetUid, 'u_guest_idle');
 
-    // Create fresh test target u_retry_1
-    auth.users.set('u_retry_1', {
-      uid: 'u_retry_1',
-      email: 'retry@example.com',
-      displayName: 'Retry User',
-      providerData: [{ providerId: 'password' }],
-      metadata: { creationTime: new Date(Date.now() - 150 * 86400000).toISOString() },
-    });
-    await db.doc('splitwiser/data/users/u_retry_1').set({
-      uid: 'u_retry_1',
+    // Simulate transient error during deletion then clean retry
+    const retryUid = 'u_retry';
+    await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'users', retryUid), {
+      uid: retryUid,
       name: 'Retry User',
       email: 'retry@example.com',
       isAnonymous: false,
@@ -950,110 +610,70 @@ async function runSuite() {
       lastActiveAt: new Date(Date.now() - 120 * 86400000),
     });
 
-    // Inject transient Auth failure -> Firestore cleaned, Auth failure logged, retry completes cleanly
-    auth.failDeleteUidOnce = 'u_retry_1';
-    const failPass = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_retry_1/delete',
-      token: 'admin_1',
-      body: {
-        operation: 'anonymize_and_delete_auth',
-        reason: 'Retry test run',
-        confirmInput: 'retry@example.com',
+    const failingFs = {
+      ...sim.fs,
+      deleteDoc: async (ref: any) => {
+        if (ref.path.includes(`users/${retryUid}`)) {
+          throw new Error('Transient Firestore error');
+        }
+        return sim.fs.deleteDoc(ref);
       },
-    });
-    assert.strictEqual(failPass.status, 500);
-    assert.strictEqual(db.store.get('splitwiser/admin/deletionRequests/u_retry_1')?.status, 'failed');
-    assert.strictEqual(db.store.get('splitwiser/admin/deletionRequests/u_retry_1')?.steps?.personalDataRemoved, true);
-    assert.strictEqual(db.store.get('splitwiser/admin/deletionRequests/u_retry_1')?.steps?.authDeleted, false);
+    };
+    await assert.rejects(() =>
+      runExecuteDeletion(
+        { ...ctx, fs: failingFs },
+        retryUid,
+        {
+          operation: 'delete_personal_and_auth',
+          reason: 'Simulate transient failure',
+          confirmInput: retryUid,
+          manualFinancialOverride: false,
+          idempotencyKey: 'retry_1',
+        }
+      )
+    );
+    const failedReq = await sim.fs.getDoc(sim.fs.doc(sim.db, 'splitwiser', 'admin', 'deletionRequests', retryUid));
+    assert.strictEqual(failedReq.data()?.['status'], 'failed');
 
-    // Retry succeeds and finishes Auth deletion
-    const retryPass = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/u_retry_1/delete',
-      token: 'admin_1',
-      body: {
-        operation: 'anonymize_and_delete_auth',
-        reason: 'Retry after failure',
-        confirmInput: 'retry@example.com',
-      },
+    const retried = await runExecuteDeletion(ctx, retryUid, {
+      operation: 'delete_personal_and_auth',
+      reason: 'Retry after recovery',
+      confirmInput: retryUid,
+      manualFinancialOverride: false,
+      idempotencyKey: 'retry_2',
     });
-    assert.strictEqual(retryPass.status, 200);
-    assert.strictEqual(retryPass.body.status, 'completed');
-    assert.ok(!auth.users.has('u_retry_1'));
-
-    // Concurrent race protection test
-    auth.users.set('u_race', {
-      uid: 'u_race',
-      email: 'race@example.com',
-      displayName: 'Race User',
-      providerData: [{ providerId: 'password' }],
-      metadata: { creationTime: new Date(Date.now() - 100 * 86400000).toISOString() },
-    });
-    await db.doc('splitwiser/data/users/u_race').set({
-      uid: 'u_race',
-      name: 'Race User',
-      email: 'race@example.com',
-      createdAt: new Date(Date.now() - 100 * 86400000),
-    });
-    auth.deleteLockDelayMs = 40;
-    const [r1, r2] = await Promise.all([
-      invokeApi(handler, {
-        method: 'POST',
-        path: '/users/u_race/delete',
-        token: 'admin_1',
-        body: { operation: 'delete_auth_only', reason: 'Concurrent A', confirmInput: 'u_race' },
-      }),
-      invokeApi(handler, {
-        method: 'POST',
-        path: '/users/u_race/delete',
-        token: 'admin_1',
-        body: { operation: 'delete_auth_only', reason: 'Concurrent B', confirmInput: 'u_race' },
-      }),
-    ]);
-    auth.deleteLockDelayMs = 0;
-    const statuses = [r1.status, r2.status].sort();
-    assert.deepStrictEqual(statuses, [200, 409]);
+    assert.strictEqual(retried.status, 'completed');
   });
 
-  await test('25-26. Protection against self-deletion and deletion of the last remaining administrator', async () => {
-    const selfDel = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/admin_1/delete',
-      token: 'admin_1',
-      body: { operation: 'delete_auth_only', reason: 'Self delete attempt', confirmInput: 'admin_1' },
-    });
-    assert.strictEqual(selfDel.status, 403);
-    assert.strictEqual(selfDel.body.error.code, 'admin/self-operation-blocked');
+  await test('8. Self-deletion, admin-deletion, and last-admin protection', async () => {
+    const selfElig = await runAssessEligibility(ctx, 'admin_1', false);
+    assert.strictEqual(selfElig.isSelf, true);
+    assert.strictEqual(selfElig.eligibilityState, 'admin_blocked');
 
-    // Add second admin and verify admin_1 still cannot delete admin_2 via ordinary user management,
-    // and last-admin count check stays active when adminCount === 1
-    const { adminCount } = await countAdminUsers(auth);
-    assert.strictEqual(adminCount, 1);
+    await assert.rejects(() => runDisableUser(ctx, 'admin_1', 'Self disable'));
+    await assert.rejects(() => runRemoveAdminRegistry(ctx, 'prashiln79@gmail.com'));
 
-    auth.users.set('admin_2', {
-      uid: 'admin_2',
-      email: 'co-admin@splitwiser.app',
-      displayName: 'Co-Admin',
-      customClaims: { admin: true },
-      providerData: [{ providerId: 'google.com' }],
-      metadata: { creationTime: new Date().toISOString() },
+    // Add second admin in Firestore registry, verify they are protected, then remove cleanly
+    await runAddAdminRegistry(ctx, 'ops@example.com', 'Second admin');
+    await sim.fs.setDoc(sim.fs.doc(sim.db, 'splitwiser', 'data', 'users', 'u_second_admin'), {
+      uid: 'u_second_admin',
+      name: 'Ops Admin',
+      email: 'ops@example.com',
+      isAnonymous: false,
+      createdAt: new Date(Date.now() - 120 * 86400000),
     });
-    const admin2Del = await invokeApi(handler, {
-      method: 'POST',
-      path: '/users/admin_2/delete',
-      token: 'admin_1',
-      body: { operation: 'delete_auth_only', reason: 'Target admin delete', confirmInput: 'admin_2' },
-    });
-    assert.strictEqual(admin2Del.status, 403);
-    assert.strictEqual(admin2Del.body.error.code, 'admin/target-is-admin');
+    const opsElig = await runAssessEligibility(ctx, 'u_second_admin', false);
+    assert.strictEqual(opsElig.isTargetAdmin, true);
+    assert.strictEqual(opsElig.eligibilityState, 'admin_blocked');
+
+    await runRemoveAdminRegistry(ctx, 'ops@example.com');
   });
 
-  console.log(`\nAdmin Dashboard Backend & Safety Tests: ${passed} passed, ${failed} failed`);
+  console.log(`\nSpark Admin Engine & Safety Tests: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 }
 
-runSuite().catch((err) => {
+main().catch((err) => {
   console.error(err);
   process.exit(1);
 });

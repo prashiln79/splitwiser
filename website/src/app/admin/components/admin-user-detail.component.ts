@@ -366,13 +366,10 @@ import type { AdminUserDetail, DeletionEligibilityResult } from '../admin.models
                       class="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text-strong)]"
                     >
                       <option value="anonymize_and_delete_auth">
-                        D + C: Delete Auth + Wipe PII + Preserve Shared History as "Deleted user" (Recommended)
+                        Anonymize Shared History as "Deleted user" &amp; Wipe Profile Data (Recommended)
                       </option>
                       <option value="delete_personal_and_auth">
-                        Delete Personal Groups/Data + Delete Auth (Shared groups stay intact as "Deleted user")
-                      </option>
-                      <option value="delete_auth_only">
-                        C Only: Delete Firebase Auth Account Only (Keep Firestore documents unchanged)
+                        Delete Personal Groups/Data &amp; Profile (Shared groups keep amounts as "Deleted user")
                       </option>
                     </select>
                   </div>
@@ -522,7 +519,7 @@ export class AdminUserDetailComponent {
     this.actionSuccess.set(null);
     try {
       await this.api.disableUser(this.uid(), reason);
-      this.actionSuccess.set('Firebase Authentication account disabled and refresh tokens revoked.');
+      this.actionSuccess.set('Account marked disabled in Firestore and logged to Admin Audit Logs.');
       await this.loadDetail();
     } catch (err: any) {
       this.actionError.set(err?.message || 'Disable account failed.');
@@ -538,7 +535,7 @@ export class AdminUserDetailComponent {
     this.actionSuccess.set(null);
     try {
       await this.api.enableUser(this.uid(), reason);
-      this.actionSuccess.set('Firebase Authentication account re-enabled.');
+      this.actionSuccess.set('Account re-enabled in Firestore and logged to Admin Audit Logs.');
       await this.loadDetail();
     } catch (err: any) {
       this.actionError.set(err?.message || 'Enable account failed.');

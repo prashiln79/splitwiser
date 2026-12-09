@@ -79,7 +79,7 @@ const ADMIN_NAV_ITEMS: readonly NavItem[] = [
                     {{ authService.adminIdentity()?.email || authService.adminIdentity()?.uid }}
                   </p>
                   <p class="mt-1 text-[11px] font-semibold text-[var(--text-muted)]">
-                    {{ authService.backendMode() === 'backend' ? 'Cloud Functions (Admin SDK)' : 'Direct Firestore (Spark Free Tier)' }}
+                    Direct Firestore (Spark Plan)
                   </p>
                 </div>
 
@@ -121,7 +121,7 @@ const ADMIN_NAV_ITEMS: readonly NavItem[] = [
                   </h1>
                 </div>
                 <span class="rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-1 text-xs font-semibold text-[var(--text-strong)]">
-                  {{ authService.backendMode() === 'backend' ? 'Backend Cloud Functions (Admin SDK)' : 'Direct Firestore Mode (Spark Free Tier)' }}
+                  Firebase Auth &amp; Direct Firestore (Spark Plan)
                 </span>
               </div>
 

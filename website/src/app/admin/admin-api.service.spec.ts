@@ -1,157 +1,27 @@
 import { provideRouter } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
-import { AdminApiError, AdminApiService } from './admin-api.service';
+import { AdminApiService } from './admin-api.service';
 import { AdminAuthService } from './admin-auth.service';
 import { AdminDirectFirestoreService } from './admin-direct-firestore.service';
 import { AdminPageComponent } from '../pages/admin-page.component';
 import { AdminLoginComponent } from './components/admin-login.component';
 import { SeoService } from '../services/seo.service';
 
-describe('AdminApiService & Admin UI security boundary', () => {
-  it('sends Bearer ID token to backend endpoints and retries once after 401 refresh', async () => {
-    const authStub = {
-      apiBaseUrl: () => 'https://us-central1-money-manager-b394e.cloudfunctions.net/adminApi',
-      backendMode: () => 'backend',
-      thresholds: () => ({
-        activeMaxDays: 29,
-        recentInactiveMaxDays: 89,
-        inactiveMaxDays: 179,
-        deletionCandidateDays: 90,
-        recentlyCreatedGraceDays: 14,
-      }),
-      getFreshIdToken: jasmine.createSpy('getFreshIdToken').and.returnValues(
-        Promise.resolve('EXPIRED_TOKEN_ONCE'),
-        Promise.resolve('FRESH_ADMIN_TOKEN')
-      ),
-      handleBackendAuthFailure: jasmine.createSpy('handleBackendAuthFailure').and.resolveTo(),
-    };
-
-    TestBed.configureTestingModule({
-      providers: [
-        AdminApiService,
-        { provide: AdminAuthService, useValue: authStub },
-      ],
-    });
-
-    const api = TestBed.inject(AdminApiService);
-    const originalFetch = window.fetch;
-    let callCount = 0;
-
-    spyOn(window, 'fetch').and.callFake(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      callCount += 1;
-      const authHeader = (init?.headers as Record<string, string>)?.['Authorization'];
-      if (callCount === 1) {
-        expect(authHeader).toBe('Bearer EXPIRED_TOKEN_ONCE');
-        return new Response(JSON.stringify({ error: { code: 'auth/id-token-expired', message: 'Expired' } }), {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      expect(authHeader).toBe('Bearer FRESH_ADMIN_TOKEN');
-      return new Response(JSON.stringify({ items: [], nextCursor: null, hasMore: false }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    });
-
-    try {
-      const res = await api.listAuditLogs();
-      expect(res.items.length).toBe(0);
-      expect(callCount).toBe(2);
-      expect(authStub.getFreshIdToken).toHaveBeenCalledTimes(2);
-    } finally {
-      window.fetch = originalFetch;
-    }
-  });
-
-  it('notifies AdminAuthService and throws AdminApiError when backend rejects non-admin user (403)', async () => {
-    const authStub = {
-      apiBaseUrl: () => 'https://us-central1-money-manager-b394e.cloudfunctions.net/adminApi',
-      backendMode: () => 'backend',
-      thresholds: () => ({
-        activeMaxDays: 29,
-        recentInactiveMaxDays: 89,
-        inactiveMaxDays: 179,
-        deletionCandidateDays: 90,
-        recentlyCreatedGraceDays: 14,
-      }),
-      getFreshIdToken: jasmine.createSpy('getFreshIdToken').and.resolveTo('NON_ADMIN_TOKEN'),
-      handleBackendAuthFailure: jasmine.createSpy('handleBackendAuthFailure').and.resolveTo(),
-    };
-
-    TestBed.configureTestingModule({
-      providers: [
-        AdminApiService,
-        { provide: AdminAuthService, useValue: authStub },
-      ],
-    });
-
-    const api = TestBed.inject(AdminApiService);
-    const originalFetch = window.fetch;
-    spyOn(window, 'fetch').and.resolveTo(
-      new Response(
-        JSON.stringify({ error: { code: 'auth/admin-claim-required', message: 'Forbidden' } }),
-        { status: 403, headers: { 'Content-Type': 'application/json' } }
-      )
-    );
-
-    try {
-      let caught: any = null;
-      try {
-        await api.getDashboard();
-      } catch (err) {
-        caught = err;
-      }
-      expect(caught instanceof AdminApiError).toBeTrue();
-      expect(caught.status).toBe(403);
-      expect(authStub.handleBackendAuthFailure).toHaveBeenCalledWith(
-        403,
-        'auth/admin-claim-required',
-        'Forbidden'
-      );
-    } finally {
-      window.fetch = originalFetch;
-    }
-  });
-
-  it('renders login gate instead of dashboard workspace when AdminAuthService is unauthenticated', async () => {
-    const seoSpy = jasmine.createSpyObj('SeoService', ['update']);
-    await TestBed.configureTestingModule({
-      imports: [AdminPageComponent, AdminLoginComponent],
-      providers: [
-        provideRouter([]),
-        { provide: SeoService, useValue: seoSpy },
-      ],
-    }).compileComponents();
-
-    const fixture = TestBed.createComponent(AdminPageComponent);
-    fixture.detectChanges();
-    const text = (fixture.nativeElement as HTMLElement).textContent || '';
-    expect(text).toContain('Splitwiser Administrator Sign-In');
-    expect(text).not.toContain('All Registered Users');
-    expect(seoSpy.update).toHaveBeenCalledWith(jasmine.objectContaining({ robots: 'noindex, nofollow' }));
-  });
-
-  it('delegates dashboard requests to AdminDirectFirestoreService when backendMode is direct_firestore', async () => {
-    const authStub = {
-      apiBaseUrl: () => 'https://us-central1-money-manager-b394e.cloudfunctions.net/adminApi',
-      backendMode: () => 'direct_firestore',
-      thresholds: () => ({
-        activeMaxDays: 29,
-        recentInactiveMaxDays: 89,
-        inactiveMaxDays: 179,
-        deletionCandidateDays: 90,
-        recentlyCreatedGraceDays: 14,
-      }),
-    };
+describe('Admin Direct Firestore & Spark Plan Security Boundary', () => {
+  it('delegates all AdminApiService calls directly to AdminDirectFirestoreService without Cloud Functions fetch()', async () => {
     const fakeStats = { generatedAt: '2026-12-09T00:00:00Z' } as any;
-    const directFsSpy = jasmine.createSpyObj('AdminDirectFirestoreService', ['getDashboard']);
+    const directFsSpy = jasmine.createSpyObj('AdminDirectFirestoreService', [
+      'getDashboard',
+      'listUsers',
+      'listAuditLogs',
+    ]);
     directFsSpy.getDashboard.and.resolveTo(fakeStats);
+    directFsSpy.listUsers.and.resolveTo({ items: [], nextPageToken: null, hasMore: false, pageSize: 25 });
+    directFsSpy.listAuditLogs.and.resolveTo({ items: [], nextCursor: null, hasMore: false });
 
     TestBed.configureTestingModule({
       providers: [
         AdminApiService,
-        { provide: AdminAuthService, useValue: authStub },
         { provide: AdminDirectFirestoreService, useValue: directFsSpy },
       ],
     });
@@ -159,18 +29,24 @@ describe('AdminApiService & Admin UI security boundary', () => {
     const api = TestBed.inject(AdminApiService);
     const fetchSpy = spyOn(window, 'fetch');
 
-    const res = await api.getDashboard({ range: '30d' });
-    expect(res).toBe(fakeStats);
+    const stats = await api.getDashboard({ range: '30d' });
+    await api.listUsers({ accountType: 'guest' });
+    await api.listAuditLogs({ limit: 10 });
+
+    expect(stats).toBe(fakeStats);
     expect(directFsSpy.getDashboard).toHaveBeenCalledWith({ range: '30d' });
+    expect(directFsSpy.listUsers).toHaveBeenCalledWith({ accountType: 'guest' });
+    expect(directFsSpy.listAuditLogs).toHaveBeenCalledWith({ limit: 10 });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('authenticates allowlisted owner email (prashiln79@gmail.com) in direct_firestore Spark mode', async () => {
+  it('authenticates allowlisted owner email (prashiln79@gmail.com) in Direct Firestore Spark mode', async () => {
     TestBed.configureTestingModule({
       providers: [AdminAuthService],
     });
     const authService = TestBed.inject(AdminAuthService);
     spyOn(authService, 'getFirestoreRuntime').and.rejectWith(new Error('test-skip-firestore'));
+    const fetchSpy = spyOn(window, 'fetch');
 
     const fakeUser = {
       uid: 'owner-uid-1',
@@ -181,30 +57,45 @@ describe('AdminApiService & Admin UI security boundary', () => {
 
     await (authService as any).verifyFirebaseUserSession(fakeUser);
     expect(authService.status()).toBe('authenticated');
-    expect(authService.backendMode()).toBe('direct_firestore');
     expect(authService.adminSource()).toBe('allowlist');
     expect(authService.adminIdentity()?.email).toBe('prashiln79@gmail.com');
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('falls back seamlessly to direct_firestore mode when custom claim exists but Cloud Functions /me is unreachable', async () => {
+  it('authenticates Firestore admin registry members (splitwiser/admin/admins/{email}) without Cloud Functions', async () => {
     TestBed.configureTestingModule({
       providers: [AdminAuthService],
     });
     const authService = TestBed.inject(AdminAuthService);
-    spyOn(authService, 'getFirestoreRuntime').and.rejectWith(new Error('test-skip-firestore'));
-    spyOn(window, 'fetch').and.rejectWith(new TypeError('Failed to fetch'));
+    const fetchSpy = spyOn(window, 'fetch');
 
-    const fakeClaimUser = {
-      uid: 'claim-admin-1',
+    const fakeFs = {
+      doc: (_db: any, ...segments: string[]) => segments.join('/'),
+      collection: (_db: any, ...segments: string[]) => segments.join('/'),
+      serverTimestamp: () => new Date(),
+      getDoc: async (path: string) => ({
+        exists: () => path === 'splitwiser/admin/admins/ops@example.com',
+        data: () => ({ email: 'ops@example.com', active: true }),
+      }),
+      getDocs: async () => ({
+        docs: [{ id: 'ops@example.com', data: () => ({ email: 'ops@example.com', active: true }) }],
+      }),
+      setDoc: async () => {},
+    };
+    spyOn(authService, 'getFirestoreRuntime').and.resolveTo({ db: {}, fs: fakeFs });
+
+    const registryAdmin = {
+      uid: 'ops-uid-1',
       email: 'ops@example.com',
       displayName: 'Ops Admin',
-      getIdTokenResult: async () => ({ claims: { admin: true }, token: 'CLAIM_TOKEN' }),
+      getIdTokenResult: async () => ({ claims: {}, token: 'OPS_TOKEN' }),
     };
 
-    await (authService as any).verifyFirebaseUserSession(fakeClaimUser);
+    await (authService as any).verifyFirebaseUserSession(registryAdmin);
     expect(authService.status()).toBe('authenticated');
-    expect(authService.backendMode()).toBe('direct_firestore');
-    expect(authService.adminSource()).toBe('claim');
+    expect(authService.adminSource()).toBe('firestore');
+    expect(authService.adminCount()).toBe(2); // prashiln79@gmail.com + ops@example.com
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('rejects unallowlisted user without custom claims or Firestore registry entry', async () => {
@@ -224,5 +115,73 @@ describe('AdminApiService & Admin UI security boundary', () => {
     await (authService as any).verifyFirebaseUserSession(ordinaryUser);
     expect(authService.status()).toBe('unauthorized');
     expect(authService.isAuthenticated()).toBeFalse();
+  });
+
+  it('avoids composite-index queries when filtering guest/permanent users or audit logs in Spark mode', async () => {
+    const recordedQueries: { filters: number; orders: number }[] = [];
+    const fakeFs = {
+      collection: (_db: any, ...segments: string[]) => ({ col: segments.join('/') }),
+      doc: (_db: any, ...segments: string[]) => ({ doc: segments.join('/') }),
+      where: (field: string, op: string, value: any) => ({ kind: 'where', field, op, value }),
+      orderBy: (field: string, dir: string) => ({ kind: 'orderBy', field, dir }),
+      limit: (n: number) => ({ kind: 'limit', n }),
+      startAfter: (snap: any) => ({ kind: 'startAfter', snap }),
+      query: (_col: any, ...constraints: any[]) => {
+        const filters = constraints.filter((c) => c?.kind === 'where').length;
+        const orders = constraints.filter((c) => c?.kind === 'orderBy').length;
+        recordedQueries.push({ filters, orders });
+        return { constraints };
+      },
+      getDocs: async () => ({ empty: true, docs: [] }),
+      getDoc: async () => ({ exists: () => false, data: () => ({}) }),
+    };
+
+    const authStub = {
+      adminIdentity: () => ({ uid: 'owner-uid', email: 'prashiln79@gmail.com', displayName: 'Owner', authTime: null }),
+      thresholds: () => ({
+        activeMaxDays: 29,
+        recentInactiveMaxDays: 89,
+        inactiveMaxDays: 179,
+        deletionCandidateDays: 90,
+        recentlyCreatedGraceDays: 14,
+      }),
+      getFirestoreRuntime: async () => ({ db: {}, fs: fakeFs }),
+    };
+
+    TestBed.configureTestingModule({
+      providers: [
+        AdminDirectFirestoreService,
+        { provide: AdminAuthService, useValue: authStub },
+      ],
+    });
+
+    const directFs = TestBed.inject(AdminDirectFirestoreService);
+    await directFs.listUsers({ accountType: 'guest', sortBy: 'createdAt', sortDir: 'desc' });
+    await directFs.listUsers({ accountType: 'all', sortBy: 'lastActiveAt', sortDir: 'desc' });
+    await directFs.listAuditLogs({ actionType: 'admin_login', targetUid: 'u1' });
+
+    expect(recordedQueries.length).toBeGreaterThanOrEqual(3);
+    for (const q of recordedQueries) {
+      expect(q.filters + q.orders).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('renders login gate instead of dashboard workspace when AdminAuthService is unauthenticated', async () => {
+    const seoSpy = jasmine.createSpyObj('SeoService', ['update']);
+    await TestBed.configureTestingModule({
+      imports: [AdminPageComponent, AdminLoginComponent],
+      providers: [
+        provideRouter([]),
+        { provide: SeoService, useValue: seoSpy },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(AdminPageComponent);
+    fixture.detectChanges();
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('Splitwiser Administrator Sign-In');
+    expect(text).not.toContain('All Registered Users');
+    expect(text).not.toContain('Cloud Functions');
+    expect(seoSpy.update).toHaveBeenCalledWith(jasmine.objectContaining({ robots: 'noindex, nofollow' }));
   });
 });

@@ -16,8 +16,6 @@ export interface ActivityThresholdsConfig {
   recentlyCreatedGraceDays: number;
 }
 
-export type AdminBackendMode = 'backend' | 'direct_firestore';
-
 export const ADMIN_FIREBASE_WEB_CONFIG: FirebaseWebConfig = {
   apiKey: 'AIzaSyCbi9w0M2U4jtO6tkf78SHvXrgvL4TbyqI',
   authDomain: 'money-manager-b394e.firebaseapp.com',
@@ -30,17 +28,12 @@ export const ADMIN_FIREBASE_WEB_CONFIG: FirebaseWebConfig = {
 
 /**
  * Built-in owner/admin emails authorized after Firebase Auth verification
- * (matching Goa-SolarTrack's allowlist pattern when operating on Spark Direct Firestore mode,
- * while Cloud Functions mode additionally requires server-side `admin: true` claims).
+ * alongside entries in Firestore `splitwiser/admin/admins` (Spark Basic Plan Direct Firestore architecture).
  */
 export const ADMIN_ALLOWED_EMAILS: readonly string[] = [
   'prashiln79@gmail.com',
 ];
 
-export const DEFAULT_ADMIN_API_BASE_URL =
-  'https://us-central1-money-manager-b394e.cloudfunctions.net/adminApi';
-
-export const ADMIN_API_URL_STORAGE_KEY = 'splitwiser_admin_api_url_v1';
 export const ADMIN_THRESHOLDS_STORAGE_KEY = 'splitwiser_admin_thresholds_v1';
 
 export const DEFAULT_ACTIVITY_THRESHOLDS: ActivityThresholdsConfig = {

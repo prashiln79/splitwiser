@@ -2,15 +2,12 @@ import { isPlatformBrowser } from '@angular/common';
 import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import {
   ADMIN_ALLOWED_EMAILS,
-  ADMIN_API_URL_STORAGE_KEY,
   ADMIN_FIREBASE_WEB_CONFIG,
   ADMIN_THRESHOLDS_STORAGE_KEY,
   DEFAULT_ACTIVITY_THRESHOLDS,
-  DEFAULT_ADMIN_API_BASE_URL,
   type ActivityThresholdsConfig,
-  type AdminBackendMode,
 } from './admin.config';
-import type { AdminIdentity, AdminMeResponse } from './admin.models';
+import type { AdminIdentity } from './admin.models';
 
 export type AdminAuthStatus =
   | 'initializing'
@@ -39,11 +36,9 @@ export class AdminAuthService {
   readonly currentEmail = signal<string | null>(null);
   readonly currentUid = signal<string | null>(null);
   readonly adminIdentity = signal<AdminIdentity | null>(null);
-  readonly adminCount = signal<number>(1);
+  readonly adminCount = signal<number>(ADMIN_ALLOWED_EMAILS.length);
   readonly adminSource = signal<AdminAuthSource>(null);
-  readonly backendMode = signal<AdminBackendMode>('direct_firestore');
   readonly authError = signal<string | null>(null);
-  readonly apiBaseUrl = signal<string>(DEFAULT_ADMIN_API_BASE_URL);
   readonly thresholds = signal<ActivityThresholdsConfig>({ ...DEFAULT_ACTIVITY_THRESHOLDS });
 
   readonly isAuthenticated = computed(() => this.status() === 'authenticated');
@@ -56,10 +51,6 @@ export class AdminAuthService {
 
   private loadStoredSettings(): void {
     try {
-      const savedUrl = window.localStorage.getItem(ADMIN_API_URL_STORAGE_KEY);
-      if (savedUrl && savedUrl.trim().startsWith('http')) {
-        this.apiBaseUrl.set(savedUrl.trim().replace(/\/+$/, ''));
-      }
       const savedThresholds = window.localStorage.getItem(ADMIN_THRESHOLDS_STORAGE_KEY);
       if (savedThresholds) {
         const parsed = JSON.parse(savedThresholds);
@@ -77,28 +68,6 @@ export class AdminAuthService {
       }
     } catch {
       // Ignore storage errors
-    }
-  }
-
-  saveApiBaseUrl(url: string): void {
-    const clean = url.trim().replace(/\/+$/, '');
-    if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
-      throw new Error('Backend API URL must start with http:// or https://');
-    }
-    this.apiBaseUrl.set(clean);
-    if (this.isBrowser) {
-      try {
-        window.localStorage.setItem(ADMIN_API_URL_STORAGE_KEY, clean);
-      } catch {}
-    }
-  }
-
-  resetApiBaseUrl(): void {
-    this.apiBaseUrl.set(DEFAULT_ADMIN_API_BASE_URL);
-    if (this.isBrowser) {
-      try {
-        window.localStorage.removeItem(ADMIN_API_URL_STORAGE_KEY);
-      } catch {}
     }
   }
 
@@ -235,55 +204,7 @@ export class AdminAuthService {
         return;
       }
 
-      // Attempt Cloud Functions Admin SDK verification first if deployed and user holds custom claim
-      if (source === 'claim') {
-        try {
-          const meRes = await fetch(`${this.apiBaseUrl()}/me`, {
-            method: 'GET',
-            headers: {
-              Authorization: `Bearer ${tokenResult.token}`,
-            },
-          });
-
-          if (meRes.ok) {
-            const meData = (await meRes.json()) as AdminMeResponse;
-            this.adminIdentity.set(meData.admin);
-            this.adminCount.set(meData.adminCount || 1);
-            this.adminSource.set('claim');
-            this.backendMode.set('backend');
-            this.status.set('authenticated');
-
-            if (this.loginAuditRecordedForUid !== firebaseUser.uid) {
-              this.loginAuditRecordedForUid = firebaseUser.uid;
-              fetch(`${this.apiBaseUrl()}/session/login-audit`, {
-                method: 'POST',
-                headers: {
-                  Authorization: `Bearer ${tokenResult.token}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({}),
-              }).catch(() => {});
-            }
-            return;
-          }
-
-          // Only reject cleanly if Cloud Functions explicitly returned 401/403
-          if (meRes.status === 401 || meRes.status === 403) {
-            const errPayload = await meRes.json().catch(() => ({}));
-            this.status.set(meRes.status === 401 ? 'session_expired' : 'unauthorized');
-            this.authError.set(
-              errPayload?.error?.message || `Backend verification failed (HTTP ${meRes.status}).`
-            );
-            this.adminIdentity.set(null);
-            return;
-          }
-        } catch {
-          // Network/404/CORS error means Cloud Functions adminApi is not deployed (Spark free plan) -> fall back seamlessly
-        }
-      }
-
-      // Direct Firestore Mode (Spark free-tier / allowlist & client Firebase Auth, matching Goa-SolarTrack)
-      this.backendMode.set('direct_firestore');
+      // Direct Firestore Mode (Firebase Basic / Spark Plan — no Cloud Functions)
       this.adminSource.set(source);
       this.adminIdentity.set({
         uid: firebaseUser.uid,
@@ -291,10 +212,10 @@ export class AdminAuthService {
         displayName: firebaseUser.displayName || null,
         authTime: null,
       });
-      this.adminCount.set(ADMIN_ALLOWED_EMAILS.length);
+      this.adminCount.set(await this.countConfiguredAdmins());
       this.status.set('authenticated');
 
-      // Record direct Firestore audit login entry once per session
+      // Record audit login entry once per session
       if (this.loginAuditRecordedForUid !== firebaseUser.uid) {
         this.loginAuditRecordedForUid = firebaseUser.uid;
         void this.writeDirectLoginAudit(firebaseUser, source);
@@ -305,6 +226,23 @@ export class AdminAuthService {
       this.authError.set(err?.message || 'Failed to verify administrator session.');
       this.status.set('unauthorized');
     }
+  }
+
+  private async countConfiguredAdmins(): Promise<number> {
+    const emails = new Set<string>(ADMIN_ALLOWED_EMAILS.map((e) => e.trim().toLowerCase()));
+    try {
+      const { db, fs } = await this.getFirestoreRuntime();
+      const regSnap = await fs.getDocs(fs.collection(db, 'splitwiser', 'admin', 'admins'));
+      for (const d of regSnap.docs) {
+        const data = d.data() || {};
+        if (data['active'] === false) continue;
+        const email = String(data['email'] || d.id || '').trim().toLowerCase();
+        if (email) emails.add(email);
+      }
+    } catch {
+      // Ignore if Firestore registry cannot be read in offline tests
+    }
+    return Math.max(1, emails.size);
   }
 
   private async writeDirectLoginAudit(firebaseUser: any, source: AdminAuthSource): Promise<void> {
@@ -319,7 +257,7 @@ export class AdminAuthService {
         targetUid: firebaseUser.uid,
         actionType: 'admin_login',
         timestamp: fs.serverTimestamp(),
-        reason: `Administrator authenticated via Direct Firestore mode (${source})`,
+        reason: `Administrator authenticated via Direct Firestore (${source})`,
         result: `Authenticated ${firebaseUser.email || firebaseUser.uid}`,
         status: 'success',
         metadata: { mode: 'direct_firestore', source },
@@ -390,41 +328,6 @@ export class AdminAuthService {
       try {
         await this.authModule.signOut(this.authInstance);
       } catch {}
-    }
-  }
-
-  async getFreshIdToken(forceRefresh = false): Promise<string> {
-    if (!this.isBrowser || !this.authInstance) {
-      throw new Error('Authentication requires a browser session.');
-    }
-    const current = this.authInstance.currentUser;
-    if (!current) {
-      this.status.set('session_expired');
-      throw new Error('Your administrator session has ended. Please sign in again.');
-    }
-    try {
-      const tokenResult = await current.getIdTokenResult(forceRefresh);
-      const source = await this.resolveAdminSource(current, tokenResult);
-      if (!source) {
-        this.status.set('unauthorized');
-        throw new Error('Administrator authorization missing or revoked.');
-      }
-      return tokenResult.token;
-    } catch (err: any) {
-      await this.signOut(true);
-      this.authError.set(this.formatFirebaseAuthError(err));
-      throw err;
-    }
-  }
-
-  async handleBackendAuthFailure(status: number, code: string, message: string): Promise<void> {
-    if (status === 401 || code === 'auth/id-token-expired' || code === 'auth/id-token-revoked') {
-      this.authError.set(message || 'Administrator session expired or revoked. Sign in again.');
-      await this.signOut(true);
-    } else if (status === 403 && (code === 'auth/admin-claim-required' || code === 'auth/admin-claim-revoked')) {
-      this.authError.set(message || 'Administrator privileges revoked.');
-      this.adminIdentity.set(null);
-      this.status.set('unauthorized');
     }
   }
 

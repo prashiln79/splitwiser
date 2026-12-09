@@ -20,13 +20,13 @@ import { AdminAuthService } from '../admin-auth.service';
           Splitwiser Administrator Sign-In
         </h1>
         <p class="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
-          Sign in with your administrator Google account or Email &amp; Password (e.g., <code>prashiln79&#64;gmail.com</code>). Automatically uses Cloud Functions when deployed on Blaze, or Direct Firestore Mode on Spark Free Tier.
+          Sign in with your administrator Google account or Email &amp; Password (e.g., <code>prashiln79&#64;gmail.com</code>). Connects directly via Firebase Auth and Firestore.
         </p>
 
         @if (authService.status() === 'initializing' || authService.status() === 'verifying') {
           <div class="mt-6 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
             <p class="text-sm font-bold text-[var(--text-strong)]">
-              {{ authService.status() === 'verifying' ? 'Verifying administrator custom claims & backend session...' : 'Initializing secure session...' }}
+              {{ authService.status() === 'verifying' ? 'Verifying administrator authorization & Firestore session...' : 'Initializing secure session...' }}
             </p>
             <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--border)]">
               <div class="h-full w-1/2 animate-pulse rounded-full bg-[var(--accent)]"></div>
@@ -43,8 +43,7 @@ import { AdminAuthService } from '../admin-auth.service';
                 <p class="mt-1.5 text-xs opacity-90">{{ authService.authError() }}</p>
               }
               <p class="mt-2 text-xs opacity-90">
-                To grant administrator access, either add this email in Settings &rarr; Admin Registry (or <code>ADMIN_ALLOWED_EMAILS</code>), or set custom claim on Blaze:
-                <code class="ml-1 rounded bg-black/10 px-1.5 py-0.5">node functions/scripts/provision-admin.js --email {{ authService.currentEmail() || 'prashiln79&#64;gmail.com' }}</code>
+                To grant administrator access, ask an existing admin to add this email in Settings &rarr; Firestore Admin Registry (or <code>ADMIN_ALLOWED_EMAILS</code>).
               </p>
               <div class="mt-3 flex flex-wrap gap-2">
                 <button
@@ -52,7 +51,7 @@ import { AdminAuthService } from '../admin-auth.service';
                   (click)="authService.revalidateSession()"
                   class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--text-strong)]"
                 >
-                  Re-check Claims
+                  Re-check Access
                 </button>
                 <button
                   type="button"
@@ -137,48 +136,6 @@ import { AdminAuthService } from '../admin-auth.service';
             </form>
           </div>
         }
-
-        <div class="mt-6 border-t border-[var(--border)] pt-4">
-          <button
-            type="button"
-            (click)="showEndpointConfig.set(!showEndpointConfig())"
-            class="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--accent)]"
-          >
-            {{ showEndpointConfig() ? 'Hide' : 'Configure' }} Backend Admin API Endpoint
-          </button>
-
-          @if (showEndpointConfig()) {
-            <div class="mt-3 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5">
-              <label for="login-api-url" class="block text-xs font-bold text-[var(--text-strong)]">Cloud Functions Admin API URL</label>
-              <input
-                id="login-api-url"
-                type="url"
-                [ngModel]="endpointInput()"
-                (ngModelChange)="endpointInput.set($event)"
-                class="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-xs text-[var(--text-strong)]"
-              />
-              @if (endpointNotice()) {
-                <p class="text-xs font-semibold text-[var(--accent)]">{{ endpointNotice() }}</p>
-              }
-              <div class="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  (click)="saveEndpoint()"
-                  class="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-bold text-[var(--accent-contrast)]"
-                >
-                  Save URL
-                </button>
-                <button
-                  type="button"
-                  (click)="resetEndpoint()"
-                  class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[var(--text-strong)]"
-                >
-                  Reset Default
-                </button>
-              </div>
-            </div>
-          }
-        </div>
       </div>
     </div>
   `,
@@ -189,27 +146,9 @@ export class AdminLoginComponent {
   readonly email = signal('');
   readonly password = signal('');
   readonly showPassword = signal(false);
-  readonly showEndpointConfig = signal(false);
-  readonly endpointInput = signal(this.authService.apiBaseUrl());
-  readonly endpointNotice = signal<string | null>(null);
 
   async submitEmailLogin(): Promise<void> {
     if (!this.email().trim() || !this.password()) return;
     await this.authService.signInWithEmail(this.email(), this.password());
-  }
-
-  saveEndpoint(): void {
-    try {
-      this.authService.saveApiBaseUrl(this.endpointInput());
-      this.endpointNotice.set('Saved backend API endpoint.');
-    } catch (err: any) {
-      this.endpointNotice.set(err?.message || 'Invalid URL.');
-    }
-  }
-
-  resetEndpoint(): void {
-    this.authService.resetApiBaseUrl();
-    this.endpointInput.set(this.authService.apiBaseUrl());
-    this.endpointNotice.set('Reset to production Cloud Functions endpoint.');
   }
 }
