@@ -81,10 +81,17 @@ function run() {
     ...blogFiles.map((slug) => `blog/${slug}/index.html`),
   ];
 
-  // Ensure legacy endpoints are also present
+  // Ensure legacy endpoints and admin entrypoints are present for GitHub Pages
   readDistFile('privacy-policy.html');
   readDistFile('delete-account.html');
   readDistFile('download/index.html');
+  readDistFile('admin/index.html');
+  readDistFile('admin.html');
+  const notFoundFallback = readDistFile('404.html');
+  assert(
+    notFoundFallback.includes('<app-root'),
+    '404.html must contain <app-root> so client-side routes boot on GitHub Pages'
+  );
 
   const seenTitles = new Set();
   const seenDescriptions = new Set();

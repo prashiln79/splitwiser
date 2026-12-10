@@ -23,16 +23,22 @@ import { AdminAuthService } from '../admin-auth.service';
           Sign in with your administrator Google account or Email &amp; Password (e.g., <code>prashiln79&#64;gmail.com</code>). Scoped strictly to Splitwiser data (<code>/splitwiser/data/users</code>).
         </p>
 
-        @if (authService.status() === 'initializing' || authService.status() === 'verifying') {
+        @if (authService.status() === 'verifying') {
           <div class="mt-6 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
             <p class="text-sm font-bold text-[var(--text-strong)]">
-              {{ authService.status() === 'verifying' ? 'Verifying administrator authorization & Firestore session...' : 'Initializing secure session...' }}
+              Verifying administrator authorization &amp; Firestore session...
             </p>
             <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--border)]">
               <div class="h-full w-1/2 animate-pulse rounded-full bg-[var(--accent)]"></div>
             </div>
           </div>
         } @else {
+          @if (authService.checkingSession()) {
+            <div class="mt-4 flex items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs font-semibold text-[var(--text-muted)]">
+              <span class="h-2 w-2 animate-pulse rounded-full bg-[var(--accent)]"></span>
+              <span>Checking existing administrator session...</span>
+            </div>
+          }
           @if (authService.status() === 'unauthorized') {
             <div class="mt-5 rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 text-sm text-rose-800 dark:text-rose-200">
               <p class="font-bold">Access Rejected</p>

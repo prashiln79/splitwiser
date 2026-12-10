@@ -33,8 +33,26 @@ function run() {
   copyIfExists('privacy-policy/index.html', 'privacy-policy.html');
   copyIfExists('delete-account/index.html', 'delete-account.html');
 
-  // GitHub Pages serves 404.html automatically on missing paths
-  if (!copyIfExists('404/index.html', '404.html')) {
+  // Serve prerendered admin routes directly with and without trailing slashes on GitHub Pages
+  const adminRoutes = [
+    'admin',
+    'admin/users',
+    'admin/active',
+    'admin/inactive',
+    'admin/guests',
+    'admin/user',
+    'admin/deletion-review',
+    'admin/audit-logs',
+    'admin/settings',
+  ];
+  for (const route of adminRoutes) {
+    copyIfExists(`${route}/index.html`, `${route}.html`);
+  }
+
+  // GitHub Pages serves 404.html automatically on missing paths.
+  // Copy index.csr.html so client-rendered routes (like /admin/users/:uid) boot cleanly
+  // via Angular Router instead of rendering the prerendered SSR 404 template.
+  if (!copyIfExists('index.csr.html', '404.html') && !copyIfExists('404/index.html', '404.html')) {
     copyIfExists('index.html', '404.html');
   }
 }

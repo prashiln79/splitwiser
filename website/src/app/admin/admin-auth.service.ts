@@ -32,7 +32,8 @@ export class AdminAuthService {
   private initPromise: Promise<void> | null = null;
   private loginAuditRecordedForUid: string | null = null;
 
-  readonly status = signal<AdminAuthStatus>(this.isBrowser ? 'initializing' : 'signed_out');
+  readonly status = signal<AdminAuthStatus>('signed_out');
+  readonly checkingSession = signal<boolean>(false);
   readonly currentEmail = signal<string | null>(null);
   readonly currentUid = signal<string | null>(null);
   readonly adminIdentity = signal<AdminIdentity | null>(null);
@@ -98,6 +99,7 @@ export class AdminAuthService {
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
+      this.checkingSession.set(true);
       try {
         const [{ initializeApp, getApps, getApp }, authMod, fsMod] = await Promise.all([
           import('firebase/app'),
@@ -112,16 +114,26 @@ export class AdminAuthService {
         this.authInstance = authMod.getAuth(this.firebaseApp);
         this.firestoreDbInstance = fsMod.getFirestore(this.firebaseApp);
 
-        try {
-          await authMod.getRedirectResult(this.authInstance);
-        } catch (redirectErr: any) {
-          this.authError.set(this.formatFirebaseAuthError(redirectErr));
-        }
+        let idTokenSettled = false;
+        const fallbackTimer = setTimeout(() => {
+          if (!idTokenSettled) {
+            this.checkingSession.set(false);
+          }
+        }, 2500);
 
+        // Subscribe to auth state immediately so cross-origin redirect checks never block login UI.
         authMod.onIdTokenChanged(this.authInstance, (firebaseUser: any) => {
+          idTokenSettled = true;
+          clearTimeout(fallbackTimer);
+          this.checkingSession.set(false);
           void this.verifyFirebaseUserSession(firebaseUser);
         });
+
+        void authMod.getRedirectResult(this.authInstance).catch((redirectErr: any) => {
+          this.authError.set(this.formatFirebaseAuthError(redirectErr));
+        });
       } catch (err: any) {
+        this.checkingSession.set(false);
         this.status.set('signed_out');
         this.authError.set(err?.message || 'Failed to initialize Firebase Authentication.');
       }

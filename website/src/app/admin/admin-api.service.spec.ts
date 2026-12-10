@@ -1,4 +1,4 @@
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
 import { AdminApiService } from './admin-api.service';
 import { AdminAuthService } from './admin-auth.service';
@@ -6,6 +6,7 @@ import { AdminDirectFirestoreService } from './admin-direct-firestore.service';
 import { AdminPageComponent } from '../pages/admin-page.component';
 import { AdminLoginComponent } from './components/admin-login.component';
 import { SeoService } from '../services/seo.service';
+import { routes } from '../app.routes';
 
 describe('Admin Direct Firestore & Spark Plan Security Boundary', () => {
   it('delegates all AdminApiService calls directly to AdminDirectFirestoreService without Cloud Functions fetch()', async () => {
@@ -176,12 +177,28 @@ describe('Admin Direct Firestore & Spark Plan Security Boundary', () => {
       ],
     }).compileComponents();
 
+    const authService = TestBed.inject(AdminAuthService);
+    expect(authService.status()).toBe('signed_out');
+
     const fixture = TestBed.createComponent(AdminPageComponent);
     fixture.detectChanges();
     const text = (fixture.nativeElement as HTMLElement).textContent || '';
     expect(text).toContain('Splitwiser Administrator Sign-In');
+    expect(text).toContain('Continue with Google Administrator Account');
     expect(text).not.toContain('All Registered Users');
     expect(text).not.toContain('Cloud Functions');
     expect(seoSpy.update).toHaveBeenCalledWith(jasmine.objectContaining({ robots: 'noindex, nofollow' }));
+  });
+
+  it('registers /admin and dynamic /admin/users/:uid routes cleanly in Router', () => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter(routes)],
+    });
+    const router = TestBed.inject(Router);
+    const paths = router.config.map((r) => r.path);
+    expect(paths).toContain('admin');
+    expect(paths).toContain('admin/users');
+    expect(paths).toContain('admin/users/:uid');
+    expect(paths).toContain('admin/settings');
   });
 });

@@ -1,5 +1,5 @@
 import { isPlatformBrowser } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, PLATFORM_ID, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, PLATFORM_ID, afterNextRender, computed, effect, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { AdminApiService } from '../admin/admin-api.service';
 import { AdminAuthService } from '../admin/admin-auth.service';
@@ -252,6 +252,9 @@ export class AdminPageComponent implements OnInit {
         void this.loadDashboard(false);
       }
     });
+    afterNextRender(() => {
+      void this.initAuthAndDashboard();
+    });
   }
 
   ngOnInit(): void {
@@ -278,10 +281,6 @@ export class AdminPageComponent implements OnInit {
         this.activeSection.set('user-detail');
       }
     });
-
-    if (isPlatformBrowser(this.platformId)) {
-      void this.initAuthAndDashboard();
-    }
   }
 
   private async initAuthAndDashboard(): Promise<void> {
