@@ -27,8 +27,6 @@ import {
   PillTabFrame,
 } from '../../utils/groupTabScroll';
 import { shareService } from '../../services/shareService';
-import { GroupExpenseCategoryOption } from '../../utils/expenseSearch';
-import { resolveCategoryIconComponent } from './CategoryIcon';
 
 export const COVER_SCROLL_DISTANCE = 140; // Scroll distance after which the cover body completely collapses
 
@@ -996,165 +994,6 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
   );
 };
 
-export interface GroupCategoryFilterBarProps {
-  categories: GroupExpenseCategoryOption[];
-  selectedCategoryId: string | null;
-  totalCount: number;
-  onSelectCategory: (categoryId: string | null) => void;
-  isSticky?: boolean;
-  sharedScrollXRef?: React.MutableRefObject<number>;
-}
-
-/**
- * Horizontal category filter chip bar shown when scrolling down inside Expenses
- * (and inline beneath tabs while an active category filter is applied).
- */
-export const GroupCategoryFilterBar: React.FC<GroupCategoryFilterBarProps> = ({
-  categories,
-  selectedCategoryId,
-  totalCount,
-  onSelectCategory,
-  isSticky = false,
-  sharedScrollXRef,
-}) => {
-  const { colors, isDark } = useAppTheme();
-  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-
-  useEffect(() => {
-    if (!sharedScrollXRef || sharedScrollXRef.current <= 1.5) return;
-    scrollViewRef.current?.scrollTo({ x: sharedScrollXRef.current, animated: false });
-  }, [selectedCategoryId, sharedScrollXRef]);
-
-  const isAllSelected = selectedCategoryId === null;
-
-  return (
-    <View
-      style={[
-        styles.pillTabsContainer,
-        isSticky
-          ? [
-              styles.pillTabsContainerSticky,
-              { backgroundColor: colors.surface, borderBottomColor: colors.border },
-            ]
-          : [
-              styles.categoryInlineBar,
-              {
-                backgroundColor: isDark ? colors.surfaceSecondary : '#F9FAFB',
-                borderBottomColor: colors.border,
-              },
-            ],
-      ]}
-    >
-      <ScrollView
-        ref={scrollViewRef}
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        scrollEventThrottle={16}
-        onScroll={(e) => {
-          if (sharedScrollXRef) {
-            sharedScrollXRef.current = e.nativeEvent.contentOffset.x;
-          }
-        }}
-        contentContainerStyle={styles.pillTabsScrollContent}
-      >
-        <TouchableOpacity
-          style={[
-            styles.pillBase,
-            styles.categoryPillBase,
-            isAllSelected
-              ? [styles.pillActive, { backgroundColor: colors.primary }]
-              : [
-                  styles.pillLightInactive,
-                  {
-                    backgroundColor: isDark ? colors.surfaceSecondary : '#F3F4F6',
-                    borderColor: colors.border,
-                  },
-                ],
-          ]}
-          onPress={() => onSelectCategory(null)}
-          activeOpacity={0.75}
-          accessibilityRole="button"
-          accessibilityState={{ selected: isAllSelected }}
-          accessibilityLabel={`All categories (${totalCount})`}
-        >
-          <Text
-            style={[
-              styles.pillText,
-              { color: isAllSelected ? '#FFFFFF' : isDark ? colors.textMuted : '#374151' },
-            ]}
-          >
-            All ({totalCount})
-          </Text>
-        </TouchableOpacity>
-
-        {categories.map((cat) => {
-          const isSelected = selectedCategoryId === cat.categoryId;
-          const { IconComp, finalColor } = resolveCategoryIconComponent({
-            category: cat.categoryId,
-            iconKey: cat.iconKey,
-            color: cat.color,
-            bgColor: cat.bgColor,
-          });
-
-          return (
-            <TouchableOpacity
-              key={`exp-cat-chip-${cat.categoryId}`}
-              style={[
-                styles.pillBase,
-                styles.categoryPillBase,
-                isSelected
-                  ? [styles.pillActive, { backgroundColor: colors.primary }]
-                  : [
-                      styles.pillLightInactive,
-                      {
-                        backgroundColor: isDark ? colors.surfaceSecondary : '#F3F4F6',
-                        borderColor: colors.border,
-                      },
-                    ],
-              ]}
-              onPress={() => onSelectCategory(isSelected ? null : cat.categoryId)}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityState={{ selected: isSelected }}
-              accessibilityLabel={`${cat.label} (${cat.count})`}
-            >
-              <View style={{ marginRight: 5 }}>
-                <IconComp
-                  size={13}
-                  color={isSelected ? '#FFFFFF' : finalColor}
-                  strokeWidth={2.4}
-                />
-              </View>
-              <Text
-                style={[
-                  styles.pillText,
-                  { color: isSelected ? '#FFFFFF' : isDark ? colors.textMuted : '#374151' },
-                ]}
-              >
-                {cat.label}
-              </Text>
-              <Text
-                style={[
-                  styles.categoryCountText,
-                  {
-                    color: isSelected
-                      ? 'rgba(255, 255, 255, 0.85)'
-                      : isDark
-                      ? colors.textMuted
-                      : '#6B7280',
-                  },
-                ]}
-              >
-                · {cat.count}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
-    </View>
-  );
-};
-
 const styles = StyleSheet.create({
   coverContainer: {
     width: '100%',
@@ -1490,19 +1329,5 @@ const styles = StyleSheet.create({
     backgroundColor: '#F3F4F6',
     borderWidth: 1,
     borderColor: '#E5E7EB',
-  },
-  categoryInlineBar: {
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  categoryPillBase: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-  },
-  categoryCountText: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginLeft: 4,
-    fontVariant: ['tabular-nums'],
   },
 });

@@ -61,10 +61,7 @@ import {
   getCurrencyMinUnit,
   parseExpensePayers,
 } from '../utils/balanceCalculator';
-import {
-  extractGroupExpenseCategoryOptions,
-  filterGroupExpensesWithCategory,
-} from '../utils/expenseSearch';
+import { filterGroupExpenses } from '../utils/expenseSearch';
 import { getGroupConversionsLocal } from '../repositories/conversionRepository';
 import { getGroupBudgetLocal } from '../repositories/budgetRepository';
 import {
@@ -103,7 +100,6 @@ import {
   GroupCoverHeader,
   GroupTopBar,
   GroupPillTabs,
-  GroupCategoryFilterBar,
   COVER_SCROLL_DISTANCE,
   TABS,
   PERSONAL_TABS,
@@ -146,7 +142,6 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const mainListRef = useRef<FlatList<any>>(null);
   const currentScrollYRef = useRef<number>(0);
   const sharedPillScrollXRef = useRef<number>(0);
-  const sharedCategoryScrollXRef = useRef<number>(0);
   const scrollY = useRef(new Animated.Value(0)).current;
   const useNativeDriver = false;
   const [activeTabIndex, setActiveTabIndex] = useState<number>(0);
@@ -201,7 +196,6 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [coverModalVisible, setCoverModalVisible] = useState(false);
   const [isSearchActive, setIsSearchActive] = useState(false);
   const [expenseSearchQuery, setExpenseSearchQuery] = useState('');
-  const [selectedExpenseCategoryId, setSelectedExpenseCategoryId] = useState<string | null>(null);
 
   // Expense details modal state (comments, receipt viewer & trend details live inside ExpenseDetailModal)
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
@@ -545,59 +539,9 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     [memberMap, user?.uid, user?.name]
   );
 
-  const activeExpensesCount = useMemo(
-    () => expenses.filter((e) => !e.isDeleted).length,
-    [expenses]
-  );
-
-  const groupCategoryOptions = useMemo(
-    () => extractGroupExpenseCategoryOptions(expenses, group),
-    [expenses, group]
-  );
-
-  // Clear category selection cleanly on group change or if the last expense in that category was deleted
-  useEffect(() => {
-    setSelectedExpenseCategoryId(null);
-    sharedCategoryScrollXRef.current = 0;
-  }, [groupId]);
-
-  useEffect(() => {
-    if (
-      selectedExpenseCategoryId &&
-      !groupCategoryOptions.some((c) => c.categoryId === selectedExpenseCategoryId)
-    ) {
-      setSelectedExpenseCategoryId(null);
-    }
-  }, [selectedExpenseCategoryId, groupCategoryOptions]);
-
-  const handleSelectExpenseCategory = useCallback(
-    (categoryId: string | null) => {
-      if (Platform.OS !== 'web') {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      }
-      setSelectedExpenseCategoryId(categoryId);
-      if (currentScrollYRef.current > COVER_SCROLL_DISTANCE + 2) {
-        requestAnimationFrame(() => {
-          mainListRef.current?.scrollToOffset({
-            offset: COVER_SCROLL_DISTANCE + 2,
-            animated: true,
-          });
-        });
-      }
-    },
-    []
-  );
-
   const filteredExpenses = useMemo(
-    () =>
-      filterGroupExpensesWithCategory(
-        expenses,
-        expenseSearchQuery,
-        selectedExpenseCategoryId,
-        getMemberName,
-        group
-      ),
-    [expenses, expenseSearchQuery, selectedExpenseCategoryId, getMemberName, group]
+    () => filterGroupExpenses(expenses, expenseSearchQuery, getMemberName),
+    [expenses, expenseSearchQuery, getMemberName]
   );
 
   // Precompute month headers and resolved payer names once per list update to keep FlatList frames light
@@ -897,52 +841,36 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     handleTabPress(5);
   }, [handleTabPress]);
 
-  const showInlineCategoryBar =
-    activeTabIndex === 0 &&
-    groupCategoryOptions.length > 0 &&
-    (selectedExpenseCategoryId !== null || isSearchActive);
-
   // Persistent memoized header element so switching tabs updates props in-place
   // instead of unmounting/remounting GroupCoverHeader or resetting GroupPillTabs scroll.
   const sharedHeaderElement = useMemo(
     () => (
-      <View collapsable={false}>
-        <GroupCoverHeader
-          group={group}
-          initialGroupName={initialGroupName}
-          memberCount={members.length}
-          expenseCount={expenses.length}
-          netBalance={netBalance}
-          settlements={settlements}
-          currentUserId={user?.uid || ''}
-          onShareCode={isPersonal ? undefined : handleShareCode}
-          currencyBalances={myCurrencyBalances}
-          isPersonal={isPersonal}
-          budgetSummary={headerBudgetSummary}
-          onPressBudget={
-            !isPersonal && isBudgetAboutToBreach(headerBudgetSummary)
-              ? handleOpenBudgetTab
-              : undefined
-          }
-        >
-          <GroupPillTabs
-            activeTabIndex={activeTabIndex}
-            onTabPress={handleTabPress}
-            hasCover={hasCover}
-            tabs={isPersonal ? PERSONAL_TABS : TABS}
-            sharedScrollXRef={sharedPillScrollXRef}
-          />
-        </GroupCoverHeader>
-        {showInlineCategoryBar && (
-          <GroupCategoryFilterBar
-            categories={groupCategoryOptions}
-            selectedCategoryId={selectedExpenseCategoryId}
-            totalCount={activeExpensesCount}
-            onSelectCategory={handleSelectExpenseCategory}
-            sharedScrollXRef={sharedCategoryScrollXRef}
-          />
-        )}
-      </View>
+      <GroupCoverHeader
+        group={group}
+        initialGroupName={initialGroupName}
+        memberCount={members.length}
+        expenseCount={expenses.length}
+        netBalance={netBalance}
+        settlements={settlements}
+        currentUserId={user?.uid || ''}
+        onShareCode={isPersonal ? undefined : handleShareCode}
+        currencyBalances={myCurrencyBalances}
+        isPersonal={isPersonal}
+        budgetSummary={headerBudgetSummary}
+        onPressBudget={
+          !isPersonal && isBudgetAboutToBreach(headerBudgetSummary)
+            ? handleOpenBudgetTab
+            : undefined
+        }
+      >
+        <GroupPillTabs
+          activeTabIndex={activeTabIndex}
+          onTabPress={handleTabPress}
+          hasCover={hasCover}
+          tabs={isPersonal ? PERSONAL_TABS : TABS}
+          sharedScrollXRef={sharedPillScrollXRef}
+        />
+      </GroupCoverHeader>
     ),
     [
       group,
@@ -960,11 +888,6 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       activeTabIndex,
       handleTabPress,
       hasCover,
-      showInlineCategoryBar,
-      groupCategoryOptions,
-      selectedExpenseCategoryId,
-      activeExpensesCount,
-      handleSelectExpenseCategory,
     ]
   );
 
@@ -1008,33 +931,15 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   // Section 0 Empty State (Expenses)
   const renderExpensesEmptyState = () => {
     const isSearching = expenseSearchQuery.trim().length > 0;
-    const activeCatLabel = selectedExpenseCategoryId
-      ? groupCategoryOptions.find((c) => c.categoryId === selectedExpenseCategoryId)?.label || 'selected category'
-      : null;
-
-    if (isSearching || activeCatLabel) {
-      const description =
-        isSearching && activeCatLabel
-          ? `No ${activeCatLabel} expenses matched "${expenseSearchQuery.trim()}". Try clearing filters or trying another keyword.`
-          : isSearching
-          ? `No expenses matched "${expenseSearchQuery.trim()}". Try a different description, amount, category, or member.`
-          : `No expenses found under ${activeCatLabel}.`;
-
-      return (
-        <EmptyState
-          icon={Search}
-          title="No matching expenses"
-          description={description}
-          actionLabel={isSearching && activeCatLabel ? 'Clear filters' : activeCatLabel ? 'Show all categories' : 'Clear search'}
-          onAction={() => {
-            setExpenseSearchQuery('');
-            setSelectedExpenseCategoryId(null);
-          }}
-        />
-      );
-    }
-
-    return (
+    return isSearching ? (
+      <EmptyState
+        icon={Search}
+        title="No matching expenses"
+        description={`No expenses matched "${expenseSearchQuery.trim()}". Try a different description, amount, category, or member.`}
+        actionLabel="Clear search"
+        onAction={() => setExpenseSearchQuery('')}
+      />
+    ) : (
       <EmptyState
         icon={Receipt}
         title="No expenses yet"
@@ -1851,7 +1756,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         totalExpenseCount={expenses.length}
       />
 
-      {/* Sticky Pill Navigation Bar (Category filters when scrolled on Expenses; Tabs on other views) */}
+      {/* Sticky Pill Navigation Tabs (Docked directly below Top Bar when scrolled) */}
       <Animated.View
         style={[
           styles.stickyTabsWrapper,
@@ -1862,25 +1767,14 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         ]}
         pointerEvents={isStickyActive ? 'auto' : 'none'}
       >
-        {activeTabIndex === 0 && groupCategoryOptions.length > 0 ? (
-          <GroupCategoryFilterBar
-            categories={groupCategoryOptions}
-            selectedCategoryId={selectedExpenseCategoryId}
-            totalCount={activeExpensesCount}
-            onSelectCategory={handleSelectExpenseCategory}
-            isSticky
-            sharedScrollXRef={sharedCategoryScrollXRef}
-          />
-        ) : (
-          <GroupPillTabs
-            activeTabIndex={activeTabIndex}
-            onTabPress={handleTabPress}
-            hasCover={hasCover}
-            isSticky
-            tabs={isPersonal ? PERSONAL_TABS : TABS}
-            sharedScrollXRef={sharedPillScrollXRef}
-          />
-        )}
+        <GroupPillTabs
+          activeTabIndex={activeTabIndex}
+          onTabPress={handleTabPress}
+          hasCover={hasCover}
+          isSticky
+          tabs={isPersonal ? PERSONAL_TABS : TABS}
+          sharedScrollXRef={sharedPillScrollXRef}
+        />
       </Animated.View>
 
       {/* Floating Action Button (Bottom Right) */}
