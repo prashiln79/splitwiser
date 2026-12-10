@@ -24,6 +24,7 @@ import {
 import {
   computePillTabScrollX,
   computeMinimalPillTabScrollX,
+  resolveVisiblePillTabSyncTarget,
   PillTabFrame,
 } from '../../utils/groupTabScroll';
 import { shareService } from '../../services/shareService';
@@ -815,6 +816,8 @@ export interface GroupPillTabsProps {
   onTabPress: (index: number) => void;
   hasCover?: boolean;
   isSticky?: boolean;
+  isVisible?: boolean;
+  syncTrigger?: boolean;
   tabs?: TabItem[];
   sharedScrollXRef?: React.MutableRefObject<number>;
 }
@@ -824,6 +827,8 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
   onTabPress,
   hasCover = false,
   isSticky = false,
+  isVisible = true,
+  syncTrigger = false,
   tabs,
   sharedScrollXRef,
 }) => {
@@ -836,14 +841,19 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
   const scrollXRef = useRef<number>(sharedScrollXRef?.current ?? 0);
   const tabLayoutsRef = useRef<Record<number, PillTabFrame>>({});
   const hasPositionedRef = useRef<boolean>(false);
+  const ignoreOnScrollUntilRef = useRef<number>(0);
+  const prevActiveTabRef = useRef<number>(activeTabIndex);
+  const prevIsVisibleRef = useRef<boolean>(isVisible);
+  const prevSyncTriggerRef = useRef<boolean>(syncTrigger);
 
   const syncScrollOffset = useCallback(
-    (x: number, animated: boolean) => {
+    (x: number, animated: boolean, allowUpdateShared: boolean) => {
       if (!scrollViewRef.current) return;
       scrollXRef.current = x;
-      if (sharedScrollXRef) {
+      if (allowUpdateShared && sharedScrollXRef) {
         sharedScrollXRef.current = x;
       }
+      ignoreOnScrollUntilRef.current = Date.now() + (animated ? 380 : 120);
       if (animated) {
         requestAnimationFrame(() => {
           scrollViewRef.current?.scrollTo({ x, animated: true });
@@ -856,7 +866,7 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
   );
 
   const scrollToActiveTab = useCallback(
-    (animated: boolean) => {
+    (animated: boolean, forceNativeScroll = false) => {
       const frame = tabLayoutsRef.current[activeTabIndex];
       const containerW = containerWidthRef.current;
       const contentW = contentWidthRef.current;
@@ -864,43 +874,47 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
         return;
       }
 
-      const baselineX =
-        !hasPositionedRef.current && sharedScrollXRef
-          ? sharedScrollXRef.current
-          : scrollXRef.current;
+      const { targetX, needsScroll, nextSharedX } = resolveVisiblePillTabSyncTarget({
+        frame,
+        containerWidth: containerW,
+        contentWidth: contentW,
+        sharedScrollX: sharedScrollXRef?.current,
+        localScrollX: scrollXRef.current,
+        edgePadding: 16,
+      });
 
-      const targetX = computeMinimalPillTabScrollX(frame, containerW, contentW, baselineX, 16);
-      const needsScroll =
-        !hasPositionedRef.current && sharedScrollXRef && Math.abs(targetX - scrollXRef.current) > 1.5
-          ? true
-          : Math.abs(targetX - baselineX) > 1.5;
-
-      if (needsScroll) {
-        syncScrollOffset(targetX, animated);
-      } else if (!hasPositionedRef.current && sharedScrollXRef && Math.abs(baselineX - scrollXRef.current) > 1.5) {
-        syncScrollOffset(baselineX, false);
+      if (needsScroll || forceNativeScroll) {
+        syncScrollOffset(targetX, animated && isVisible && !forceNativeScroll, isVisible);
+      } else if (isVisible && sharedScrollXRef && Math.abs(nextSharedX - sharedScrollXRef.current) > 1.5) {
+        sharedScrollXRef.current = nextSharedX;
       }
       hasPositionedRef.current = true;
     },
-    [activeTabIndex, sharedScrollXRef, syncScrollOffset]
+    [activeTabIndex, isVisible, sharedScrollXRef, syncScrollOffset]
   );
 
   useEffect(() => {
-    scrollToActiveTab(hasPositionedRef.current);
-  }, [scrollToActiveTab]);
+    const tabChanged = prevActiveTabRef.current !== activeTabIndex;
+    prevActiveTabRef.current = activeTabIndex;
+    if (!tabChanged && hasPositionedRef.current) return;
+    scrollToActiveTab(hasPositionedRef.current && isVisible, false);
+  }, [activeTabIndex, isVisible, scrollToActiveTab]);
 
-  // Keep sticky bar synced if external bar was scrolled while sticky overlay was hidden
+  // Sync non-animated scroll offset immediately whenever a bar becomes visible or pre-syncs before fade-in
   useEffect(() => {
-    if (!sharedScrollXRef) return;
-    if (
-      containerWidthRef.current > 0 &&
-      contentWidthRef.current > 0 &&
-      Math.abs(sharedScrollXRef.current - scrollXRef.current) > 1.5
-    ) {
-      scrollViewRef.current?.scrollTo({ x: sharedScrollXRef.current, animated: false });
-      scrollXRef.current = sharedScrollXRef.current;
-    }
-  }, [activeTabIndex, sharedScrollXRef]);
+    const becameVisible = isVisible && !prevIsVisibleRef.current;
+    const preSyncTriggered = syncTrigger && !prevSyncTriggerRef.current;
+    prevIsVisibleRef.current = isVisible;
+    prevSyncTriggerRef.current = syncTrigger;
+
+    if (!becameVisible && !preSyncTriggered) return;
+
+    scrollToActiveTab(false, true);
+    const rafId = requestAnimationFrame(() => {
+      scrollToActiveTab(false, true);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isVisible, syncTrigger, scrollToActiveTab]);
 
   return (
     <View
@@ -917,22 +931,20 @@ export const GroupPillTabs: React.FC<GroupPillTabsProps> = ({
         onScroll={(e) => {
           const x = e.nativeEvent.contentOffset.x;
           scrollXRef.current = x;
-          if (sharedScrollXRef) {
+          // Only let the currently active/visible chip bar update shared horizontal scroll
+          // so an offscreen/opacity-0 ScrollView or programmatic scroll lag never resets sharedScrollXRef.
+          if (isVisible && sharedScrollXRef && Date.now() >= ignoreOnScrollUntilRef.current) {
             sharedScrollXRef.current = x;
           }
         }}
         contentContainerStyle={styles.pillTabsScrollContent}
         onLayout={(e) => {
           containerWidthRef.current = e.nativeEvent.layout.width;
-          if (!hasPositionedRef.current) {
-            scrollToActiveTab(false);
-          }
+          scrollToActiveTab(false);
         }}
         onContentSizeChange={(width) => {
           contentWidthRef.current = width;
-          if (!hasPositionedRef.current) {
-            scrollToActiveTab(false);
-          }
+          scrollToActiveTab(false);
         }}
       >
         {tabList.map((tab, idx) => {

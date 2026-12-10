@@ -150,12 +150,15 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const [selectedChartCurrency, setSelectedChartCurrency] = useState<string | null>(null);
   const [selectedChartCategory, setSelectedChartCategory] = useState<string | null>(null);
   const [isStickyActive, setIsStickyActive] = useState<boolean>(false);
+  const [isStickyPreSynced, setIsStickyPreSynced] = useState<boolean>(false);
 
   useEffect(() => {
     const listenerId = scrollY.addListener(({ value }) => {
       currentScrollYRef.current = value;
       const shouldBeSticky = value >= COVER_SCROLL_DISTANCE;
+      const shouldPreSync = value >= COVER_SCROLL_DISTANCE - 24;
       setIsStickyActive((prev) => (prev !== shouldBeSticky ? shouldBeSticky : prev));
+      setIsStickyPreSynced((prev) => (prev !== shouldPreSync ? shouldPreSync : prev));
     });
     return () => {
       scrollY.removeListener(listenerId);
@@ -791,6 +794,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       setActiveTabIndex(0);
       if (currentScrollYRef.current > 1) {
         setIsStickyActive(false);
+        setIsStickyPreSynced(false);
         scrollY.setValue(0);
         currentScrollYRef.current = 0;
         requestAnimationFrame(() => {
@@ -827,6 +831,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       setActiveTabIndex(index);
       if (currentScrollYRef.current > 1) {
         setIsStickyActive(false);
+        setIsStickyPreSynced(false);
         scrollY.setValue(0);
         currentScrollYRef.current = 0;
         requestAnimationFrame(() => {
@@ -867,6 +872,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           activeTabIndex={activeTabIndex}
           onTabPress={handleTabPress}
           hasCover={hasCover}
+          isVisible={!isStickyActive}
           tabs={isPersonal ? PERSONAL_TABS : TABS}
           sharedScrollXRef={sharedPillScrollXRef}
         />
@@ -888,6 +894,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
       activeTabIndex,
       handleTabPress,
       hasCover,
+      isStickyActive,
     ]
   );
 
@@ -1772,6 +1779,8 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
           onTabPress={handleTabPress}
           hasCover={hasCover}
           isSticky
+          isVisible={isStickyActive}
+          syncTrigger={isStickyPreSynced}
           tabs={isPersonal ? PERSONAL_TABS : TABS}
           sharedScrollXRef={sharedPillScrollXRef}
         />

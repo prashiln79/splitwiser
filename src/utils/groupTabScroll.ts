@@ -55,3 +55,53 @@ export function computeMinimalPillTabScrollX(
 
   return Math.max(0, Math.min(chipRight + edgePadding - containerWidth, maxScrollX));
 }
+
+/**
+ * Resolves the target horizontal ScrollView offset whenever a chip bar mounts,
+ * becomes visible (e.g. sticky bar appearing on scroll down or header bar returning
+ * on scroll up), or changes active tab. Always honors the shared scroll position
+ * across both bars while guaranteeing the active chip stays in the visible viewport.
+ */
+export function resolveVisiblePillTabSyncTarget({
+  frame,
+  containerWidth,
+  contentWidth,
+  sharedScrollX,
+  localScrollX,
+  edgePadding = 16,
+}: {
+  frame: PillTabFrame | undefined;
+  containerWidth: number;
+  contentWidth: number;
+  sharedScrollX?: number;
+  localScrollX: number;
+  edgePadding?: number;
+}): { targetX: number; needsScroll: boolean; nextSharedX: number } {
+  const baselineX =
+    typeof sharedScrollX === 'number' && Number.isFinite(sharedScrollX)
+      ? sharedScrollX
+      : localScrollX;
+
+  if (!frame || containerWidth <= 0 || contentWidth <= 0) {
+    const safeX = Math.max(0, baselineX);
+    return {
+      targetX: safeX,
+      needsScroll: Math.abs(safeX - localScrollX) > 1.5,
+      nextSharedX: safeX,
+    };
+  }
+
+  const targetX = computeMinimalPillTabScrollX(
+    frame,
+    containerWidth,
+    contentWidth,
+    baselineX,
+    edgePadding
+  );
+
+  return {
+    targetX,
+    needsScroll: Math.abs(targetX - localScrollX) > 1.5,
+    nextSharedX: targetX,
+  };
+}

@@ -2,7 +2,11 @@ import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
 import { detectCategory } from '../src/services/categoryDetector';
-import { computePillTabScrollX, computeMinimalPillTabScrollX } from '../src/utils/groupTabScroll';
+import {
+  computePillTabScrollX,
+  computeMinimalPillTabScrollX,
+  resolveVisiblePillTabSyncTarget,
+} from '../src/utils/groupTabScroll';
 import { filterGroupExpenses } from '../src/utils/expenseSearch';
 import { findPotentialDuplicate } from '../src/utils/duplicateDetector';
 import {
@@ -265,6 +269,36 @@ assert.strictEqual(
   0,
   'Clipped left Expenses chip scrolls cleanly back to 0'
 );
+
+// 8. Sticky vs Header GroupPillTabs horizontal scroll synchronization when scrolling down with Charts selected
+{
+  // User scrolled header bar to x=180 and selected Charts (x=375, width=85 in 360px viewport, 560px content)
+  // Sticky bar still had localScrollX=0 before scrolling down -> must snap to 180 (not stay at 0)
+  const stickySync = resolveVisiblePillTabSyncTarget({
+    frame: { x: 375, width: 85 },
+    containerWidth: 360,
+    contentWidth: 560,
+    sharedScrollX: 180,
+    localScrollX: 0,
+  });
+  assert.strictEqual(stickySync.targetX, 180);
+  assert.strictEqual(stickySync.needsScroll, true);
+
+  // If sharedScrollX was earlier (e.g., 40) where Charts would be clipped at right,
+  // sync pushes targetX forward so Charts + 16px edge margin stays inside visible viewport
+  const revealCharts = resolveVisiblePillTabSyncTarget({
+    frame: { x: 375, width: 85 },
+    containerWidth: 360,
+    contentWidth: 560,
+    sharedScrollX: 40,
+    localScrollX: 0,
+  });
+  assert.strictEqual(revealCharts.targetX, 116); // 375 + 85 + 16 - 360
+  assert.strictEqual(revealCharts.needsScroll, true);
+}
+
+assert.ok(headerSrc.includes('resolveVisiblePillTabSyncTarget'));
+assert.ok(headerSrc.includes('isVisible') && headerSrc.includes('syncTrigger'));
 
 console.log('✅ [PASS] 6. GroupPillTabs active chip auto-scroll & zero-jitter minimal scroll verified');
 
