@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  ArrowLeft,
   Camera,
   ArrowRight,
   Check,
@@ -123,11 +124,20 @@ export const GuestProfileSetupScreen: React.FC<GuestProfileSetupScreenProps> = (
     >
       {/* Top Header */}
       <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 16) }]}>
+        <TouchableOpacity
+          onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('AuthSelection')}
+          style={styles.backButton}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <ArrowLeft size={20} color={colors.textPrimary} strokeWidth={2.2} />
+        </TouchableOpacity>
         <View style={styles.stepBadge}>
           <Text style={styles.stepBadgeText}>Step 1 of 3</Text>
         </View>
         <Text style={styles.topBarTitle}>Profile Setup</Text>
-        <View style={{ width: 60 }} />
+        <View style={{ width: 36 }} />
       </View>
 
       <ScrollView
@@ -281,6 +291,13 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       paddingBottom: 12,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.border,
+    },
+    backButton: {
+      width: 36,
+      height: 36,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: radii.full,
     },
     stepBadge: {
       backgroundColor: isDark ? 'rgba(5, 150, 105, 0.2)' : '#ECFDF5',

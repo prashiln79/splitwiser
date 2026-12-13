@@ -1,4 +1,4 @@
-import React, { useMemo, useEffect } from 'react';
+import React, { useMemo } from 'react';
 import {
   View,
   Text,
@@ -13,6 +13,7 @@ import {
   Plane,
   Users,
   KeyRound,
+  ArrowLeft,
   ArrowRight,
   Sparkles,
 } from 'lucide-react-native';
@@ -41,16 +42,6 @@ export const FirstSetupSelectionScreen: React.FC<FirstSetupSelectionScreenProps>
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const { finishOnboarding } = useAuth();
-
-  // Guarantee onboardingCompleted is written no matter how this screen is exited
-  // (back gesture, Android hardware back, or the explicit Skip buttons).
-  // finishOnboarding() is idempotent — calling it multiple times is safe.
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('beforeRemove', () => {
-      finishOnboarding().catch(() => {});
-    });
-    return unsubscribe;
-  }, [navigation, finishOnboarding]);
 
   const handleSkip = async () => {
     if (Platform.OS !== 'web') {
@@ -133,6 +124,15 @@ export const FirstSetupSelectionScreen: React.FC<FirstSetupSelectionScreenProps>
     <View style={styles.container}>
       {/* Top Header */}
       <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 16) }]}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={styles.backButton}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <ArrowLeft size={20} color="#FFFFFF" strokeWidth={2.2} />
+        </TouchableOpacity>
         <View style={styles.stepBadge}>
           <Text style={styles.stepBadgeText}>Step 2 of 2</Text>
         </View>
@@ -234,6 +234,14 @@ const createStyles = (colors: ThemeColors, isDark: boolean) =>
       justifyContent: 'space-between',
       paddingHorizontal: 24,
       paddingBottom: 12,
+    },
+    backButton: {
+      width: 36,
+      height: 36,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: radii.full,
+      backgroundColor: 'rgba(255, 255, 255, 0.08)',
     },
     stepBadge: {
       backgroundColor: 'rgba(5, 150, 105, 0.15)',
