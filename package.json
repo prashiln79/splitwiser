@@ -3,7 +3,7 @@
   "version": "4.0.21",
   "main": "index.js",
   "scripts": {
-    "start": "node init && expo start",
+    "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
@@ -40,8 +40,8 @@
     "test:qc-release": "npx tsx tests/qcReleaseReadiness.test.ts",
     "test:ux": "npx tsx tests/uxFindings.test.ts",
     "test:stats": "npx tsx tests/statisticsAnalytics.test.ts",
-    "build:apk": "node init && mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk eas build -p android --profile preview --local --output=./build/splitwiser-preview.apk",
-    "build:aab": "node init && mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk eas build -p android --profile production --local --output=./build/splitwiser-production.aab"
+    "build:apk": "mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk eas build -p android --profile preview --local --output=./build/splitwiser-preview.apk",
+    "build:aab": "mkdir -p build && npm_config_cache=$HOME/.npm-user-cache ANDROID_HOME=$HOME/Library/Android/sdk ANDROID_SDK_ROOT=$HOME/Library/Android/sdk eas build -p android --profile production --local --output=./build/splitwiser-production.aab"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

@@ -155,21 +155,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [user?.currency]);
 
-  // Fast path: load cached user profile immediately from AsyncStorage (<50ms startup)
+  // Keep the cached profile out of auth state until Firebase confirms the session.
+  // Hydrating it here can briefly route a signed-out user into GuestProfileSetup
+  // while the initial Firebase auth callback is still pending. The auth listener
+  // below loads the cache after confirming that its UID matches the session.
   useEffect(() => {
     let isMounted = true;
-    getCachedUserProfile()
-      .then((cached) => {
-        if (!isMounted) return;
-        if (cached && cached.uid) {
-          if (cached.currency) setDefaultCurrency(cached.currency);
-          setUserIfChanged(cached);
-          setIsLoading(false);
-          initializeSyncOnce(cached.uid);
-        }
-      })
-      .catch(() => {});
-
     // Safety fallback: ensure splash screen NEVER hangs beyond 2.5s under any network condition
     const safetyTimer = setTimeout(() => {
       if (isMounted) {
@@ -181,7 +172,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isMounted = false;
       clearTimeout(safetyTimer);
     };
-  }, [initializeSyncOnce, setUserIfChanged]);
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -189,7 +180,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = subscribeToAuthState(async (firebaseUser) => {
       if (!isMounted) return;
       if (firebaseUser) {
-        // Skip duplicate AsyncStorage cache read + state churn when fast-path already hydrated this uid
+        // Skip duplicate cache reads and state updates when this UID is already active.
         if (userRef.current?.uid === firebaseUser.uid) {
           setIsLoading(false);
           initializeSyncOnce(firebaseUser.uid);
