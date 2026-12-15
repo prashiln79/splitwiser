@@ -203,6 +203,7 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
   const hasInitializedMembersRef = useRef(false);
+  const initializedMemberIdsRef = useRef<Set<string>>(new Set());
 
   // Local history for duplicate detection & description autocomplete
   const [groupExpenses, setGroupExpenses] = useState<Expense[]>([]);
@@ -471,12 +472,78 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
       setMembers(normalizedList);
 
       if (onlyIfUninitialized && hasInitializedMembersRef.current) {
+        const addedMembers = normalizedList.filter(
+          (m) => !initializedMemberIdsRef.current.has(m.userId)
+        );
+        if (addedMembers.length === 0 || expenseToEdit) {
+          return;
+        }
+        const defaultInitCurrency = normalizeCurrencyCode(
+          currency || user?.currency || 'INR'
+        );
+        const defaultZeroStr = (0).toFixed(getCurrencyDecimals(defaultInitCurrency));
+        const previousSize = initializedMemberIdsRef.current.size;
+        normalizedList.forEach((m) => initializedMemberIdsRef.current.add(m.userId));
+
+        setShares((prev) => {
+          const next = { ...prev };
+          addedMembers.forEach((m) => {
+            if (next[m.userId] === undefined) next[m.userId] = '1';
+          });
+          return next;
+        });
+        setExactAmounts((prev) => {
+          const next = { ...prev };
+          addedMembers.forEach((m) => {
+            if (next[m.userId] === undefined) next[m.userId] = defaultZeroStr;
+          });
+          return next;
+        });
+        setSelectedMembers((prev) => {
+          const next = { ...prev };
+          addedMembers.forEach((m) => {
+            if (next[m.userId] === undefined) next[m.userId] = true;
+          });
+          return next;
+        });
+        setPayerAmounts((prev) => {
+          const next = { ...prev };
+          addedMembers.forEach((m) => {
+            if (next[m.userId] === undefined) next[m.userId] = defaultZeroStr;
+          });
+          return next;
+        });
+        setAdjustments((prev) => {
+          const next = { ...prev };
+          addedMembers.forEach((m) => {
+            if (next[m.userId] === undefined) next[m.userId] = defaultZeroStr;
+          });
+          return next;
+        });
+        if (previousSize <= 1 && normalizedList.length > 1) {
+          const basePct = Math.floor(100 / normalizedList.length);
+          const rem = 100 - basePct * normalizedList.length;
+          const nextPct: Record<string, string> = {};
+          normalizedList.forEach((m, index) => {
+            nextPct[m.userId] = (basePct + (index < rem ? 1 : 0)).toString();
+          });
+          setPercentages(nextPct);
+        } else {
+          setPercentages((prev) => {
+            const next = { ...prev };
+            addedMembers.forEach((m) => {
+              if (next[m.userId] === undefined) next[m.userId] = '0';
+            });
+            return next;
+          });
+        }
         return;
       }
 
       const numMembers = memberList.length;
       if (numMembers === 0) return;
       hasInitializedMembersRef.current = true;
+      initializedMemberIdsRef.current = new Set(normalizedList.map((m) => m.userId));
 
       const basePercentage = Math.floor(100 / numMembers);
       const remainder = 100 - basePercentage * numMembers;

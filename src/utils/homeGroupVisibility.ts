@@ -19,6 +19,7 @@ export interface PartitionHomeGroupsOptions {
 }
 
 export interface PartitionHomeGroupsResult {
+  orderedGroups: Group[];
   displayedGroups: Group[];
   unsettledGroups: Group[];
   settledGroups: Group[];
@@ -133,8 +134,54 @@ export function isGroupHiddenAsSettled(
 }
 
 /**
+ * Resolves the effective activity timestamp (epoch ms) for ordering groups on Home.
+ * Prefers the latest active transaction timestamp across expenses, settlements, and
+ * conversions (`status.lastActivityAt`), falling back to `group.updatedAt` / `group.createdAt`
+ * for groups without transactions yet or while status is still loading.
+ */
+export function getGroupRecentActivityMs(
+  group: Group,
+  status?: HomeGroupSettlementStatus
+): number {
+  const txMs = getTimestampMs(status?.lastActivityAt);
+  if (txMs !== null) {
+    return txMs;
+  }
+  return getTimestampMs(group.updatedAt) ?? getTimestampMs(group.createdAt) ?? 0;
+}
+
+/**
+ * Returns a new array of groups ordered from most recent activity/transaction to oldest.
+ * Preserves relative input order on exact timestamp ties.
+ */
+export function sortHomeGroupsByRecentActivity(
+  groups: Group[],
+  groupSettlements: Record<string, HomeGroupSettlementStatus> = {}
+): Group[] {
+  return groups
+    .map((group, index) => ({
+      group,
+      index,
+      activityMs: getGroupRecentActivityMs(group, groupSettlements[group.id]),
+    }))
+    .sort((a, b) => {
+      if (b.activityMs !== a.activityMs) {
+        return b.activityMs - a.activityMs;
+      }
+      const fallbackA = getTimestampMs(a.group.updatedAt) ?? getTimestampMs(a.group.createdAt) ?? 0;
+      const fallbackB = getTimestampMs(b.group.updatedAt) ?? getTimestampMs(b.group.createdAt) ?? 0;
+      if (fallbackB !== fallbackA) {
+        return fallbackB - fallbackA;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.group);
+}
+
+/**
  * Partitions Home screen groups into active vs hidden-settled buckets and resolves the final visible list.
- * Active search always searches across both active and settled groups so users can find settled trips.
+ * Groups are ordered by most recent transaction/activity first, and active search searches
+ * across both active and settled groups so users can find settled trips.
  */
 export function partitionHomeGroups(
   groups: Group[],
@@ -149,10 +196,11 @@ export function partitionHomeGroups(
     settledGroupGraceMs = SETTLED_GROUP_GRACE_MS,
   } = options;
 
+  const orderedGroups = sortHomeGroupsByRecentActivity(groups, groupSettlements);
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const displayedGroups = trimmedQuery
-    ? groups.filter((g) => (g.name || '').toLowerCase().includes(trimmedQuery))
-    : groups;
+    ? orderedGroups.filter((g) => (g.name || '').toLowerCase().includes(trimmedQuery))
+    : orderedGroups;
 
   const unsettledGroups: Group[] = [];
   const settledGroups: Group[] = [];
@@ -180,6 +228,7 @@ export function partitionHomeGroups(
     : unsettledGroups;
 
   return {
+    orderedGroups,
     displayedGroups,
     unsettledGroups,
     settledGroups,

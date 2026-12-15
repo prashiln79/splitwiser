@@ -13,6 +13,11 @@ import {
   buildDescriptionHistory,
   getDescriptionSuggestions,
 } from '../src/utils/descriptionAutocomplete';
+import {
+  countKnownGroupParticipants,
+  hasConfirmedMultiMemberGroup,
+  shouldShowOnlyMemberPrompt,
+} from '../src/utils/groupMemberGuard';
 import { Expense } from '../src/types';
 
 console.log('--- STARTING UX FINDINGS VERIFICATION TESTS ---');
@@ -315,5 +320,129 @@ assert.ok(
   'GroupDetailsScreen renders chip panels via ListFooterComponent separately from ListEmptyComponent'
 );
 console.log('✅ [PASS] 7. GroupDetailsScreen chip tab stability checks passed');
+
+// 8. Only-member prompt guard against fast app-open / stale SQLite cache race
+{
+  // Unloaded SQLite / 0 members -> NEVER show "You are the only person in this group."
+  assert.strictEqual(
+    shouldShowOnlyMemberPrompt({
+      isPersonal: false,
+      isGroupLoaded: false,
+      isLocalMembersLoaded: false,
+      isRemoteMembersLoaded: false,
+      isOnline: true,
+      membersCount: 0,
+      groupMemberIdsCount: 0,
+      knownParticipantCount: 0,
+    }),
+    false
+  );
+
+  // Fast open while online: local SQLite only had 1 cached row before remote getGroupMembers settles -> false
+  assert.strictEqual(
+    shouldShowOnlyMemberPrompt({
+      isPersonal: false,
+      isGroupLoaded: true,
+      isLocalMembersLoaded: true,
+      isRemoteMembersLoaded: false,
+      isOnline: true,
+      membersCount: 1,
+      groupMemberIdsCount: 1,
+      knownParticipantCount: 1,
+    }),
+    false
+  );
+
+  // Stale 1-row local_group_members when group.memberIds ALREADY shows 3 members -> false
+  assert.strictEqual(
+    shouldShowOnlyMemberPrompt({
+      isPersonal: false,
+      isGroupLoaded: true,
+      isLocalMembersLoaded: true,
+      isRemoteMembersLoaded: true,
+      isOnline: true,
+      membersCount: 1,
+      groupMemberIdsCount: 3,
+      knownParticipantCount: 3,
+    }),
+    false
+  );
+
+  // Only shows when online remote sync has confirmed 1 participant (or offline solo group)
+  assert.strictEqual(
+    shouldShowOnlyMemberPrompt({
+      isPersonal: false,
+      isGroupLoaded: true,
+      isLocalMembersLoaded: true,
+      isRemoteMembersLoaded: true,
+      isOnline: true,
+      membersCount: 1,
+      groupMemberIdsCount: 1,
+      knownParticipantCount: 1,
+    }),
+    true
+  );
+  assert.strictEqual(
+    shouldShowOnlyMemberPrompt({
+      isPersonal: false,
+      isGroupLoaded: true,
+      isLocalMembersLoaded: true,
+      isRemoteMembersLoaded: false,
+      isOnline: false,
+      membersCount: 1,
+      groupMemberIdsCount: 1,
+      knownParticipantCount: 1,
+    }),
+    true
+  );
+
+  // Personal tracker never triggers the solo-member invite prompt
+  assert.strictEqual(
+    shouldShowOnlyMemberPrompt({
+      isPersonal: true,
+      isGroupLoaded: true,
+      isLocalMembersLoaded: true,
+      isRemoteMembersLoaded: true,
+      isOnline: true,
+      membersCount: 1,
+      groupMemberIdsCount: 1,
+      knownParticipantCount: 1,
+    }),
+    false
+  );
+
+  // countKnownGroupParticipants & hasConfirmedMultiMemberGroup detect >1 users from memberIds & expenses
+  assert.strictEqual(
+    hasConfirmedMultiMemberGroup(
+      { memberIds: ['u1', 'u2', 'u3'] },
+      [{ userId: 'u1' }]
+    ),
+    true
+  );
+  assert.strictEqual(
+    countKnownGroupParticipants(
+      { memberIds: ['u1'] },
+      [{ userId: 'u1' }],
+      [
+        {
+          createdBy: 'u1',
+          paidBy: 'u2',
+          splits: [{ userId: 'u1', amount: 50 }, { userId: 'u3', amount: 50 }],
+          isDeleted: false,
+        },
+      ]
+    ),
+    3
+  );
+
+  assert.ok(groupDetailsSrc.includes('shouldShowOnlyMemberPrompt('));
+  assert.ok(groupDetailsSrc.includes('hasConfirmedMultiMemberGroup('));
+  const homeSrc = fs.readFileSync(
+    path.resolve(__dirname, '../src/screens/HomeScreen.tsx'),
+    'utf8'
+  );
+  assert.ok(homeSrc.includes('initialGroup: group'));
+}
+console.log('✅ [PASS] 8. Fast startup single-member modal guard checks passed');
 
 console.log('--- ALL UX FINDINGS TESTS PASSED ---');

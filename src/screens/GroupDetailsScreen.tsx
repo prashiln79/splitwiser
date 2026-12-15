@@ -53,6 +53,12 @@ import { getGroupExpensesLocal } from '../repositories/expenseRepository';
 import { getGroupSettlementsLocal, deleteSettlementLocal } from '../repositories/settlementRepository';
 import { syncService } from '../sync/syncService';
 import { syncQueue } from '../sync/syncQueue';
+import { networkMonitor } from '../sync/networkMonitor';
+import {
+  countKnownGroupParticipants,
+  hasConfirmedMultiMemberGroup,
+  shouldShowOnlyMemberPrompt,
+} from '../utils/groupMemberGuard';
 import {
   getOptimizedSettlements,
   calculateGroupSettlementsByCurrency,
@@ -129,7 +135,7 @@ import { useIsFocused } from '@react-navigation/native';
 const EMPTY_EXPENSE_LIST: any[] = [];
 
 export const GroupDetailsScreen = ({ route, navigation }: any) => {
-  const { groupId, groupName: initialGroupName, initialExpenseId, highlightExpenseId } = route?.params || {};
+  const { groupId, groupName: initialGroupName, initialGroup, initialExpenseId, highlightExpenseId } = route?.params || {};
   const targetInitialExpenseId = initialExpenseId || highlightExpenseId;
   const consumedInitialExpenseRef = useRef<string | null>(null);
   const { user } = useAuth();
@@ -171,7 +177,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     extrapolate: 'clamp',
   });
 
-  const [group, setGroup] = useState<Group | null>(null);
+  const [group, setGroup] = useState<Group | null>(initialGroup || null);
   const isPersonal = useMemo(() => Boolean(group?.type === 'personal' || group?.isPersonal), [group]);
   const isChartsTabActive = isPersonal ? activeTabIndex === 2 : activeTabIndex === 4;
   const [members, setMembers] = useState<GroupMember[]>([]);
@@ -209,9 +215,18 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     [groupCurrency]
   );
 
-  // Coalesce local reloads & skip state updates when snapshot rows are unchanged
+  // Coalesce local/remote reloads, track fresh hydration refs & skip redundant updates
   const isLoadingLocalRef = useRef(false);
   const pendingLocalReloadRef = useRef(false);
+  const localLoadPromiseRef = useRef<Promise<void> | null>(null);
+  const remoteFetchPromiseRef = useRef<Promise<void> | null>(null);
+  const isLocalDataLoadedRef = useRef(false);
+  const isRemoteMembersLoadedRef = useRef(false);
+  const latestGroupRef = useRef<Group | null>(initialGroup || null);
+  const latestMembersRef = useRef<GroupMember[]>([]);
+  const latestExpensesRef = useRef<Expense[]>([]);
+  const latestSettlementsRef = useRef<Settlement[]>([]);
+  const latestConversionsRef = useRef<CurrencyConversionRecord[]>([]);
   const hasMountedFocusRef = useRef(false);
   const lastQueueCountRef = useRef<number | null>(null);
   const dataSigRef = useRef({
@@ -223,155 +238,213 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     budget: '',
   });
 
+  useEffect(() => {
+    latestGroupRef.current = group;
+  }, [group]);
+
+  useEffect(() => {
+    latestMembersRef.current = members;
+  }, [members]);
+
+  useEffect(() => {
+    latestExpensesRef.current = expenses;
+  }, [expenses]);
+
+  useEffect(() => {
+    latestSettlementsRef.current = recordedSettlements;
+  }, [recordedSettlements]);
+
+  useEffect(() => {
+    latestConversionsRef.current = recordedConversions;
+  }, [recordedConversions]);
+
   // Load from local SQLite immediately
   const loadLocalData = useCallback(async () => {
     if (isLoadingLocalRef.current) {
       pendingLocalReloadRef.current = true;
-      return;
+      return localLoadPromiseRef.current || Promise.resolve();
     }
     isLoadingLocalRef.current = true;
-    try {
-      const [localG, localM, localExp, localSet, localConv, localBudget] = await Promise.all([
-        getLocalGroupById(groupId),
-        getLocalGroupMembers(groupId),
-        getGroupExpensesLocal(groupId),
-        getGroupSettlementsLocal(groupId),
-        getGroupConversionsLocal(groupId),
-        getGroupBudgetLocal(groupId).catch(() => null),
-      ]);
+    const task = (async () => {
+      try {
+        const [localG, localM, localExp, localSet, localConv, localBudget] = await Promise.all([
+          getLocalGroupById(groupId),
+          getLocalGroupMembers(groupId),
+          getGroupExpensesLocal(groupId),
+          getGroupSettlementsLocal(groupId),
+          getGroupConversionsLocal(groupId),
+          getGroupBudgetLocal(groupId).catch(() => null),
+        ]);
 
-      const budgetSig = localBudget
-        ? `${localBudget.id}:${localBudget.amount}:${localBudget.updatedAt?.getTime?.() || 0}:${localBudget.categoryBudgets?.length || 0}`
-        : 'null';
-      if (budgetSig !== dataSigRef.current.budget) {
-        dataSigRef.current.budget = budgetSig;
-        setGroupBudget(localBudget);
-      }
+        const budgetSig = localBudget
+          ? `${localBudget.id}:${localBudget.amount}:${localBudget.updatedAt?.getTime?.() || 0}:${localBudget.categoryBudgets?.length || 0}`
+          : 'null';
+        if (budgetSig !== dataSigRef.current.budget) {
+          dataSigRef.current.budget = budgetSig;
+          setGroupBudget(localBudget);
+        }
 
-      if (localG) {
-        const groupSig = `${localG.id}:${localG.name}:${localG.type || ''}:${localG.currency}:${localG.updatedAt?.getTime?.() || 0}:${localG.coverPhoto?.imageUrl || localG.bannerUrl || ''}:${localG.settings?.simplifyDebts ?? true}:${localG.settings?.categoryProfile?.updatedAt || 0}`;
-        if (groupSig !== dataSigRef.current.group) {
-          dataSigRef.current.group = groupSig;
-          setGroup(localG);
-        }
-      }
-
-      if (localM && localM.length > 0) {
-        const currentUserPhoto = user
-          ? resolveProfilePicture(user).displayUrl || user.imageUrl || user.photoURL || user.googlePhotoUrl
-          : null;
-        const normalized = user?.uid
-          ? localM.map((m) =>
-              m.userId === user.uid
-                ? {
-                    ...m,
-                    userName: user.name || m.userName,
-                    imageUrl: currentUserPhoto || m.imageUrl,
-                  }
-                : m
-            )
-          : localM;
-        const memberSig = normalized
-          .map((m) => `${m.userId}:${m.userName}:${m.role}:${m.imageUrl || ''}`)
-          .join('|');
-        if (memberSig !== dataSigRef.current.members) {
-          dataSigRef.current.members = memberSig;
-          setMembers(normalized);
-        }
-      }
-
-      if (localExp) {
-        let expSig = `${localExp.length}:`;
-        for (let i = 0; i < localExp.length; i++) {
-          const e = localExp[i];
-          const u = e.updatedAt ? new Date(e.updatedAt).getTime() : 0;
-          expSig += `${e.id}@${u}:${e.amount}:${e.syncStatus || ''};`;
-        }
-        if (expSig !== dataSigRef.current.expenses) {
-          dataSigRef.current.expenses = expSig;
-          setExpenses(localExp);
-        }
-        setSelectedExpense((prev) => {
-          if (!prev) return null;
-          const updated = localExp.find((e) => e.id === prev.id);
-          return updated || prev;
-        });
-        if (targetInitialExpenseId && consumedInitialExpenseRef.current !== targetInitialExpenseId) {
-          const targetExp = localExp.find((e) => e.id === targetInitialExpenseId);
-          if (targetExp) {
-            consumedInitialExpenseRef.current = targetInitialExpenseId;
-            setSelectedExpense(targetExp);
+        if (localG) {
+          latestGroupRef.current = localG;
+          const groupSig = `${localG.id}:${localG.name}:${localG.type || ''}:${localG.currency}:${localG.updatedAt?.getTime?.() || 0}:${localG.coverPhoto?.imageUrl || localG.bannerUrl || ''}:${localG.settings?.simplifyDebts ?? true}:${localG.settings?.categoryProfile?.updatedAt || 0}`;
+          if (groupSig !== dataSigRef.current.group) {
+            dataSigRef.current.group = groupSig;
+            setGroup(localG);
           }
         }
-      }
 
-      if (localSet) {
-        const setSig = localSet
-          .map((s) => `${s.id}:${s.amount}:${s.currency || ''}:${new Date(s.createdAt).getTime()}:${s.syncStatus || ''}`)
-          .join('|');
-        if (setSig !== dataSigRef.current.settlements) {
-          dataSigRef.current.settlements = setSig;
-          setRecordedSettlements(localSet);
+        if (localM && localM.length > 0) {
+          const currentUserPhoto = user
+            ? resolveProfilePicture(user).displayUrl || user.imageUrl || user.photoURL || user.googlePhotoUrl
+            : null;
+          const normalized = user?.uid
+            ? localM.map((m) =>
+                m.userId === user.uid
+                  ? {
+                      ...m,
+                      userName: user.name || m.userName,
+                      imageUrl: currentUserPhoto || m.imageUrl,
+                    }
+                  : m
+              )
+            : localM;
+          latestMembersRef.current = normalized;
+          const memberSig = normalized
+            .map((m) => `${m.userId}:${m.userName}:${m.role}:${m.imageUrl || ''}`)
+            .join('|');
+          if (memberSig !== dataSigRef.current.members) {
+            dataSigRef.current.members = memberSig;
+            setMembers(normalized);
+          }
+        }
+
+        if (localExp) {
+          latestExpensesRef.current = localExp;
+          let expSig = `${localExp.length}:`;
+          for (let i = 0; i < localExp.length; i++) {
+            const e = localExp[i];
+            const u = e.updatedAt ? new Date(e.updatedAt).getTime() : 0;
+            expSig += `${e.id}@${u}:${e.amount}:${e.syncStatus || ''};`;
+          }
+          if (expSig !== dataSigRef.current.expenses) {
+            dataSigRef.current.expenses = expSig;
+            setExpenses(localExp);
+          }
+          setSelectedExpense((prev) => {
+            if (!prev) return null;
+            const updated = localExp.find((e) => e.id === prev.id);
+            return updated || prev;
+          });
+          if (targetInitialExpenseId && consumedInitialExpenseRef.current !== targetInitialExpenseId) {
+            const targetExp = localExp.find((e) => e.id === targetInitialExpenseId);
+            if (targetExp) {
+              consumedInitialExpenseRef.current = targetInitialExpenseId;
+              setSelectedExpense(targetExp);
+            }
+          }
+        }
+
+        if (localSet) {
+          latestSettlementsRef.current = localSet;
+          const setSig = localSet
+            .map((s) => `${s.id}:${s.amount}:${s.currency || ''}:${new Date(s.createdAt).getTime()}:${s.syncStatus || ''}`)
+            .join('|');
+          if (setSig !== dataSigRef.current.settlements) {
+            dataSigRef.current.settlements = setSig;
+            setRecordedSettlements(localSet);
+          }
+        }
+
+        if (localConv) {
+          latestConversionsRef.current = localConv;
+          const convSig = localConv
+            .map((c) => `${c.id}:${c.sourceAmountMinor}:${c.targetAmountMinor}`)
+            .join('|');
+          if (convSig !== dataSigRef.current.conversions) {
+            dataSigRef.current.conversions = convSig;
+            setRecordedConversions(localConv);
+          }
+        }
+
+        isLocalDataLoadedRef.current = true;
+        setIsLoading(false);
+      } catch (e) {
+        console.warn('[GroupDetails] local load failed:', e);
+      } finally {
+        isLoadingLocalRef.current = false;
+        localLoadPromiseRef.current = null;
+        if (pendingLocalReloadRef.current) {
+          pendingLocalReloadRef.current = false;
+          loadLocalData();
         }
       }
+    })();
 
-      if (localConv) {
-        const convSig = localConv
-          .map((c) => `${c.id}:${c.sourceAmountMinor}:${c.targetAmountMinor}`)
-          .join('|');
-        if (convSig !== dataSigRef.current.conversions) {
-          dataSigRef.current.conversions = convSig;
-          setRecordedConversions(localConv);
-        }
-      }
-
-      setIsLoading(false);
-    } catch (e) {
-      console.warn('[GroupDetails] local load failed:', e);
-    } finally {
-      isLoadingLocalRef.current = false;
-      if (pendingLocalReloadRef.current) {
-        pendingLocalReloadRef.current = false;
-        loadLocalData();
-      }
-    }
+    localLoadPromiseRef.current = task;
+    return task;
   }, [groupId, user, targetInitialExpenseId]);
 
   // Load group details & members from remote in background
-  const fetchGroupData = async () => {
-    try {
-      const [g, m] = await Promise.all([
-        getGroupById(groupId),
-        getGroupMembers(groupId),
-      ]);
-      if (g) {
-        setGroup(g);
-        await upsertRemoteGroups([g]);
-      }
-      if (m && m.length > 0) {
-        await upsertRemoteMembers(groupId, m);
-        const currentUserPhoto = user
-          ? resolveProfilePicture(user).displayUrl || user.imageUrl || user.photoURL || user.googlePhotoUrl
-          : null;
-        const normalized = user?.uid
-          ? m.map((item) =>
-              item.userId === user.uid
-                ? {
-                    ...item,
-                    userName: user.name || item.userName,
-                    imageUrl: currentUserPhoto || item.imageUrl,
-                  }
-                : item
-            )
-          : m;
-        setMembers(normalized);
-      }
-    } catch (e) {
-      console.error('[GroupDetails] error loading group:', e);
+  const fetchGroupData = useCallback(async () => {
+    if (remoteFetchPromiseRef.current) {
+      return remoteFetchPromiseRef.current;
     }
-  };
+
+    const task = (async () => {
+      try {
+        const [g, m] = await Promise.all([
+          getGroupById(groupId),
+          getGroupMembers(groupId),
+        ]);
+        if (g) {
+          latestGroupRef.current = g;
+          setGroup(g);
+          await upsertRemoteGroups([g]);
+        }
+        if (m && m.length > 0) {
+          await upsertRemoteMembers(groupId, m);
+          const currentUserPhoto = user
+            ? resolveProfilePicture(user).displayUrl || user.imageUrl || user.photoURL || user.googlePhotoUrl
+            : null;
+          const normalized = user?.uid
+            ? m.map((item) =>
+                item.userId === user.uid
+                  ? {
+                      ...item,
+                      userName: user.name || item.userName,
+                      imageUrl: currentUserPhoto || item.imageUrl,
+                    }
+                  : item
+              )
+            : m;
+          latestMembersRef.current = normalized;
+          dataSigRef.current.members = normalized
+            .map((item) => `${item.userId}:${item.userName}:${item.role}:${item.imageUrl || ''}`)
+            .join('|');
+          setMembers(normalized);
+        }
+        isRemoteMembersLoadedRef.current = true;
+      } catch (e) {
+        console.error('[GroupDetails] error loading group:', e);
+      } finally {
+        remoteFetchPromiseRef.current = null;
+      }
+    })();
+
+    remoteFetchPromiseRef.current = task;
+    return task;
+  }, [groupId, user]);
 
   useEffect(() => {
+    isLocalDataLoadedRef.current = false;
+    isRemoteMembersLoadedRef.current = false;
+    localLoadPromiseRef.current = null;
+    remoteFetchPromiseRef.current = null;
+    latestGroupRef.current = initialGroup || null;
+    latestMembersRef.current = [];
+    latestExpensesRef.current = [];
+    latestSettlementsRef.current = [];
+    latestConversionsRef.current = [];
     dataSigRef.current = {
       group: '',
       members: '',
@@ -509,19 +582,131 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     });
   };
 
-  const handleAddExpenseClick = () => {
+  // Auto-dismiss single-member prompt if background sync finishes with >1 members
+  useEffect(() => {
+    if (
+      onlyMemberPromptVisible &&
+      (isPersonal ||
+        hasConfirmedMultiMemberGroup(
+          group,
+          members,
+          expenses,
+          recordedSettlements,
+          recordedConversions
+        ))
+    ) {
+      setOnlyMemberPromptVisible(false);
+    }
+  }, [
+    onlyMemberPromptVisible,
+    isPersonal,
+    group,
+    members,
+    expenses,
+    recordedSettlements,
+    recordedConversions,
+  ]);
+
+  const handleAddExpenseClick = async () => {
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-    if (!isPersonal && members.length <= 1) {
-      setOnlyMemberPromptVisible(true);
-    } else {
+
+    const navigateToAddExpense = (
+      targetGroup: Group | null,
+      targetMembers: GroupMember[]
+    ) => {
       navigation.navigate('AddExpense', {
         groupId,
-        initialGroup: group,
-        initialMembers: members,
+        initialGroup: targetGroup,
+        initialMembers: targetMembers,
       });
+    };
+
+    const currentGroup = latestGroupRef.current || group;
+    const currentMembers = latestMembersRef.current.length > 0 ? latestMembersRef.current : members;
+    const currentIsPersonal = Boolean(
+      currentGroup?.type === 'personal' || currentGroup?.isPersonal
+    );
+
+    if (
+      currentIsPersonal ||
+      hasConfirmedMultiMemberGroup(
+        currentGroup,
+        currentMembers,
+        latestExpensesRef.current,
+        latestSettlementsRef.current,
+        latestConversionsRef.current
+      )
+    ) {
+      navigateToAddExpense(currentGroup, currentMembers);
+      return;
     }
+
+    // Wait for initial local SQLite read before deciding group membership
+    if (!isLocalDataLoadedRef.current) {
+      await (localLoadPromiseRef.current || loadLocalData());
+    }
+
+    let nextGroup = latestGroupRef.current;
+    let nextMembers = latestMembersRef.current;
+    const nextIsPersonal = Boolean(
+      nextGroup?.type === 'personal' || nextGroup?.isPersonal
+    );
+    if (
+      nextIsPersonal ||
+      hasConfirmedMultiMemberGroup(
+        nextGroup,
+        nextMembers,
+        latestExpensesRef.current,
+        latestSettlementsRef.current,
+        latestConversionsRef.current
+      )
+    ) {
+      navigateToAddExpense(nextGroup, nextMembers);
+      return;
+    }
+
+    // If online and remote members have not synced yet, settle brief remote fetch
+    // so a stale 1-member local cache does not falsely warn on fast app startup.
+    const isOnline = networkMonitor.isCurrentlyOnline();
+    if (isOnline && !isRemoteMembersLoadedRef.current) {
+      await Promise.race([
+        fetchGroupData(),
+        new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+      ]);
+      nextGroup = latestGroupRef.current;
+      nextMembers = latestMembersRef.current;
+    }
+
+    const finalIsPersonal = Boolean(
+      nextGroup?.type === 'personal' || nextGroup?.isPersonal
+    );
+    const knownCount = countKnownGroupParticipants(
+      nextGroup,
+      nextMembers,
+      latestExpensesRef.current,
+      latestSettlementsRef.current,
+      latestConversionsRef.current
+    );
+
+    if (
+      shouldShowOnlyMemberPrompt({
+        isPersonal: finalIsPersonal,
+        isGroupLoaded: Boolean(nextGroup),
+        isLocalMembersLoaded: isLocalDataLoadedRef.current,
+        isRemoteMembersLoaded: isRemoteMembersLoadedRef.current,
+        isOnline,
+        membersCount: nextMembers.length,
+        groupMemberIdsCount: nextGroup?.memberIds?.length ?? 0,
+        knownParticipantCount: knownCount,
+      })
+    ) {
+      setOnlyMemberPromptVisible(true);
+      return;
+    }
+
+    navigateToAddExpense(nextGroup, nextMembers);
   };
 
   // Member map for quick name resolution

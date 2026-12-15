@@ -4,10 +4,12 @@ import path from 'path';
 import {
   computeLastGroupActivityMs,
   EMPTY_GROUP_GRACE_MS,
+  getGroupRecentActivityMs,
   HomeGroupSettlementStatus,
   isGroupHiddenAsSettled,
   partitionHomeGroups,
   SETTLED_GROUP_GRACE_MS,
+  sortHomeGroupsByRecentActivity,
 } from '../src/utils/homeGroupVisibility';
 import { Group } from '../src/types';
 
@@ -233,6 +235,110 @@ test('8. HomeScreen awaits local settlement sync before clearing loading & guard
   assert.ok(homeSrc.includes("if (searchQuery.trim().length > 0)"), 'renderEmptyState handles unmatched search before settled empty UI');
   assert.ok(homeSrc.includes('overallCurrencyBalances.every'), 'isAllSettledUp inspects all currencies');
   assert.ok(homeSrc.includes('setShowHiddenSettled(false)'), 'showHiddenSettled resets when no settled groups remain');
+  assert.ok(homeSrc.includes('{orderedGroups.map((g) => ('), 'HomeScreen quick Add Expense modal also uses orderedGroups');
+});
+
+test('9. Groups with most recent transactions (expense, edit, settlement, conversion) appear at the top', () => {
+  const olderCreatedLatestTx = makeGroup({
+    id: 'g-latest-tx',
+    name: 'Roommates',
+    createdAt: new Date(NOW - 30 * 24 * 60 * 60 * 1000),
+    updatedAt: new Date(NOW - 10 * 24 * 60 * 60 * 1000),
+  });
+  const newerCreatedOlderTx = makeGroup({
+    id: 'g-older-tx',
+    name: 'Goa Trip',
+    createdAt: new Date(NOW - 2 * 24 * 60 * 60 * 1000),
+    updatedAt: new Date(NOW - 1 * 24 * 60 * 60 * 1000),
+  });
+  const brandNewEmpty = makeGroup({
+    id: 'g-brand-new-empty',
+    name: 'Office Coffee',
+    createdAt: new Date(NOW - 30 * 60 * 1000), // created 30 min ago, no tx yet
+    updatedAt: new Date(NOW - 30 * 60 * 1000),
+  });
+  const settingsEditedOldTx = makeGroup({
+    id: 'g-renamed-old',
+    name: 'Renamed Old Group',
+    createdAt: new Date(NOW - 45 * 24 * 60 * 60 * 1000),
+    updatedAt: new Date(NOW - 5 * 60 * 1000), // renamed 5 min ago, but last tx was 20d ago
+  });
+
+  const statusMap: Record<string, HomeGroupSettlementStatus> = {
+    'g-latest-tx': {
+      isSettled: false,
+      hasActivity: true,
+      lastActivityAt: NOW - 60 * 1000, // tx 1 min ago
+      isLoaded: true,
+    },
+    'g-older-tx': {
+      isSettled: false,
+      hasActivity: true,
+      lastActivityAt: NOW - 3 * 60 * 60 * 1000, // tx 3 hours ago
+      isLoaded: true,
+    },
+    'g-brand-new-empty': {
+      isSettled: true,
+      hasActivity: false,
+      lastActivityAt: null,
+      isLoaded: true,
+    },
+    'g-renamed-old': {
+      isSettled: false,
+      hasActivity: true,
+      lastActivityAt: NOW - 20 * 24 * 60 * 60 * 1000, // tx 20 days ago
+      isLoaded: true,
+    },
+  };
+
+  assert.strictEqual(getGroupRecentActivityMs(olderCreatedLatestTx, statusMap['g-latest-tx']), NOW - 60 * 1000);
+  assert.strictEqual(getGroupRecentActivityMs(brandNewEmpty, statusMap['g-brand-new-empty']), NOW - 30 * 60 * 1000);
+
+  const sorted = sortHomeGroupsByRecentActivity(
+    [newerCreatedOlderTx, settingsEditedOldTx, brandNewEmpty, olderCreatedLatestTx],
+    statusMap
+  );
+  assert.deepStrictEqual(
+    sorted.map((g) => g.id),
+    ['g-latest-tx', 'g-brand-new-empty', 'g-older-tx', 'g-renamed-old']
+  );
+
+  // partitionHomeGroups propagates recent-activity sorting to visibleGroups, search results, and settledGroups
+  const partitioned = partitionHomeGroups(
+    [newerCreatedOlderTx, olderCreatedLatestTx, brandNewEmpty],
+    statusMap,
+    { nowMs: NOW }
+  );
+  assert.deepStrictEqual(
+    partitioned.visibleGroups.map((g) => g.id),
+    ['g-latest-tx', 'g-brand-new-empty', 'g-older-tx']
+  );
+
+  const searchRes = partitionHomeGroups(
+    [newerCreatedOlderTx, olderCreatedLatestTx],
+    statusMap,
+    { searchQuery: 'a', nowMs: NOW }
+  );
+  assert.deepStrictEqual(
+    searchRes.visibleGroups.map((g) => g.id),
+    ['g-latest-tx', 'g-older-tx']
+  );
+
+  // When a settled group in hidden bucket has newer settlement than an older settled group, it appears first
+  const olderSettled = makeGroup({ id: 'g-old-settled', name: 'Old Settled' });
+  const newerSettled = makeGroup({ id: 'g-new-settled', name: 'New Settled' });
+  const settledMap: Record<string, HomeGroupSettlementStatus> = {
+    'g-old-settled': { isSettled: true, hasActivity: true, lastActivityAt: NOW - 30 * 24 * 60 * 60 * 1000, isLoaded: true },
+    'g-new-settled': { isSettled: true, hasActivity: true, lastActivityAt: NOW - 10 * 24 * 60 * 60 * 1000, isLoaded: true },
+  };
+  const expandedSettled = partitionHomeGroups([olderSettled, newerSettled], settledMap, {
+    showHiddenSettled: true,
+    nowMs: NOW,
+  });
+  assert.deepStrictEqual(
+    expandedSettled.settledGroups.map((g) => g.id),
+    ['g-new-settled', 'g-old-settled']
+  );
 });
 
 console.log(`\n🏠 Home Visibility Tests: ${passed} passed, ${failed} failed\n`);

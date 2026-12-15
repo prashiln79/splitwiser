@@ -253,7 +253,11 @@ const HomeScreen = ({ navigation }: any) => {
           const recordedSets = settlementsByGroup.get(group.id) || [];
           const conversions = conversionsByGroup.get(group.id) || [];
 
-          if (members.length === 0 && isOnline) {
+          if (
+            (members.length === 0 ||
+              (Array.isArray(group.memberIds) && members.length < group.memberIds.length)) &&
+            isOnline
+          ) {
             groupsNeedingRemote.push(group);
           }
 
@@ -356,9 +360,9 @@ const HomeScreen = ({ navigation }: any) => {
           getRecentUserExpensesLocal(userUid, 20),
         ]);
         const localList = local || [];
+        await refreshSettlements(localList);
         setGroups(localList);
         setRecentExpenses(exps || []);
-        await refreshSettlements(localList);
         setIsLoading(false);
       } catch (e) {
         console.warn('[HomeScreen] load error:', e);
@@ -489,8 +493,8 @@ const HomeScreen = ({ navigation }: any) => {
   // Toggle for viewing settled (hidden) groups
   const [showHiddenSettled, setShowHiddenSettled] = useState(false);
 
-  // Partition groups into active vs settled-hidden using shared deterministic visibility rules
-  const { unsettledGroups, settledGroups, visibleGroups } = useMemo(
+  // Partition & order groups (most recent activity/transaction first)
+  const { orderedGroups, unsettledGroups, settledGroups, visibleGroups } = useMemo(
     () =>
       partitionHomeGroups(groups, groupSettlements, {
         searchQuery,
@@ -544,9 +548,11 @@ const HomeScreen = ({ navigation }: any) => {
           currentUserId={user?.uid}
           onExpensePress={(item) => {
             if (item.groupId) {
+              const targetGroup = groups.find((g) => g.id === item.groupId);
               navigation.navigate('GroupDetails', {
                 groupId: item.groupId,
-                groupName: item.groupName || 'Group',
+                groupName: item.groupName || targetGroup?.name || 'Group',
+                initialGroup: targetGroup,
                 initialExpenseId: item.id,
               });
             }
@@ -781,6 +787,7 @@ const HomeScreen = ({ navigation }: any) => {
       navigation.navigate('GroupDetails', {
         groupId: group.id,
         groupName: group.name,
+        initialGroup: group,
       });
     },
     [navigation]
@@ -929,7 +936,7 @@ const HomeScreen = ({ navigation }: any) => {
         >
           <View style={styles.selectGroupDialog}>
             <Text style={styles.selectGroupTitle}>Choose a group</Text>
-            {groups.map((g) => (
+            {orderedGroups.map((g) => (
               <TouchableOpacity
                 key={g.id}
                 style={styles.selectGroupItem}
