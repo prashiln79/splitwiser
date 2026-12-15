@@ -190,6 +190,16 @@ test('6. MonthlyTrendsChart accepts currency prop and GroupDetailsScreen passes 
     groupDetailsSrc.includes('currency={activeChartCurrency}'),
     'GroupDetailsScreen must pass activeChartCurrency to MonthlyTrendsChart'
   );
+  assert(
+    groupDetailsSrc.includes("useState<GroupChartTimeframe>('1M')"),
+    'GroupDetailsScreen must default chartTimeframe to 1M (This month)'
+  );
+  assert(
+    !groupDetailsSrc.includes("'All-time'") &&
+      groupDetailsSrc.includes("? 'Past 3 months' : 'All'") &&
+      groupDetailsSrc.includes(": 'All'"),
+    'GroupDetailsScreen chart timeframe label for ALL must be "All"'
+  );
 });
 
 console.log(`\n📊 Group Charts Tests: ${passed} passed, ${failed} failed\n`);

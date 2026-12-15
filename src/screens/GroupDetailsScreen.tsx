@@ -152,7 +152,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
   const useNativeDriver = false;
   const [activeTabIndex, setActiveTabIndex] = useState<number>(0);
   const [showSettledExpenses, setShowSettledExpenses] = useState<boolean>(false);
-  const [chartTimeframe, setChartTimeframe] = useState<GroupChartTimeframe>('ALL');
+  const [chartTimeframe, setChartTimeframe] = useState<GroupChartTimeframe>('1M');
   const [selectedChartCurrency, setSelectedChartCurrency] = useState<string | null>(null);
   const [selectedChartCategory, setSelectedChartCategory] = useState<string | null>(null);
   const [isStickyActive, setIsStickyActive] = useState<boolean>(false);
@@ -445,6 +445,8 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
     latestExpensesRef.current = [];
     latestSettlementsRef.current = [];
     latestConversionsRef.current = [];
+    setChartTimeframe('1M');
+    setSelectedChartCategory(null);
     dataSigRef.current = {
       group: '',
       members: '',
@@ -1348,7 +1350,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
         <View style={styles.chartFilterPillsRow}>
           {(['1M', '3M', 'ALL'] as const).map((tf) => {
             const isSelected = chartTimeframe === tf;
-            const label = tf === '1M' ? 'This month' : tf === '3M' ? 'Past 3 months' : 'All-time';
+            const label = tf === '1M' ? 'This month' : tf === '3M' ? 'Past 3 months' : 'All';
             return (
               <TouchableOpacity
                 key={tf}
@@ -1460,7 +1462,7 @@ export const GroupDetailsScreen = ({ route, navigation }: any) => {
               ? 'This month'
               : chartTimeframe === '3M'
               ? 'Past 3 months'
-              : 'All-time'
+              : 'All'
           }
           expandedCategory={selectedChartCategory}
           onExpandedCategoryChange={setSelectedChartCategory}
