@@ -13,6 +13,10 @@ import {
   resolveCommentAuthorName,
   resolveCommentNotificationRecipients,
 } from '../utils/commentUtils';
+import {
+  isHumanActorDisplayName,
+  resolveExpenseNotificationRecipients,
+} from '../utils/notificationUtils';
 
 class PermanentSyncError extends Error {
   public readonly permanentReject = true;
@@ -369,9 +373,13 @@ class SyncQueue {
 
         // Dispatch in-app notification to group members involved
         try {
-          const targetUserIds = (splits ?? [])
-            .map((s: any) => s.userId)
-            .filter((uid: string) => uid && uid !== createdBy);
+          const targetUserIds = resolveExpenseNotificationRecipients({
+            actorId: createdBy,
+            createdBy,
+            updatedPaidBy: paidBy,
+            updatedSplits: splits,
+            updatedTags: tags,
+          });
 
           if (targetUserIds.length > 0) {
             let actorName = 'A member';
@@ -381,14 +389,14 @@ class SyncQueue {
                 `SELECT user_name FROM local_group_members WHERE group_id = ? AND user_id = ?`,
                 [groupId, createdBy]
               );
-              if ((!row?.user_name || /^[a-zA-Z0-9_-]{20,}$/.test(row.user_name.trim())) && paidBy) {
+              if (!isHumanActorDisplayName(row?.user_name)) {
                 row = await database.getFirstAsync<{ user_name: string }>(
-                  `SELECT user_name FROM local_group_members WHERE group_id = ? AND user_id = ?`,
-                  [groupId, paidBy]
+                  `SELECT user_name FROM local_group_members WHERE user_id = ? AND user_name IS NOT NULL AND user_name != '' LIMIT 1`,
+                  [createdBy]
                 );
               }
-              if (row?.user_name && !/^[a-zA-Z0-9_-]{20,}$/.test(row.user_name.trim())) {
-                actorName = row.user_name.trim();
+              if (isHumanActorDisplayName(row?.user_name)) {
+                actorName = row!.user_name.trim();
               }
             } catch {}
 
@@ -418,7 +426,22 @@ class SyncQueue {
       }
 
       case 'UPDATE_EXPENSE': {
-        const { id, groupId, tags, createdAt, updatedAt, ...updates } = payload;
+        const {
+          id,
+          groupId,
+          tags,
+          createdAt,
+          updatedAt,
+          updatedBy,
+          updatedByName,
+          updatedByAvatarUrl,
+          previousCreatedBy,
+          previousPaidBy,
+          previousSplits,
+          previousTags,
+          notificationDedupeKey,
+          ...updates
+        } = payload;
         const cleanUpdates: Record<string, any> = { ...updates };
         if (tags !== undefined) {
           cleanUpdates.tags = Array.isArray(tags) ? tags.filter((t: string) => !t.startsWith('receipt:')) : [];
@@ -433,13 +456,89 @@ class SyncQueue {
           ...cleanUpdates,
           updatedAt: parsedUpdatedAt ?? serverTimestamp(),
         }, { merge: true });
+
+        try {
+          if (updatedBy) {
+            const targetUserIds = resolveExpenseNotificationRecipients({
+              actorId: updatedBy,
+              createdBy: previousCreatedBy,
+              previousPaidBy,
+              updatedPaidBy: updates.paidBy,
+              previousSplits,
+              updatedSplits: updates.splits,
+              previousTags,
+              updatedTags: tags,
+            });
+            if (targetUserIds.length > 0) {
+              const resolvedName = isHumanActorDisplayName(updatedByName)
+                ? updatedByName.trim()
+                : 'A member';
+              const curr = updates.currency || 'INR';
+              dispatchNotificationEvent({
+                type: 'expense_updated',
+                actor: {
+                  id: updatedBy,
+                  name: resolvedName,
+                  avatarUrl: updatedByAvatarUrl || null,
+                },
+                groupId,
+                expenseId: id,
+                targetUserIds,
+                params: {
+                  actorName: resolvedName,
+                  expenseDescription: updates.description || 'Expense',
+                  amount: updates.amount !== undefined ? String(updates.amount) : undefined,
+                  amountFormatted:
+                    updates.amount !== undefined
+                      ? formatCurrency(Number(updates.amount) || 0, curr)
+                      : undefined,
+                  currency: curr,
+                },
+                dedupeKey: notificationDedupeKey || `expense_updated_${id}_${updatedAt || Date.now()}`,
+              }).catch(() => {});
+            }
+          }
+        } catch {}
         break;
       }
 
       case 'DELETE_EXPENSE': {
-        const { id, groupId } = payload;
+        const {
+          id,
+          groupId,
+          deletedBy,
+          deletedByName,
+          deletedByAvatarUrl,
+          targetUserIds,
+          expenseDescription,
+          notificationDedupeKey,
+        } = payload;
         const ref = doc(db, 'splitwiser', 'data', 'groups', groupId, 'expenses', id);
         await deleteDoc(ref);
+
+        try {
+          if (deletedBy && Array.isArray(targetUserIds) && targetUserIds.length > 0) {
+            const resolvedName = isHumanActorDisplayName(deletedByName)
+              ? deletedByName.trim()
+              : 'A member';
+            dispatchNotificationEvent({
+              type: 'expense_deleted',
+              actor: {
+                id: deletedBy,
+                name: resolvedName,
+                avatarUrl: deletedByAvatarUrl || null,
+              },
+              groupId,
+              expenseId: id,
+              targetUserIds,
+              params: {
+                actorName: resolvedName,
+                expenseDescription: expenseDescription || 'Expense',
+              },
+              dedupeKey: notificationDedupeKey || `expense_deleted_${id}`,
+            }).catch(() => {});
+          }
+        } catch {}
         break;
       }
 

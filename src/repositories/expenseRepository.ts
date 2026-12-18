@@ -6,6 +6,57 @@ import { dispatchNotificationEvent } from '../services/notificationService';
 import { normalizeCurrencyCode, formatCurrency } from '../utils/currency';
 import { parseFirestoreDate } from '../utils/firestoreDate';
 import { extractExpenseCategoryMeta } from '../services/categoryDetector/groupTemplates';
+import {
+  ExpenseMutationActor,
+  isHumanActorDisplayName,
+  resolveExpenseNotificationRecipients,
+} from '../utils/notificationUtils';
+
+async function resolveExpenseActorIdentity(
+  database: Awaited<ReturnType<typeof getDatabase>>,
+  groupId: string,
+  actorId: string,
+  fallbackName?: string | null,
+  fallbackAvatarUrl?: string | null
+): Promise<{ name: string; avatarUrl?: string }> {
+  let actorName: string | undefined = isHumanActorDisplayName(fallbackName)
+    ? fallbackName!.trim()
+    : undefined;
+  let actorAvatarUrl: string | undefined = fallbackAvatarUrl || undefined;
+
+  if (actorId) {
+    try {
+      const groupRow = await database.getFirstAsync<{ user_name: string; image_url: string | null }>(
+        `SELECT user_name, image_url FROM local_group_members WHERE group_id = ? AND user_id = ?`,
+        [groupId, actorId]
+      );
+      if (groupRow && isHumanActorDisplayName(groupRow.user_name)) {
+        actorName = groupRow.user_name.trim();
+      }
+      if (!actorAvatarUrl && groupRow?.image_url) {
+        actorAvatarUrl = groupRow.image_url;
+      }
+
+      if (!actorName) {
+        const anyRow = await database.getFirstAsync<{ user_name: string; image_url: string | null }>(
+          `SELECT user_name, image_url FROM local_group_members WHERE user_id = ? AND user_name IS NOT NULL AND user_name != '' LIMIT 1`,
+          [actorId]
+        );
+        if (anyRow && isHumanActorDisplayName(anyRow.user_name)) {
+          actorName = anyRow.user_name.trim();
+        }
+        if (!actorAvatarUrl && anyRow?.image_url) {
+          actorAvatarUrl = anyRow.image_url;
+        }
+      }
+    } catch {}
+  }
+
+  return {
+    name: actorName || 'A member',
+    avatarUrl: actorAvatarUrl,
+  };
+}
 
 export interface LocalExpenseRow {
   id: string;
@@ -173,31 +224,16 @@ export async function createExpenseLocal(
 
   // Dispatch in-app notification to group members involved (excluding creator)
   try {
-    const targetUserIds = (input.splits ?? [])
-      .map((s) => s.userId)
-      .filter((uid) => uid && uid !== createdBy);
+    const targetUserIds = resolveExpenseNotificationRecipients({
+      actorId: createdBy,
+      createdBy,
+      updatedPaidBy: input.paidBy,
+      updatedSplits: input.splits,
+      updatedTags: input.tags,
+    });
 
     if (targetUserIds.length > 0) {
-      // Resolve human name from group members table instead of raw UID
-      let actorName = 'A member';
-      let actorAvatarUrl: string | undefined = undefined;
-      try {
-        let memberRow = await database.getFirstAsync<{ user_name: string; image_url: string | null }>(
-          `SELECT user_name, image_url FROM local_group_members WHERE group_id = ? AND user_id = ?`,
-          [groupId, createdBy]
-        );
-        if ((!memberRow?.user_name || /^[a-zA-Z0-9_-]{20,}$/.test(memberRow.user_name.trim())) && input.paidBy) {
-          memberRow = await database.getFirstAsync<{ user_name: string; image_url: string | null }>(
-            `SELECT user_name, image_url FROM local_group_members WHERE group_id = ? AND user_id = ?`,
-            [groupId, input.paidBy]
-          );
-        }
-        if (memberRow?.user_name && !/^[a-zA-Z0-9_-]{20,}$/.test(memberRow.user_name.trim())) {
-          actorName = memberRow.user_name.trim();
-          actorAvatarUrl = memberRow.image_url || undefined;
-        }
-      } catch {}
-
+      const actorIdentity = await resolveExpenseActorIdentity(database, groupId, createdBy);
       const numAmount = Number(input.amount) || 0;
       const formattedAmount = formatCurrency(numAmount, resolvedCurrency);
 
@@ -205,14 +241,14 @@ export async function createExpenseLocal(
         type: 'expense_created',
         actor: {
           id: createdBy,
-          name: actorName,
-          avatarUrl: actorAvatarUrl,
+          name: actorIdentity.name,
+          avatarUrl: actorIdentity.avatarUrl,
         },
         groupId,
         expenseId: id,
         targetUserIds,
         params: {
-          actorName,
+          actorName: actorIdentity.name,
           expenseDescription: input.description,
           amount: String(input.amount),
           amountFormatted: formattedAmount,
@@ -232,7 +268,8 @@ export async function createExpenseLocal(
 export async function updateExpenseLocal(
   groupId: string,
   expenseId: string,
-  updates: Partial<ExpenseCreateInput>
+  updates: Partial<ExpenseCreateInput>,
+  actor?: ExpenseMutationActor
 ): Promise<void> {
   const database = await getDatabase();
   const now = Date.now();
@@ -272,6 +309,16 @@ export async function updateExpenseLocal(
   const updatedCreatedAt = updates.createdAt
     ? (updates.createdAt instanceof Date ? updates.createdAt.getTime() : Number(updates.createdAt))
     : existing.created_at;
+
+  const actingUserId = actor?.actorId?.trim() || existing.created_by;
+  const actorIdentity = await resolveExpenseActorIdentity(
+    database,
+    groupId,
+    actingUserId,
+    actor?.actorName,
+    actor?.actorAvatarUrl
+  );
+  const dedupeKey = `expense_updated_${expenseId}_${now}`;
 
   const cloudTags = updatedTags.filter((t: string) => !t.startsWith('receipt:'));
   await runInTransaction(async (txDb) => {
@@ -320,53 +367,52 @@ export async function updateExpenseLocal(
       subcategoryId: updatedSubcategoryId ?? null,
       createdAt: updatedCreatedAt,
       updatedAt: now,
+      updatedBy: actingUserId,
+      updatedByName: actorIdentity.name,
+      updatedByAvatarUrl: actorIdentity.avatarUrl ?? null,
+      previousCreatedBy: existing.created_by,
+      previousPaidBy: currentExpense.paidBy,
+      previousSplits: currentExpense.splits,
+      previousTags: currentExpense.tags,
+      notificationDedupeKey: dedupeKey,
     });
   });
   syncQueue.kick();
 
   try {
-    const targetUserIds = (updatedSplits ?? [])
-      .map((s: any) => s.userId)
-      .filter((uid: string) => uid && uid !== existing?.created_by);
+    const targetUserIds = resolveExpenseNotificationRecipients({
+      actorId: actingUserId,
+      createdBy: existing.created_by,
+      previousPaidBy: currentExpense.paidBy,
+      updatedPaidBy,
+      previousSplits: currentExpense.splits,
+      updatedSplits,
+      previousTags: currentExpense.tags,
+      updatedTags,
+    });
 
     if (targetUserIds.length > 0) {
-      let actorName = 'A member';
-      try {
-        let memberRow = await database.getFirstAsync<{ user_name: string }>(
-          `SELECT user_name FROM local_group_members WHERE group_id = ? AND user_id = ?`,
-          [groupId, existing?.created_by]
-        );
-        if ((!memberRow?.user_name || /^[a-zA-Z0-9_-]{20,}$/.test(memberRow.user_name.trim())) && updatedPaidBy) {
-          memberRow = await database.getFirstAsync<{ user_name: string }>(
-            `SELECT user_name FROM local_group_members WHERE group_id = ? AND user_id = ?`,
-            [groupId, updatedPaidBy]
-          );
-        }
-        if (memberRow?.user_name && !/^[a-zA-Z0-9_-]{20,}$/.test(memberRow.user_name.trim())) {
-          actorName = memberRow.user_name.trim();
-        }
-      } catch {}
-
       const numAmount = Number(updatedAmount) || 0;
       const formattedAmount = formatCurrency(numAmount, updatedCurrency);
 
       dispatchNotificationEvent({
         type: 'expense_updated',
         actor: {
-          id: existing?.created_by || 'system',
-          name: actorName,
+          id: actingUserId || 'system',
+          name: actorIdentity.name,
+          avatarUrl: actorIdentity.avatarUrl,
         },
         groupId,
         expenseId,
         targetUserIds,
         params: {
-          actorName,
+          actorName: actorIdentity.name,
           expenseDescription: updatedDescription,
           amount: String(updatedAmount),
           amountFormatted: formattedAmount,
           currency: updatedCurrency,
         },
-        dedupeKey: `expense_updated_${expenseId}_${now}`,
+        dedupeKey,
       }).catch(() => {});
     }
   } catch {}
@@ -375,7 +421,11 @@ export async function updateExpenseLocal(
 /**
  * Soft deletes an expense locally immediately and enqueues remote deletion.
  */
-export async function deleteExpenseLocal(groupId: string, expenseId: string): Promise<void> {
+export async function deleteExpenseLocal(
+  groupId: string,
+  expenseId: string,
+  actor?: ExpenseMutationActor
+): Promise<void> {
   const database = await getDatabase();
   const now = Date.now();
 
@@ -383,6 +433,39 @@ export async function deleteExpenseLocal(groupId: string, expenseId: string): Pr
     `SELECT * FROM local_expenses WHERE id = ?`,
     [expenseId]
   );
+
+  let splits: ExpenseSplit[] = [];
+  let existingTags: string[] = [];
+  if (existing) {
+    try {
+      splits = JSON.parse(existing.splits_json);
+    } catch {}
+    try {
+      existingTags = JSON.parse(existing.tags_json);
+    } catch {}
+  }
+
+  const actingUserId = actor?.actorId?.trim() || existing?.created_by || '';
+  const actorIdentity = actingUserId
+    ? await resolveExpenseActorIdentity(
+        database,
+        groupId,
+        actingUserId,
+        actor?.actorName,
+        actor?.actorAvatarUrl
+      )
+    : { name: 'A member' };
+  const targetUserIds =
+    existing && actingUserId
+      ? resolveExpenseNotificationRecipients({
+          actorId: actingUserId,
+          createdBy: existing.created_by,
+          previousPaidBy: existing.paid_by,
+          previousSplits: splits,
+          previousTags: existingTags,
+        })
+      : [];
+  const dedupeKey = `expense_deleted_${expenseId}_${now}`;
 
   await runInTransaction(async (txDb) => {
     await txDb.runAsync(
@@ -413,46 +496,34 @@ export async function deleteExpenseLocal(groupId: string, expenseId: string): Pr
     await syncQueue.enqueueInTransaction(txDb, 'expense', expenseId, 'DELETE_EXPENSE', {
       id: expenseId,
       groupId,
+      deletedBy: actingUserId || null,
+      deletedByName: actorIdentity.name,
+      deletedByAvatarUrl: actorIdentity.avatarUrl ?? null,
+      targetUserIds,
+      expenseDescription: existing?.description || 'Expense',
+      notificationDedupeKey: dedupeKey,
     });
   });
   syncQueue.kick();
 
   try {
-    if (existing) {
-      let splits: ExpenseSplit[] = [];
-      try {
-        splits = JSON.parse(existing.splits_json);
-      } catch {}
-      const targetUserIds = splits
-        .map((s) => s.userId)
-        .filter((uid) => uid && uid !== existing.created_by);
-
-      if (targetUserIds.length > 0) {
-        let actorName = 'A member';
-        try {
-          const memberRow = await database.getFirstAsync<{ user_name: string }>(
-            `SELECT user_name FROM local_group_members WHERE group_id = ? AND user_id = ?`,
-            [groupId, existing.paid_by || existing.created_by]
-          );
-          if (memberRow?.user_name) actorName = memberRow.user_name;
-        } catch {}
-
-        dispatchNotificationEvent({
-          type: 'expense_deleted',
-          actor: {
-            id: existing.created_by,
-            name: actorName,
-          },
-          groupId,
-          expenseId,
-          targetUserIds,
-          params: {
-            actorName,
-            expenseDescription: existing.description,
-          },
-          dedupeKey: `expense_deleted_${expenseId}_${now}`,
-        }).catch(() => {});
-      }
+    if (existing && actingUserId && targetUserIds.length > 0) {
+      dispatchNotificationEvent({
+        type: 'expense_deleted',
+        actor: {
+          id: actingUserId,
+          name: actorIdentity.name,
+          avatarUrl: actorIdentity.avatarUrl,
+        },
+        groupId,
+        expenseId,
+        targetUserIds,
+        params: {
+          actorName: actorIdentity.name,
+          expenseDescription: existing.description,
+        },
+        dedupeKey,
+      }).catch(() => {});
     }
   } catch {}
 }

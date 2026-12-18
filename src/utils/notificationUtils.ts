@@ -79,6 +79,83 @@ export function getNotificationTranslationKeys(type: InAppNotificationType): {
   }
 }
 
+export interface ExpenseMutationActor {
+  actorId?: string | null;
+  actorName?: string | null;
+  actorAvatarUrl?: string | null;
+}
+
+export interface ExpenseRecipientResolutionInput {
+  actorId: string;
+  createdBy?: string | null;
+  previousPaidBy?: string | null;
+  updatedPaidBy?: string | null;
+  previousSplits?: ReadonlyArray<{ userId?: string | null }> | null;
+  updatedSplits?: ReadonlyArray<{ userId?: string | null }> | null;
+  previousTags?: ReadonlyArray<string> | null;
+  updatedTags?: ReadonlyArray<string> | null;
+}
+
+/**
+ * Returns true when `name` is a human display name rather than an empty string,
+ * self placeholder ("You"), or raw Firebase UID.
+ */
+export function isHumanActorDisplayName(name?: string | null): boolean {
+  if (!name || typeof name !== 'string') return false;
+  const trimmed = name.trim();
+  if (!trimmed) return false;
+  if (trimmed.toLowerCase() === 'you') return false;
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(trimmed)) return false;
+  return true;
+}
+
+export function extractPayerUserIdsFromTags(tags?: ReadonlyArray<string> | null): string[] {
+  if (!Array.isArray(tags)) return [];
+  const ids: string[] = [];
+  for (const tag of tags) {
+    if (typeof tag !== 'string' || !tag.startsWith('payer:')) continue;
+    const parts = tag.split(':');
+    if (parts[1]) ids.push(parts[1]);
+  }
+  return ids;
+}
+
+/**
+ * Resolves deduplicated notification recipients for an expense create/update/delete
+ * event, including the creator plus prior and current payers/split participants
+ * while excluding the acting user (`actorId`).
+ */
+export function resolveExpenseNotificationRecipients(
+  input: ExpenseRecipientResolutionInput
+): string[] {
+  const candidates: string[] = [];
+  const pushUid = (uid?: string | null) => {
+    if (!uid || typeof uid !== 'string') return;
+    const trimmed = uid.trim();
+    if (!trimmed || trimmed === '__MULTIPLE__') return;
+    candidates.push(trimmed);
+  };
+
+  pushUid(input.createdBy);
+  pushUid(input.previousPaidBy);
+  pushUid(input.updatedPaidBy);
+
+  for (const s of input.previousSplits ?? []) {
+    pushUid(s?.userId);
+  }
+  for (const s of input.updatedSplits ?? []) {
+    pushUid(s?.userId);
+  }
+  for (const uid of extractPayerUserIdsFromTags(input.previousTags)) {
+    pushUid(uid);
+  }
+  for (const uid of extractPayerUserIdsFromTags(input.updatedTags)) {
+    pushUid(uid);
+  }
+
+  return filterRecipients(candidates, input.actorId);
+}
+
 /**
  * Filters out the actor and deduplicates recipient IDs
  */

@@ -1197,18 +1197,36 @@ export const AddExpenseScreen = ({ route, navigation }: any) => {
       }
 
       if (isEditing && expenseToEdit) {
-        await updateExpenseLocal(groupId, expenseToEdit.id, {
-          description: trimmedDesc,
-          amount: numericAmount,
-          currency: currencyCode,
-          paidBy: finalPaidBy,
-          splitType: finalSplitType,
-          splits,
-          tags,
-          categoryId: activeCategory,
-          subcategoryId: activeSubcategory || undefined,
-          createdAt: expenseDate,
-        });
+        const actorPhoto = user
+          ? resolveProfilePicture(user).displayUrl ||
+            user.imageUrl ||
+            user.photoURL ||
+            user.googlePhotoUrl ||
+            undefined
+          : undefined;
+        await updateExpenseLocal(
+          groupId,
+          expenseToEdit.id,
+          {
+            description: trimmedDesc,
+            amount: numericAmount,
+            currency: currencyCode,
+            paidBy: finalPaidBy,
+            splitType: finalSplitType,
+            splits,
+            tags,
+            categoryId: activeCategory,
+            subcategoryId: activeSubcategory || undefined,
+            createdAt: expenseDate,
+          },
+          user?.uid
+            ? {
+                actorId: user.uid,
+                actorName: user.name,
+                actorAvatarUrl: actorPhoto,
+              }
+            : undefined
+        );
       } else {
         await createExpenseLocal(groupId, user!.uid, {
           description: trimmedDesc,

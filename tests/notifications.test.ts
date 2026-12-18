@@ -11,6 +11,8 @@ import {
   getNotificationDefaultRoute,
   resolveNotificationDisplay,
   updateMemberNameCache,
+  isHumanActorDisplayName,
+  resolveExpenseNotificationRecipients,
 } from '../src/utils/notificationUtils';
 import {
   InAppNotificationType,
@@ -538,7 +540,56 @@ async function runNotificationTests() {
     console.log('✅ [PASS] 12. Notification Display Formatting, Raw UID Cleaning, and Amount Formatting verified');
   }
 
-  console.log('\n🎉 ALL 12 IN-APP NOTIFICATION UNIT & INTEGRATION TEST SUITES PASSED PROPERLY! 🎉\n');
+  // 13. Editing or Deleting Another User's Expense Attributes Notification to Acting Editor (Not Creator)
+  {
+    assert.strictEqual(isHumanActorDisplayName('Prashil'), true);
+    assert.strictEqual(isHumanActorDisplayName('You'), false);
+    assert.strictEqual(isHumanActorDisplayName('you'), false);
+    assert.strictEqual(isHumanActorDisplayName('vX9kLmP3qR8nT2wY6zB1aC'), false);
+    assert.strictEqual(isHumanActorDisplayName('   '), false);
+
+    // User A (u_creator) created an expense paid by u_creator, split with u_editor and u_friend1.
+    // User B (u_editor) edits it, replacing u_friend1 with u_friend2 and adding multi-payer u_friend3.
+    const recipients = resolveExpenseNotificationRecipients({
+      actorId: 'u_editor',
+      createdBy: 'u_creator',
+      previousPaidBy: 'u_creator',
+      updatedPaidBy: '__MULTIPLE__',
+      previousSplits: [{ userId: 'u_creator' }, { userId: 'u_editor' }, { userId: 'u_friend1' }],
+      updatedSplits: [{ userId: 'u_creator' }, { userId: 'u_editor' }, { userId: 'u_friend2' }],
+      updatedTags: ['payer:u_friend3:250.00', 'payer:u_editor:250.00'],
+    });
+
+    assert.ok(!recipients.includes('u_editor'), 'Editing user must never receive their own update notification');
+    assert.ok(recipients.includes('u_creator'), 'Original creator must be notified when another member edits their expense');
+    assert.ok(recipients.includes('u_friend1'), 'Removed split member must still be notified of update');
+    assert.ok(recipients.includes('u_friend2'), 'Newly added split member must be notified of update');
+    assert.ok(recipients.includes('u_friend3'), 'Multi-payer participant must be notified of update');
+    assert.ok(!recipients.includes('__MULTIPLE__'), 'Placeholder __MULTIPLE__ must never be treated as a UID');
+
+    // Source verification: AddExpenseScreen, ExpenseDetailModal, expenseRepository, syncQueue attribute editor/deleter
+    const rootDir = path.resolve(__dirname, '..');
+    const expRepoSrc = fs.readFileSync(path.join(rootDir, 'src/repositories/expenseRepository.ts'), 'utf8');
+    const addExpSrc = fs.readFileSync(path.join(rootDir, 'src/screens/AddExpenseScreen.tsx'), 'utf8');
+    const detailModalSrc = fs.readFileSync(path.join(rootDir, 'src/components/expense/ExpenseDetailModal.tsx'), 'utf8');
+    const syncQueueSrc = fs.readFileSync(path.join(rootDir, 'src/sync/syncQueue.ts'), 'utf8');
+
+    assert.ok(
+      expRepoSrc.includes("id: actingUserId || 'system'"),
+      'updateExpenseLocal must pass actingUserId as notification actor'
+    );
+    assert.ok(
+      !expRepoSrc.includes('id: existing?.created_by'),
+      'updateExpenseLocal must never hardcode existing.created_by as actor.id'
+    );
+    assert.ok(addExpSrc.includes('actorId: user.uid'), 'AddExpenseScreen passes current editor user.uid to updateExpenseLocal');
+    assert.ok(detailModalSrc.includes('actorId: currentUserId'), 'ExpenseDetailModal passes currentUserId to deleteExpenseLocal');
+    assert.ok(syncQueueSrc.includes('updatedBy,') && syncQueueSrc.includes('deletedBy,'), 'syncQueue handles offline fallback for edit/delete actor notifications');
+
+    console.log('✅ [PASS] 13. Cross-member expense edit/delete actor attribution & recipient resolution verified');
+  }
+
+  console.log('\n🎉 ALL 13 IN-APP NOTIFICATION UNIT & INTEGRATION TEST SUITES PASSED PROPERLY! 🎉\n');
 }
 
 runNotificationTests().catch((err) => {

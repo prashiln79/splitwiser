@@ -400,7 +400,10 @@ export const ExpenseDetailModal: React.FC<ExpenseDetailModalProps> = React.memo(
       if (!expense) return;
       setIsDeletingExpense(true);
       try {
-        await deleteExpenseLocal(groupId, expense.id);
+        await deleteExpenseLocal(groupId, expense.id, {
+          actorId: currentUserId,
+          actorName: currentUserName,
+        });
         await onDeleted();
         if (Platform.OS !== 'web') {
           Haptics.notificationAsync(
